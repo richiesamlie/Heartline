@@ -5,6 +5,8 @@ package com.heartline.shared.bp
 
 import com.heartline.shared.dsp.PpgRepair
 import com.heartline.shared.sync.Protocol
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -32,8 +34,8 @@ data class BpSessionLog(val header: BpSessionHeader, val streams: List<SensorStr
     fun stream(name: String): SensorStream? = streams.firstOrNull { it.name == name }
 
     fun encode(): ByteArray {
-        val bytes = ByteArrayOutputStream()
-        DataOutputStream(GZIPOutputStream(bytes)).use { out ->
+        val bytes = ByteArrayOutputStream(8192)
+        DataOutputStream(BufferedOutputStream(GZIPOutputStream(bytes, 8192), 16_384)).use { out ->
             out.write(MAGIC)
             out.writeInt(FORMAT)
             val json = Protocol.json.encodeToString(header).encodeToByteArray()
@@ -63,8 +65,8 @@ data class BpSessionLog(val header: BpSessionHeader, val streams: List<SensorStr
         private val MAGIC = "HLBP".encodeToByteArray()
 
         fun decode(bytes: ByteArray): BpSessionLog {
-            val gz = BoundedInputStream(GZIPInputStream(ByteArrayInputStream(bytes)), MAX_DECOMPRESSED_BYTES)
-            return DataInputStream(gz).use { input ->
+            val gz = BoundedInputStream(GZIPInputStream(ByteArrayInputStream(bytes), 8192), MAX_DECOMPRESSED_BYTES)
+            return DataInputStream(BufferedInputStream(gz, 16_384)).use { input ->
                 val magic = ByteArray(4).also { input.readFully(it) }
                 require(magic.contentEquals(MAGIC)) { "not a Heartline BP session" }
                 val format = input.readInt()

@@ -40,7 +40,13 @@ class RawSessions(
     private val otherMaxRows: Int = 200_000,
     private val onSaved: (File) -> Unit = {}
 ) : AutoCloseable {
-    private class Active(val id: String, val kind: String, val startedAtMs: Long, val recorder: BpSessionRecorder) {
+    private class Active(
+        val id: String,
+        val kind: String,
+        val startedAtMs: Long,
+        val recorder: BpSessionRecorder?,
+        val discard: Boolean = false
+    ) {
         /** Column sets per stream name: a stream whose columns change continues under a new name. */
         val columns = mutableMapOf<String, List<String>>()
         var rows = 0
@@ -51,6 +57,11 @@ class RawSessions(
 
     @Volatile private var closed = false
 
+    @Volatile private var suppressed = false
+
+    /** False while disabled, closed, or suppressed by a self-recorded session (e.g. BP). */
+    val acceptingRows: Boolean get() = enabled && !closed && !suppressed
+
     private val fileLock = Any()
     private val io = Executors.newSingleThreadExecutor { Thread(it, "RawSessions").apply { isDaemon = true } }
 
@@ -60,19 +71,26 @@ class RawSessions(
     /**
      * Starts a measurement session of [kind] (closing the one before, if any); returns its id. A
      * [background] session (a monitoring window) doesn't interrupt a running measurement: it
-     * returns "" and its values go into that measurement.
+     * returns "" and its values go into that measurement. When [discard] is true, rows are
+     * suppressed cleanly without allocating a recorder or writing a file (used for BP, which writes
+     * its own complete session log).
      */
     @Synchronized
-    fun begin(kind: String, notes: Map<String, String> = emptyMap(), background: Boolean = false): String {
+    fun begin(kind: String, notes: Map<String, String> = emptyMap(), background: Boolean = false, discard: Boolean = false): String {
         if (closed) return ""
         if (background && current != null) return ""
         finishActive(other).also { other = null }
         finishActive(current)
         val id = UUID.randomUUID().toString()
-        current = if (enabled) {
-            start(id, kind).also { a -> notes.forEach { (k, v) -> a.recorder.note(k, v) } }
+        if (!enabled) {
+            current = null
+            suppressed = false
+        } else if (discard) {
+            current = Active(id, kind, clockMs(), recorder = null, discard = true)
+            suppressed = true
         } else {
-            null
+            current = start(id, kind).also { a -> notes.forEach { (k, v) -> a.recorder?.note(k, v) } }
+            suppressed = false
         }
         return id
     }
@@ -82,16 +100,22 @@ class RawSessions(
     fun end(id: String, values: Map<String, Double?> = emptyMap(), notes: Map<String, String> = emptyMap()) {
         if (closed) return
         val active = current?.takeIf { it.id == id } ?: return
-        values.forEach { (k, v) -> active.recorder.value(k, v) }
-        notes.forEach { (k, v) -> active.recorder.note(k, v) }
+        active.recorder?.let { recorder ->
+            values.forEach { (k, v) -> recorder.value(k, v) }
+            notes.forEach { (k, v) -> recorder.note(k, v) }
+        }
         current = null
+        suppressed = false
         finishActive(active)
     }
 
     /** Ends measurement [id] without saving it (its data is kept elsewhere). */
     @Synchronized
     fun discard(id: String) {
-        if (current?.id == id) current = null
+        if (current?.id == id) {
+            current = null
+            suppressed = false
+        }
     }
 
     /** A timed event in the current session (phase changes, errors). */
@@ -107,18 +131,19 @@ class RawSessions(
      */
     @Synchronized
     fun rows(name: String, columns: List<String>, timestampsNs: LongArray, values: List<FloatArray>) {
-        if (closed || !enabled || timestampsNs.isEmpty()) return
+        if (closed || !enabled || timestampsNs.isEmpty() || current?.discard == true) return
         val now = clockMs()
         val target = current ?: other?.takeIf { now - it.startedAtMs < otherMaxMs && it.rows < otherMaxRows }
             ?: run {
                 finishActive(other)
                 start(UUID.randomUUID().toString(), OTHER).also { other = it }
             }
+        val recorder = target.recorder ?: return
         var stream = name
         var n = 1
         while (target.columns[stream]?.let { it != columns } == true) stream = "$name#${++n}"
         target.columns[stream] = columns
-        val writer = target.recorder.stream(stream, *columns.toTypedArray())
+        val writer = recorder.stream(stream, *columns.toTypedArray())
         for (i in timestampsNs.indices) writer.append(timestampsNs[i], *values[i])
         target.rows += timestampsNs.size
     }
@@ -149,6 +174,7 @@ class RawSessions(
     fun clear() {
         current = null
         other = null
+        suppressed = false
         awaitWritten()
         synchronized(fileLock) { list().forEach { it.delete() } }
     }
@@ -158,6 +184,7 @@ class RawSessions(
             if (closed) return
             finishActive(other).also { other = null }
             finishActive(current).also { current = null }
+            suppressed = false
             closed = true
         }
         awaitWritten()
@@ -176,12 +203,12 @@ class RawSessions(
 
     /** Snapshots [active] here; compressing and writing happen on the background thread. */
     private fun finishActive(active: Active?) {
-        active ?: return
+        val recorder = active?.takeUnless { it.discard }?.recorder ?: return
         if (active.rows == 0 && active.kind == OTHER) return
         // Named apart: inside the header's copy() "device" would be the header's own field.
         val deviceName = device
         val version = appVersion
-        val log = active.recorder.build { copy(device = deviceName, appVersion = version) }
+        val log = recorder.build { copy(device = deviceName, appVersion = version) }
         val name = fileName(active.startedAtMs, active.kind, active.id)
         submitWrite { write(name, log.encode()) }
     }
