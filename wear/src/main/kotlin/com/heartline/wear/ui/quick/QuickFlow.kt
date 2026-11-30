@@ -65,7 +65,7 @@ fun QuickFlow(
         // Started from the phone, it goes on while the watch screen is off (the wrist lowered to
         // look at the phone); leaving the screen (back) still cancels it, below.
         if (remote != null) {
-            vm.logRemoteHidden(remote.link)
+            if (!remote.finished) vm.logRemoteHidden(remote.link)
         } else if (state is QuickState.Measuring) {
             vm.cancel()
         }

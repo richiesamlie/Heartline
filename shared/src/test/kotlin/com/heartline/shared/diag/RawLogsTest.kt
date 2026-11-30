@@ -3,6 +3,7 @@
 
 package com.heartline.shared.diag
 
+import com.heartline.shared.bp.BpSessionHeader
 import com.heartline.shared.bp.BpSessionLog
 import com.heartline.shared.bp.SensorStream
 import com.heartline.shared.diag.IdleTimeoutInputStream
@@ -356,5 +357,68 @@ class RawLogsTest {
         } finally {
             java.util.TimeZone.setDefault(previousTz)
         }
+    }
+
+    @Test
+    fun bufferedBpSessionLogRoundTripsLargeMultiStreamRecording() {
+        fun buildStream(name: String, cols: List<String>, count: Int): SensorStream {
+            val times = LongArray(count) { 1_796_000_000_000_000_000L + it * 10_000_000L }
+            val vals = FloatArray(count * cols.size) { idx -> (idx % 97) * 0.25f - 10f }
+            return SensorStream(name, cols, times, vals)
+        }
+        val header = BpSessionHeader(
+            id = "sess-large-1",
+            startedAtMs = 1_796_000_000_000L,
+            kind = "measure",
+            device = "SM-R890",
+            appVersion = "0.0.2.288-dev.1",
+            algorithm = 7,
+            values = mapOf("fusion.systolic" to 131.0, "fusion.diastolic" to 92.0),
+            notes = mapOf("state" to "STEADY")
+        )
+        val streams = listOf(
+            buildStream("ppg", listOf("green", "ir", "red", "greenStatus", "irStatus", "redStatus"), 2_000),
+            buildStream("accel", listOf("x", "y", "z"), 10_000),
+            buildStream("gyro", listOf("x", "y", "z"), 10_000),
+            buildStream("rotation", listOf("x", "y", "z", "w"), 5_000)
+        )
+        val original = BpSessionLog(header, streams)
+
+        val encoded = original.encode()
+        val decoded = BpSessionLog.decode(encoded)
+
+        assertEquals(original.header, decoded.header)
+        assertEquals(streams.size, decoded.streams.size)
+        for ((expected, actual) in streams.zip(decoded.streams)) {
+            assertEquals(expected, actual)
+        }
+    }
+
+    @Test
+    fun discardedSessionSuppressesRowAcceptanceUntilDiscarded() {
+        val d = dir()
+        val s = sessions(d)
+        assertTrue(s.acceptingRows)
+
+        val discardId = s.begin("bp_raw", mapOf("bpSession" to "s-1"), discard = true)
+        assertTrue(discardId.isNotEmpty())
+        assertFalse(s.acceptingRows)
+        assertEquals("", s.begin("irn_window", background = true))
+
+        s.rows("PPG_ON_DEMAND", listOf("PPG_GREEN"), longArrayOf(100L), listOf(floatArrayOf(123f)))
+        s.event("ignored", "bp_raw")
+        s.flush()
+        s.awaitWritten()
+        assertTrue(s.files().isEmpty())
+
+        s.discard(discardId)
+        assertTrue(s.acceptingRows)
+        s.rows("HEART_RATE_CONTINUOUS", listOf("HEART_RATE"), longArrayOf(200L), listOf(floatArrayOf(72f)))
+        s.flush()
+        s.awaitWritten()
+
+        val saved = s.files().single()
+        assertEquals(RawSessions.OTHER, RawSessions.kindOf(saved.name))
+        assertEquals(72f, decode(saved).stream("HEART_RATE_CONTINUOUS")!!.column("HEART_RATE")!!.single())
     }
 }

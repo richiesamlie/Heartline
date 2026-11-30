@@ -268,8 +268,10 @@ class BpSessionRunnerTest {
             val second = runner.prepare()!!
             assertTrue(first.rawId.isNotEmpty() && second.rawId.isNotEmpty())
             assertTrue(first.rawId != second.rawId)
+            assertTrue(!com.heartline.wear.diag.RawCapture.isRecording())
             com.heartline.wear.diag.RawCapture.discard(first.rawId)
             com.heartline.wear.diag.RawCapture.discard(second.rawId)
+            assertTrue(com.heartline.wear.diag.RawCapture.isRecording())
         } finally {
             com.heartline.wear.diag.RawCapture.setEnabled(false)
         }
@@ -293,5 +295,38 @@ class BpSessionRunnerTest {
             com.heartline.wear.diag.RawCapture.setEnabled(false)
             com.heartline.wear.diag.RawCapture.clear()
         }
+    }
+
+    @Test
+    fun postRecordingHeartbeatEmitsUntilDoneAndSchedulesSyncBeforeSessionEncode() = runBlocking {
+        val features = PpgFeatures.extract(SyntheticPpg.generate(20.0, 68.0, 0.5), 100)!!
+        bp.setCalibration(BpCalibration("c", System.currentTimeMillis(), List(3) { CalibrationPoint(features, 122, 80, 68) }))
+        val sessionsDir = File(File(ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir, "bp-runner-test"), WatchRecordStore.SESSIONS)
+        val hasHlbpAtSync = mutableListOf<Boolean>()
+        var heightCalls = 0
+        val runner = BpSessionRunner(
+            FakePpgSource(chunkDelayMs = 0),
+            bp,
+            records,
+            { hasHlbpAtSync += sessionsDir.listFiles()?.any { it.extension == "hlbp" } == true },
+            uiIntervalMs = 0,
+            heightCm = {
+                heightCalls++
+                if (heightCalls == 2) Thread.sleep(30)
+                null
+            },
+            heartbeatIntervalMs = 1L,
+        )
+        val states = java.util.Collections.synchronizedList(mutableListOf<BpRunState>())
+        runner.run(runner.prepare()!!) { states += it }
+
+        assertTrue(states.last() is BpRunState.Done)
+        assertTrue(
+            "expected at least one post-recording heartbeat measuring state",
+            states.dropLast(1).any { it is BpRunState.Measuring && it.settling && it.secondsLeft == 0 && it.progress >= 0.99f },
+        )
+        assertEquals(listOf(false, true), hasHlbpAtSync)
+        assertEquals(1, records.pending().size)
+        assertEquals(1, records.pendingSessions().size)
     }
 }

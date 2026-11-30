@@ -168,6 +168,7 @@ class BpSessionRunner(
     private val noContactTimeoutMs: Long = NO_CONTACT_TIMEOUT_MS,
     private val maxPreciseLeadOffSeconds: Int = MAX_PRECISE_LEAD_OFF_SECONDS,
     private val preTouchTimeoutMs: Long = PRECISE_PRE_TOUCH_TIMEOUT_MS,
+    private val heartbeatIntervalMs: Long = POST_RECORDING_HEARTBEAT_MS,
 ) {
     /** The last reading stored (for the phone, when it started the measurement). */
     @Volatile
@@ -198,7 +199,7 @@ class BpSessionRunner(
         val startedAt = now()
         val id = UUID.randomUUID().toString()
         val log = BpSessionRecorder(id, if (capture != null) "calibration" else "measure", startedAt, now)
-        val rawId = RawCapture.begin("bp_raw", mapOf("bpSession" to id))
+        val rawId = RawCapture.begin("bp_raw", mapOf("bpSession" to id), discard = true)
         val header: BpSessionHeader.() -> BpSessionHeader = {
             copy(
                 mode = if (effective == BpRunMode.PRECISE) BpSessionHeader.MODE_PRECISE else BpSessionHeader.MODE_QUICK,
@@ -256,45 +257,82 @@ class BpSessionRunner(
         log.value(BpSessionStreams.VALUE_HEIGHT, heightCm())
         imu.start()
         log.event("recording.start", session.effective.name)
-        val recorded = if (session.effective == BpRunMode.PRECISE) recordPrecise(log, emit) else recordQuick(log, session.capture, emit)
-        val movement = imu.stop()
-        val streams = imu.streams()
-        streams.all().forEach { log.attach(it) }
-        log.event("recording.end")
-        log.value("motion.sdAll", movement)
-        val input = when (recorded) {
-            is Recorded.Failure -> {
-                finish(log, session.rawId, header)
-                emit(recorded.state)
-                return
-            }
-            is Recorded.Session -> recorded.input.copy(
-                imu = streams,
-                skinTempC = temp?.objectC,
-                edaMicroSiemens = eda,
-                heightCm = heightCm(),
-                recentEcg = recentRhythm(),
-            )
+        var lastMeasuring: BpRunState.Measuring? = null
+        val trackingEmit: (BpRunState) -> Unit = { state ->
+            if (state is BpRunState.Measuring) lastMeasuring = state
+            emit(state)
         }
-        // Quick mode must be still; the precise maneuver moves the arm on purpose.
-        if (session.effective == BpRunMode.QUICK) {
-            val t = input.greenTimesNs
-            val still = (if (t != null && t.size >= minSeconds * input.fs) streams.motionSd(t[t.size - minSeconds * input.fs], t.last()) else null) ?: movement
-            log.value("motion.sdWindow", still)
-            if (still != null && still > MotionMeter.MAX_STILL) {
-                HLog.i(TAG, "BP: moved during recording (${"%.2f".format(still)} m/s²)")
-                log.note("result", "moving")
-                finish(log, session.rawId, header)
-                emit(BpRunState.Moving)
-                return
-            }
-        }
-        val endState = if (session.capture != null) {
-            finishCalibration(session.capture, input, log, id).also { finish(log, session.rawId, header) }
+        val recorded = if (session.effective == BpRunMode.PRECISE) {
+            recordPrecise(log, trackingEmit)
         } else {
-            finishMeasurement(input, session.startedAt, log, id, session.rawId, header)
+            recordQuick(log, session.capture, trackingEmit)
+        }
+        val endState = withPostRecordingHeartbeat(lastMeasuring, emit) {
+            val movement = imu.stop()
+            val streams = imu.streams()
+            streams.all().forEach { log.attach(it) }
+            log.event("recording.end")
+            log.value("motion.sdAll", movement)
+            val input = when (recorded) {
+                is Recorded.Failure -> {
+                    finish(log, session.rawId, header)
+                    return@withPostRecordingHeartbeat recorded.state
+                }
+                is Recorded.Session -> recorded.input.copy(
+                    imu = streams,
+                    skinTempC = temp?.objectC,
+                    edaMicroSiemens = eda,
+                    heightCm = heightCm(),
+                    recentEcg = recentRhythm(),
+                )
+            }
+            // Quick mode must be still; the precise maneuver moves the arm on purpose.
+            if (session.effective == BpRunMode.QUICK) {
+                val t = input.greenTimesNs
+                val still = (if (t != null && t.size >= minSeconds * input.fs) streams.motionSd(t[t.size - minSeconds * input.fs], t.last()) else null) ?: movement
+                log.value("motion.sdWindow", still)
+                if (still != null && still > MotionMeter.MAX_STILL) {
+                    HLog.i(TAG, "BP: moved during recording (${"%.2f".format(still)} m/s²)")
+                    log.note("result", "moving")
+                    finish(log, session.rawId, header)
+                    return@withPostRecordingHeartbeat BpRunState.Moving
+                }
+            }
+            if (session.capture != null) {
+                finishCalibration(session.capture, input, log, id).also { finish(log, session.rawId, header) }
+            } else {
+                finishMeasurement(input, session.startedAt, log, id, session.rawId, header)
+            }
         }
         emit(endState)
+    }
+
+    private suspend fun <T> withPostRecordingHeartbeat(
+        last: BpRunState.Measuring?,
+        emit: (BpRunState) -> Unit,
+        block: suspend () -> T,
+    ): T {
+        if (last == null || heartbeatIntervalMs <= 0L) return block()
+        return coroutineScope {
+            val heartbeat = launch(Dispatchers.Default) {
+                while (true) {
+                    delay(heartbeatIntervalMs)
+                    emit(
+                        last.copy(
+                            progress = maxOf(last.progress, 0.99f),
+                            secondsLeft = 0,
+                            trace = last.trace.copyOf(),
+                            settling = true,
+                        ),
+                    )
+                }
+            }
+            try {
+                block()
+            } finally {
+                heartbeat.cancel()
+            }
+        }
     }
 
     private sealed interface Recorded {
@@ -714,6 +752,7 @@ class BpSessionRunner(
                 )
                 records.add(meta, wave)
                 lastRecord = meta
+                sync.schedule()
                 finish(log, rawId) { header().copy(recordId = recordId) }
                 BpRunState.Done(
                     e.systolic,
@@ -845,6 +884,7 @@ class BpSessionRunner(
         const val LIFT_DEBOUNCE_MS = 300
         const val MAX_PRECISE_LEAD_OFF_SECONDS = 10
         const val PRECISE_PRE_TOUCH_TIMEOUT_MS = 60_000L
+        const val POST_RECORDING_HEARTBEAT_MS = 2_000L
 
         private fun calibrationGrade(f: PpgFeatureVector) =
             f.quality >= 0.7 &&

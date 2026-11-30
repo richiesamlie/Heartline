@@ -45,9 +45,15 @@ object RawCapture {
     /**
      * Starts a measurement session ("ecg", "spo2", "bia", …); returns its id for [end]. A
      * [background] one (a monitoring window) doesn't interrupt a measurement that is running.
+     * When [discard] is true, row capture is suppressed without allocating a recorder or saving a
+     * file.
      */
-    fun begin(kind: String, notes: Map<String, String> = emptyMap(), background: Boolean = false): String =
-        sessions?.begin(kind, notes.redacted(), background).orEmpty()
+    fun begin(
+        kind: String,
+        notes: Map<String, String> = emptyMap(),
+        background: Boolean = false,
+        discard: Boolean = false,
+    ): String = sessions?.begin(kind, notes.redacted(), background, discard).orEmpty()
 
     fun end(id: String, values: Map<String, Double?> = emptyMap(), notes: Map<String, String> = emptyMap()) {
         sessions?.end(id, values, notes.redacted())
@@ -84,25 +90,25 @@ object RawCapture {
         sessions?.clear()
     }
 
-    internal fun isRecording(): Boolean = sessions?.enabled == true
+    internal fun isRecording(): Boolean = sessions?.acceptingRows == true
 
     internal fun writeRows(stream: String, columns: List<String>, timestampsNs: LongArray, values: List<FloatArray>) {
         val s = sessions ?: return
-        if (!s.enabled || values.isEmpty()) return
+        if (!s.acceptingRows || values.isEmpty()) return
         s.rows(stream, columns, timestampsNs, values)
     }
 
     /** Values that come from elsewhere (Health Services): one row per (wall-clock ms, values). */
     fun values(stream: String, columns: List<String>, rows: List<Pair<Long, FloatArray>>) {
         val s = sessions ?: return
-        if (!s.enabled || rows.isEmpty()) return
+        if (!s.acceptingRows || rows.isEmpty()) return
         s.rows(stream, columns, LongArray(rows.size) { rows[it].first * 1_000_000 }, rows.map { it.second })
     }
 
     /** Every value of an Android sensor event (accelerometer, gyroscope, rotation, …). */
     fun android(event: SensorEvent) {
         val s = sessions ?: return
-        if (!s.enabled) return
+        if (!s.acceptingRows) return
         // Sensor time is elapsed-realtime ns; the sessions use the wall clock.
         val wallNs = event.timestamp + (System.currentTimeMillis() * 1_000_000 - SystemClock.elapsedRealtimeNanos())
         val n = event.values.size
