@@ -219,7 +219,7 @@ val phoneModule = module {
             probe = { transport.probe() },
             features = features::get,
             calibrated = { bp.calibration.first()?.isValid(System.currentTimeMillis()) == true },
-            open = { route -> opener.open(com.heartline.datalayer.DeepLinks.watch(route)) },
+            open = { route -> opener.open(com.heartline.datalayer.DeepLinks.watch(route)) || sender.openOnWatch(route) },
             cancelOnWatch = sender::cancelMeasure,
             recordSince = { metric, since ->
                 val kind = com.heartline.shared.model.RecordKind.entries.firstOrNull { it.metric == metric }

@@ -257,4 +257,74 @@ class DiagnosticsTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun watchPartsRecoversArchiveOffloadedDuringManifestAndSkipsCorruptGzipWithoutTruncatingZip() = runTest {
+        val root = File(context.cacheDir, "zip-recover").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        try {
+            val archiveDir = File(root, "archive").apply { mkdirs() }
+            val archive = com.heartline.shared.diag.WatchLogArchive(archiveDir, budgetBytes = 10_000_000L, freeBytes = { Long.MAX_VALUE })
+            val segBytes = ByteArray(0).let {
+                val segDir = File(root, "seg-src").apply { mkdirs() }
+                val log = SegmentedLog(segDir, budgetBytes = Long.MAX_VALUE, segmentBytes = 8, freeBytes = { Long.MAX_VALUE })
+                log.append("watch line recovered from archive\n")
+                log.seal()
+                log.segments().single().readBytes()
+            }
+            val manifest = com.heartline.shared.sync.LogManifest(
+                "watch head\n",
+                listOf(com.heartline.shared.sync.LogSegment("seg-00000001.log.gz", 0L)),
+            )
+            lateinit var remote: RemoteLogs
+            remote = RemoteLogs(
+                send = { req ->
+                    if (req.manifest) {
+                        // Simulate watch LogOffload delivering seg-00000001.log.gz while manifest() runs.
+                        archive.receive(
+                            com.heartline.shared.diag.LogFiles.LOG,
+                            "seg-00000001.log.gz",
+                            segBytes.inputStream(),
+                        )
+                        remote.onLogs(req.requestId, com.heartline.shared.sync.Protocol.json.encodeToString(com.heartline.shared.sync.LogManifest.serializer(), manifest).encodeToByteArray())
+                        true
+                    } else {
+                        false
+                    }
+                },
+                idleMs = 1_000L,
+                attempts = 1,
+                io = Dispatchers.IO,
+            )
+            val exporter = PhoneLogExporter(context, SettingsRepository(context), UpdateRepository(context, "1.0.0"), remote, archive = archive)
+            val watchParts = exporter.watchParts(File(root, "work").apply { mkdirs() })
+            assertTrue(watchParts.log.reached)
+            assertTrue(watchParts.log.text().contains("watch line recovered from archive"))
+
+            // Corrupt gzip segment in LogParts must not abort writeAll before writing subsequent entries.
+            val badSeg = File(root, "seg-00000002.log.gz").apply { writeBytes(byteArrayOf()) }
+            val validSession = session("ecg", "ecg99999-z", 1_790_000_000_000L)
+            val sessionFile = File(root, RawSessions.fileName(validSession.header.startedAtMs, validSession.header.kind, validSession.header.id)).apply {
+                writeBytes(validSession.encode())
+            }
+            val zipBytes = ByteArrayOutputStream()
+            java.util.zip.ZipOutputStream(zipBytes).use { zip ->
+                exporter.writeAll(
+                    zip,
+                    PhoneLogExporter.LogParts("phone head\n", emptyList(), null),
+                    PhoneLogExporter.WatchParts(PhoneLogExporter.LogParts("watch head\n", listOf(badSeg), null), listOf(sessionFile)),
+                )
+            }
+            val entries = linkedMapOf<String, String>()
+            java.util.zip.ZipInputStream(zipBytes.toByteArray().inputStream()).use { zip ->
+                generateSequence { zip.nextEntry }.forEach { entries[it.name] = zip.readBytes().decodeToString() }
+            }
+            assertTrue(entries.getValue("watch.log").contains("could not be read"))
+            assertTrue(entries.keys.any { it.startsWith("sessions/") && it.endsWith("header.json") })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

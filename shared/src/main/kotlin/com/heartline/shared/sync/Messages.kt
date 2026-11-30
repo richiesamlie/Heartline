@@ -126,6 +126,9 @@ data class CaptureResult(
 object Features {
     /** Measurements started from the phone: the `remote/<METRIC>` watch route and the MEASURE_ messages. */
     const val REMOTE_MEASURE = "remote_measure_v1"
+
+    /** Calibration rounds carried in `RemoteMeasureLink` (`&capture=<id>`), without a competing `/bp/calib-capture` trigger. */
+    const val REMOTE_CALIBRATION = "remote_calib_v1"
 }
 
 /** Where a measurement started from the phone is. */

@@ -61,6 +61,9 @@ class RemoteMeasureTest {
         assertEquals(link, RemoteMeasureLink.parse(link.route))
         val round = RemoteMeasureLink(Metric.BLOOD_PRESSURE, "cal", round = 2)
         assertEquals(round, RemoteMeasureLink.parse(round.route))
+        val calib = RemoteMeasureLink(Metric.BLOOD_PRESSURE, "cal", round = 2, captureId = "cap-1")
+        assertEquals("remote/BLOOD_PRESSURE?session=cal&round=2&capture=cap-1", calib.route)
+        assertEquals(calib, RemoteMeasureLink.parse(calib.route))
     }
 
     @Test fun linkRejectsWhatCannotBeMeasuredFromThePhone() {
@@ -70,6 +73,8 @@ class RemoteMeasureTest {
         assertNull(RemoteMeasureLink.parse("remote/NOPE?session=x"))
         assertNull(RemoteMeasureLink.parse("quick/SPO2"))
         assertNull(RemoteMeasureLink(Metric.BLOOD_PRESSURE, "c", round = 9).route.let(RemoteMeasureLink::parse)?.round)
+        assertNull(RemoteMeasureLink.parse("remote/SPO2?session=x&capture=cap-1")?.captureId)
+        assertNull(RemoteMeasureLink.parse("remote/BLOOD_PRESSURE?session=x&round=1&capture=../bad")?.captureId)
     }
 
     @Test fun onlyKeyFreeMetricsMeasureOnThePhone() {
@@ -157,6 +162,27 @@ class RemoteMeasureTest {
         assertEquals(result, results.single())
         assertTrue("acked direct send leaves outbox empty", box.messages.isEmpty())
         jobs.forEach { it.cancel() }
+    }
+
+    @Test fun flushSkipsRecentlySentMeasureResultWithinGraceWindow() = runBlocking {
+        val (watchSide, phoneSide) = InMemoryTransport.pair()
+        val box = Box()
+        val results = mutableListOf<MeasureResult>()
+        var now = 1_000L
+        val watch = WatchSyncEngine(watchSide, box, clockMs = { now })
+        val phone = PhoneSyncEngine(phoneSide, NoRecords, onMeasureResult = { results += it })
+        val job = phoneSide.incoming.onEach { phone.handle(it) }.launchIn(this)
+        yield()
+
+        val result = MeasureResult("r-grace", "s-grace", Metric.HEART_RATE, MeasureOutcome.OK, recordId = "rec-grace")
+        box.messages += PendingMessage(result.id, Protocol.MEASURE_RESULT, Protocol.json.encodeToString(result).encodeToByteArray())
+        assertTrue(watch.sendMeasureResult(result))
+        assertEquals(0, watch.flush())
+        now += WatchSyncEngine.IMMEDIATE_GRACE_MS + 1L
+        assertEquals(1, watch.flush())
+        repeat(20) { yield() }
+        assertEquals(2, results.size)
+        job.cancel()
     }
 
     @Test fun heartRateCheckWaitsForGoodReadings() {

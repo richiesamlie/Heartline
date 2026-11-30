@@ -183,8 +183,12 @@ class BpSessionRunner(
 
     fun isCalibrated(): Boolean = bpStore.calibration.value?.isValid(now()) == true
 
-    fun prepare(mode: BpRunMode = BpRunMode.QUICK, calibrationSession: Boolean = false): PreparedBpSession? {
-        val capture = if (calibrationSession) bpStore.currentCapture(now()) else null
+    fun prepare(
+        mode: BpRunMode = BpRunMode.QUICK,
+        calibrationSession: Boolean = false,
+        captureRequest: CaptureRequest? = null,
+    ): PreparedBpSession? {
+        val capture = if (calibrationSession) captureRequest ?: bpStore.currentCapture(now()) else null
         HLog.i(TAG, "BP start: ${capture?.let { "calibration round ${it.round}" } ?: "measure"} (calibrationSession=$calibrationSession)")
         if (capture == null && !isCalibrated()) {
             bpStore.calibration.value?.let { HLog.i(TAG, "BP needs calibration: ${BpPipeline.needsCalibrationReason(it, now())}") }
@@ -648,7 +652,9 @@ class BpSessionRunner(
         )
         records.enqueueMessage(result.id, Protocol.BP_CALIBRATION_CAPTURE, Protocol.json.encodeToString(result).encodeToByteArray())
         sync.schedule()
-        bpStore.setPendingCapture(null)
+        if (bpStore.pendingCapture.value?.let { it.captureId == capture.captureId && it.round == capture.round } == true) {
+            bpStore.setPendingCapture(null)
+        }
         log.note("result", "calibration round ${capture.round}")
         return BpRunState.CalibrationRecorded(capture.round)
     }
@@ -749,10 +755,10 @@ class BpSessionRunner(
         session.header.values.entries.sortedBy { it.key }.chunked(12).forEach { chunk -> HLog.d(RAW_TAG, chunk.joinToString { "${it.key}=${"%.4g".format(it.value)}" }) }
         session.header.notes.entries.sortedBy { it.key }.forEach { (k, v) -> HLog.d(RAW_TAG, "note $k=$v") }
         session.header.events.forEach { e -> HLog.d(RAW_TAG, "event +${e.tMs}ms ${e.type}${if (e.detail.isEmpty()) "" else " ${e.detail}"}") }
-        runCatching { records.addSession(session) }.onFailure { HLog.w(RAW_TAG, "session not stored", it) }
+        val stored = runCatching { records.addSession(session) }.onFailure { HLog.w(RAW_TAG, "session not stored", it) }.isSuccess
         active?.takeIf { it.id == session.header.id }?.finished = true
         RawCapture.discard(rawId)
-        RawCapture.saveBpSession(session)
+        if (!stored) RawCapture.saveBpSession(session)
         sync.schedule()
     }
 

@@ -262,10 +262,10 @@ class SyncTest {
         val android = "http://schemas.android.com/apk/res/android"
         val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
         val expected = listOf(
-            "phone/src/main/AndroidManifest.xml" to ".sync.PhoneSyncService",
-            "wear/src/main/AndroidManifest.xml" to ".sync.WatchSyncService"
+            Triple("phone/src/main/AndroidManifest.xml", ".sync.PhoneSyncService", "/heartline_watch"),
+            Triple("wear/src/main/AndroidManifest.xml", ".sync.WatchSyncService", "/heartline_phone")
         )
-        expected.forEach { (manifestPath, serviceName) ->
+        expected.forEach { (manifestPath, serviceName, capPrefix) ->
             val doc = factory.newDocumentBuilder().parse(File(root, manifestPath))
             val services = doc.getElementsByTagName("service")
             val service = (0 until services.length)
@@ -279,6 +279,7 @@ class SyncTest {
             }
             assertTrue("com.google.android.gms.wearable.MESSAGE_RECEIVED" in actions)
             assertTrue("com.google.android.gms.wearable.CHANNEL_EVENT" in actions)
+            assertTrue("com.google.android.gms.wearable.CAPABILITY_CHANGED" in actions)
             val data = service.getElementsByTagName("data").let { list ->
                 (0 until list.length).map { list.item(it) as Element }
             }
@@ -290,7 +291,57 @@ class SyncTest {
                         it.getAttributeNS(android, "pathPrefix") == "/hl/v1"
                 }
             )
+            assertTrue(
+                "$serviceName must filter wear://*$capPrefix for CAPABILITY_CHANGED",
+                data.any {
+                    it.getAttributeNS(android, "scheme") == "wear" &&
+                        it.getAttributeNS(android, "host") == "*" &&
+                        it.getAttributeNS(android, "pathPrefix") == capPrefix
+                }
+            )
         }
+    }
+
+    @Test
+    fun calibrationAndLargeOutboxMessagesUseChannelTransport() = runBlocking {
+        val largePaths = mutableListOf<String>()
+        val smallPaths = mutableListOf<String>()
+        val (phoneSide, watchSide) = InMemoryTransport.pair()
+        val recordingPhone = object : SyncTransport by phoneSide {
+            override suspend fun send(path: String, data: ByteArray): Boolean {
+                smallPaths += path
+                return phoneSide.send(path, data)
+            }
+
+            override suspend fun sendLarge(path: String, data: ByteArray): Boolean {
+                largePaths += path
+                return phoneSide.sendLarge(path, data)
+            }
+        }
+        val recordingWatch = object : SyncTransport by watchSide {
+            override suspend fun send(path: String, data: ByteArray): Boolean {
+                smallPaths += path
+                return watchSide.send(path, data)
+            }
+
+            override suspend fun sendLarge(path: String, data: ByteArray): Boolean {
+                largePaths += path
+                return watchSide.sendLarge(path, data)
+            }
+        }
+        val sender = PhoneSyncSender(recordingPhone, MemorySink())
+        assertTrue(sender.sendCalibration(null))
+
+        val hugePayload = ByteArray(WatchSyncEngine.LARGE_MESSAGE_BYTES + 1) { 'x'.code.toByte() }
+        val box = object : Outbox {
+            override suspend fun pending() = emptyList<OutboxItem>()
+            override suspend fun pendingMessages() = listOf(PendingMessage("big-1", Protocol.BP_CALIBRATION_CAPTURE, hugePayload))
+            override suspend fun markDelivered(id: String) {}
+        }
+        val watch = WatchSyncEngine(recordingWatch, box)
+        assertEquals(1, watch.flush())
+        assertEquals(listOf(Protocol.BP_CALIBRATION, Protocol.BP_CALIBRATION_CAPTURE), largePaths)
+        assertTrue(smallPaths.isEmpty())
     }
 
     @Test

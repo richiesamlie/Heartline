@@ -99,10 +99,12 @@ private fun NavHostController.openExternal(link: String) {
         return
     }
     val launcherBelow = runCatching { getBackStackEntry(Routes.LAUNCHER) }.isSuccess
+    val remoteHere = currentBackStackEntry?.destination?.route == Routes.REMOTE
     navigate(route) {
         when {
             entry.external -> popUpTo(graph.id) { inclusive = true }
             launcherBelow -> popUpTo(Routes.LAUNCHER)
+            remoteHere -> popUpTo(Routes.REMOTE) { inclusive = true }
         }
         launchSingleTop = true
     }
@@ -252,12 +254,25 @@ private fun AppNavHost(nav: NavHostController, gate: SetupGateViewModel, haptics
                     nullable = true
                     defaultValue = null
                 },
+                androidx.navigation.navArgument("capture") {
+                    type = androidx.navigation.NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
             ),
         ) { entry ->
             val metric = entry.arguments?.getString("metric")?.let { name -> Metric.entries.firstOrNull { it.name == name } }
             val session = entry.arguments?.getString("session")
             if (metric != null && session != null && metric.measuresOnPhone) {
-                val link = com.heartline.shared.measure.RemoteMeasureLink(metric, session, entry.arguments?.getString("round")?.toIntOrNull())
+                val round = entry.arguments?.getString("round")?.toIntOrNull()?.takeIf { it in 1..4 }
+                val capture = if (round != null) {
+                    entry.arguments?.getString("capture")?.takeIf {
+                        it.isNotBlank() && it.length <= 64 && com.heartline.shared.sync.Protocol.isSafeId(it)
+                    }
+                } else {
+                    null
+                }
+                val link = com.heartline.shared.measure.RemoteMeasureLink(metric, session, round, capture)
                 RemoteMeasureFlow(link, onExit = exit)
             } else {
                 LaunchedEffect(Unit) { exit() }

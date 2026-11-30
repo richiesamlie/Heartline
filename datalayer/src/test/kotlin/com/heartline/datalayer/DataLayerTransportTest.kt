@@ -140,4 +140,19 @@ class DataLayerTransportTest {
         gate.complete(Unit)
         slowCollector.cancel()
     }
+
+    @Test
+    fun onPeerReachableResetsActiveBackoffImmediately() {
+        var now = 1_000L
+        val backoff = PeerBackoff(clockMs = { now }, firstMs = 30_000L, maxMs = 300_000L)
+        backoff.onLookup(found = false)
+        assertFalse(backoff.shouldTry())
+        assertTrue(backoff.waitLeftMs() > 0L)
+
+        val transport = DataLayerTransport(context, "heartline_phone", backoff)
+        transport.onPeerReachable()
+
+        assertTrue(backoff.shouldTry())
+        assertEquals(0L, backoff.waitLeftMs())
+    }
 }

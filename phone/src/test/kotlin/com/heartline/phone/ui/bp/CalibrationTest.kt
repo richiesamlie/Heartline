@@ -213,4 +213,108 @@ class CalibrationTest {
         assertTrue(files.getValue("bp/cuff-checks.csv").decodeToString().startsWith("atMs,readingId,sessionId"))
         watchJob.cancel()
     }
+
+    @Test
+    fun phoneDrivenCalibrationSendsRemoteLinkWithoutCompetingCaptureRequest() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val (phoneSide, watchSide) = InMemoryTransport.pair()
+        val records = RecordRepository(db.records(), WaveStore(File(context.cacheDir, "cal-remote")))
+        val sender = PhoneSyncSender(phoneSide, records)
+        val bp = BpRepository(db.bp(), records, sender = sender)
+        val engine = PhoneSyncEngine(phoneSide, records, onCaptureResult = { bp.onCaptureResult(it) }, sender = sender)
+
+        val captureRequests = mutableListOf<CaptureRequest>()
+        val openedRoutes = mutableListOf<String>()
+        val watchJob = watchSide.incoming.onEach { env ->
+            when (env.path) {
+                Protocol.BP_CALIBRATION_CAPTURE -> captureRequests += Protocol.json.decodeFromString<CaptureRequest>(env.data.decodeToString())
+                Protocol.OPEN -> openedRoutes += env.data.decodeToString()
+            }
+        }.launchIn(this)
+        yield()
+
+        val measure = com.heartline.phone.measure.MeasureSessionManager(
+            probe = { com.heartline.shared.sync.PeerProbe.REACHABLE },
+            features = { listOf(com.heartline.shared.sync.Features.REMOTE_MEASURE, com.heartline.shared.sync.Features.REMOTE_CALIBRATION) },
+            calibrated = { false },
+            open = { route -> openedRoutes += route; true },
+            cancelOnWatch = { true },
+            recordSince = { _, _ -> null },
+            scope = this,
+            now = { 1_000L },
+        )
+        val vm = CalibrationViewModel(
+            bp,
+            openOnWatch = { route -> sender.openOnWatch(route) },
+            now = { 1_000L },
+            measure = measure,
+        )
+        vm.startRound()
+        withTimeout(5_000) { while (openedRoutes.isEmpty()) delay(5) }
+        assertTrue("modern calibration must not also send /bp/calib-capture", captureRequests.isEmpty())
+        val parsed = com.heartline.shared.measure.RemoteMeasureLink.parse(openedRoutes.single())!!
+        assertEquals(1, parsed.round)
+        val captureId = parsed.captureId!!
+
+        // Reply with features -> round advances to cuff entry, retryRound & openRoundOnWatch behave cleanly.
+        val features = PpgFeatures.extract(SyntheticPpg.generate(20.0), 100)!!
+        engine.handle(
+            com.heartline.shared.sync.Envelope(
+                Protocol.BP_CALIBRATION_CAPTURE,
+                Protocol.json.encodeToString(CaptureResult.serializer(), CaptureResult("r1", captureId, 1, features)).encodeToByteArray(),
+            ),
+        )
+        withTimeout(5_000) { vm.state.first { it.phase == CalibrationUi.Phase.ENTER_CUFF } }
+        vm.submitCuff(124, 80, 68)
+        withTimeout(5_000) { while (openedRoutes.size < 2) delay(5) }
+        assertTrue(captureRequests.isEmpty())
+        assertEquals(2, com.heartline.shared.measure.RemoteMeasureLink.parse(openedRoutes.last())?.round)
+
+        // Manual fallback button ("Measure on watch instead") sends explicit CaptureRequest + opens bp_calibration.
+        vm.openRoundOnWatch()
+        withTimeout(5_000) { while (captureRequests.isEmpty()) delay(5) }
+        assertEquals(2, captureRequests.single().round)
+        assertTrue("bp_calibration" in openedRoutes)
+        watchJob.cancel()
+    }
+
+    @Test
+    fun legacyWatchWithoutRemoteCalibrationFallsBackToCaptureRequestOnce() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val (phoneSide, watchSide) = InMemoryTransport.pair()
+        val records = RecordRepository(db.records(), WaveStore(File(context.cacheDir, "cal-legacy")))
+        val sender = PhoneSyncSender(phoneSide, records)
+        val bp = BpRepository(db.bp(), records, sender = sender)
+
+        val captureRequests = mutableListOf<CaptureRequest>()
+        val openedLegacy = mutableListOf<String>()
+        val watchJob = watchSide.incoming.onEach { env ->
+            if (env.path == Protocol.BP_CALIBRATION_CAPTURE) captureRequests += Protocol.json.decodeFromString<CaptureRequest>(env.data.decodeToString())
+        }.launchIn(this)
+        yield()
+
+        val remoteOpens = mutableListOf<String>()
+        val measure = com.heartline.phone.measure.MeasureSessionManager(
+            probe = { com.heartline.shared.sync.PeerProbe.REACHABLE },
+            features = { listOf(com.heartline.shared.sync.Features.REMOTE_MEASURE) },
+            calibrated = { false },
+            open = { route -> remoteOpens += route; true },
+            cancelOnWatch = { true },
+            recordSince = { _, _ -> null },
+            scope = this,
+            now = { 1_000L },
+        )
+        val vm = CalibrationViewModel(
+            bp,
+            openOnWatch = { route -> openedLegacy += route },
+            now = { 1_000L },
+            measure = measure,
+        )
+        vm.startRound()
+        withTimeout(5_000) { while (captureRequests.isEmpty() || openedLegacy.isEmpty()) delay(5) }
+        assertTrue(remoteOpens.isEmpty())
+        assertEquals(1, captureRequests.size)
+        assertEquals(listOf("bp_calibration"), openedLegacy)
+        watchJob.cancel()
+    }
 }

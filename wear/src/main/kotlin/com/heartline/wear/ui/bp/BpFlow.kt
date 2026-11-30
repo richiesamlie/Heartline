@@ -30,6 +30,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.heartline.shared.model.Metric
 import com.heartline.shared.sensor.PermissionPolicy
+import com.heartline.shared.sync.CaptureRequest
 import com.heartline.wear.R
 import com.heartline.wear.ui.components.Buzz
 import com.heartline.wear.ui.components.rememberBuzz
@@ -60,24 +61,35 @@ fun BpFlow(
     val prefs by vm.settings.collectAsStateWithLifecycle()
     val buzz = prefs.haptics
     val capture by vm.pendingCapture.collectAsStateWithLifecycle()
+    val remoteCapture = remember(remote) {
+        remote?.link?.let { link ->
+            val r = link.round
+            val cid = link.captureId
+            if (r != null && cid != null) CaptureRequest(cid, r) else null
+        }
+    }
+    val activeCapture = remoteCapture ?: capture
     val opened by vm.phoneOpened.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val activity = LocalActivity.current
     val haptics = LocalHapticFeedback.current
     val permissions = PermissionPolicy.permissionsFor(Metric.BLOOD_PRESSURE, Build.VERSION.SDK_INT).toTypedArray()
     var mode by remember { mutableStateOf(BpMode.QUICK) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { if (it.values.all { ok -> ok }) vm.start(mode, calibrationSession) }
-    fun start(chosen: BpMode = BpMode.QUICK) {
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (it.values.all { ok -> ok }) vm.start(mode, calibrationSession, remoteCapture)
+    }
+    fun start(chosen: BpMode = BpMode.QUICK, captureRequest: CaptureRequest? = remoteCapture) {
         mode = chosen
         val missing = permissions.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isEmpty()) vm.start(chosen, calibrationSession) else launcher.launch(missing.toTypedArray())
+        if (missing.isEmpty()) vm.start(chosen, calibrationSession, captureRequest) else launcher.launch(missing.toTypedArray())
     }
 
     LaunchedEffect(Unit) { if (!calibrationSession) vm.checkReady() }
     val recording = state is BpState.Preparing || state is BpState.Measuring
     if (remote != null) {
-        // Started from the phone: a measurement starts at once (a calibration round starts when
-        // its request is here, below), and every step goes to the phone.
+        // Started from the phone: a measurement starts at once (a calibration round carrying
+        // its capture id also starts at once; older phones still trigger via pendingCapture),
+        // and every step goes to the phone.
         LaunchedEffect(Unit) {
             if (vm.isRemoteCancelled(remote.link.sessionId)) {
                 remote.finish(MeasureOutcome.CANCELLED)
@@ -85,7 +97,7 @@ fun BpFlow(
                 return@LaunchedEffect
             }
             remote.report(MeasureStage.ACCEPTED)
-            if (!calibrationSession) start()
+            if (!calibrationSession || remoteCapture != null) start(captureRequest = remoteCapture)
         }
         LaunchedEffect(remote) {
             vm.remoteCancels.collect { id ->
@@ -155,9 +167,11 @@ fun BpFlow(
             } }
         }
     }
-    // A round requested by the phone starts right away while this screen is open.
-    LaunchedEffect(calibrationSession, capture, state is BpState.Idle || state is BpState.CalibrationRecorded) {
-        if (calibrationSession && capture != null && (state is BpState.Idle || state is BpState.CalibrationRecorded)) start(if (capture?.precise == true) BpMode.PRECISE else BpMode.QUICK)
+    // A round requested by the phone via /bp/calib-capture starts right away while this screen is open.
+    LaunchedEffect(calibrationSession, capture, remoteCapture, state is BpState.Idle || state is BpState.CalibrationRecorded) {
+        if (calibrationSession && remoteCapture == null && capture != null && (state is BpState.Idle || state is BpState.CalibrationRecorded)) {
+            start(if (capture?.precise == true) BpMode.PRECISE else BpMode.QUICK, captureRequest = null)
+        }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         // Started from the phone, it goes on while the watch screen is off (the wrist lowered to
@@ -197,14 +211,14 @@ fun BpFlow(
     }
 
     when (val s = state) {
-        BpState.Idle -> if (calibrationSession && capture == null) {
+        BpState.Idle -> if (calibrationSession && activeCapture == null) {
             CheckingScreen(Icons.Rounded.PhoneAndroid, stringResource(R.string.bp_waiting_phone_title), stringResource(R.string.bp_waiting_phone_body))
         } else {
             BpInstructionScreen(
-                capture?.round,
+                activeCapture?.round,
                 onStart = { start() },
-                onPrecise = if (vm.preciseAvailable && capture == null) ({ start(BpMode.PRECISE) }) else null,
-                precise = capture?.precise == true,
+                onPrecise = if (vm.preciseAvailable && activeCapture == null) ({ start(BpMode.PRECISE) }) else null,
+                precise = activeCapture?.precise == true,
             )
         }
         BpState.NeedsCalibration -> BpNeedsCalibrationScreen(
@@ -218,7 +232,7 @@ fun BpFlow(
             contact = s.contact,
             bpm = s.bpm,
             endIndex = s.endIndex,
-            calibrationRound = capture?.round,
+            calibrationRound = activeCapture?.round,
             showWave = prefs.liveWave,
             settling = s.settling,
             phase = s.phase,

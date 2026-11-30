@@ -177,6 +177,7 @@ class BpMeasureViewModel(
     private val mutable = MutableStateFlow<BpState>(BpState.Idle)
     val state: StateFlow<BpState> = mutable.asStateFlow()
     private var job: Job? = null
+    private var activeRelease: (() -> Unit)? = null
 
     val lastRecord: RecordMeta? get() = runner.lastRecord
 
@@ -188,10 +189,14 @@ class BpMeasureViewModel(
         if (!runner.isCalibrated()) mutable.value = BpState.NeedsCalibration
     }
 
-    fun start(mode: BpMode = BpMode.QUICK, calibrationSession: Boolean = false) {
+    fun start(
+        mode: BpMode = BpMode.QUICK,
+        calibrationSession: Boolean = false,
+        captureRequest: CaptureRequest? = null,
+    ) {
         val recording = mutable.value is BpState.Preparing || mutable.value is BpState.Measuring
         if (job?.isActive == true && recording) return
-        val session = runner.prepare(mode.toRunMode(), calibrationSession)
+        val session = runner.prepare(mode.toRunMode(), calibrationSession, captureRequest)
         if (session == null) {
             mutable.value = BpState.NeedsCalibration
             return
@@ -199,22 +204,31 @@ class BpMeasureViewModel(
         // Set before the job starts, so a second start() arriving at once is refused by the check above.
         mutable.value = BpState.Preparing
         coordinator?.recording(true)
+        val released = java.util.concurrent.atomic.AtomicBoolean(false)
+        val release: () -> Unit = {
+            if (released.compareAndSet(false, true)) coordinator?.recording(false)
+        }
+        activeRelease = release
         job = try {
             viewModelScope.launch {
                 try {
                     runner.run(session) { mutable.value = it.toUi() }
                 } finally {
-                    coordinator?.recording(false)
+                    release()
+                    if (activeRelease === release) activeRelease = null
                 }
             }
         } catch (t: Throwable) {
-            coordinator?.recording(false)
+            release()
+            if (activeRelease === release) activeRelease = null
             throw t
         }
     }
 
     fun cancel() {
         if (job?.isActive == true) runner.stopImu()
+        activeRelease?.invoke()
+        activeRelease = null
         job?.cancel()
         mutable.value = BpState.Idle
     }

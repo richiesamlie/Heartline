@@ -103,6 +103,8 @@ data class MeasureUi(
     val issue: MeasureIssue? = null,
     /** Blood-pressure calibration: the round. */
     val round: Int? = null,
+    /** Blood-pressure calibration: the wizard capture id. */
+    val captureId: String? = null,
     /** When [progress] arrived and how fast it has been rising (per ms), to predict it between messages. */
     val progressAtMs: Long = 0L,
     val ratePerMs: Float = 0f,
@@ -169,12 +171,12 @@ class MeasureSessionManager(
     private var watchdog: Job? = null
 
     /** Starts [metric] (blood pressure: calibration round [round]), unless the same one is already running. */
-    fun start(metric: Metric, round: Int? = null) {
+    fun start(metric: Metric, round: Int? = null, captureId: String? = null) {
         synchronized(lock) {
             val current = mutable.value
-            if (current != null && current.active && current.metric == metric && current.round == round) return
+            if (current != null && current.active && current.metric == metric && current.round == round && current.captureId == captureId) return
             if (current != null && current.active) cancelLocked()
-            val next = MeasureUi(metric, newId(), MeasureStep.CHECKING, now(), round = round)
+            val next = MeasureUi(metric, newId(), MeasureStep.CHECKING, now(), round = round, captureId = captureId)
             mutable.value = next
             lastSeq = -1
             HLog.i(TAG, "start $metric${round?.let { " round $it" } ?: ""} (${next.sessionId})")
@@ -193,9 +195,18 @@ class MeasureSessionManager(
         }
         val known = features()
         if (known != null && Features.REMOTE_MEASURE !in known) return fail(ui.sessionId, MeasureIssue.WATCH_OUTDATED)
+        if (ui.round != null && ui.captureId != null && known != null && Features.REMOTE_CALIBRATION !in known) {
+            return fail(ui.sessionId, MeasureIssue.WATCH_OUTDATED)
+        }
         if (ui.metric == Metric.BLOOD_PRESSURE && ui.round == null && !calibrated()) return fail(ui.sessionId, MeasureIssue.NEEDS_CALIBRATION)
-        update(ui.sessionId) { it.copy(step = MeasureStep.OPENING) }
-        val route = RemoteMeasureLink(ui.metric, ui.sessionId, ui.round).route
+        synchronized(lock) {
+            val cur = mutable.value
+            if (cur != null && cur.sessionId == ui.sessionId && cur.active) {
+                mutable.value = cur.copy(step = MeasureStep.OPENING)
+                arm(ui.sessionId, OPEN_TIMEOUT_MS + ACCEPT_TIMEOUT_MS)
+            }
+        }
+        val route = RemoteMeasureLink(ui.metric, ui.sessionId, ui.round, ui.captureId).route
         if (!open(route)) return fail(ui.sessionId, MeasureIssue.NO_RESPONSE)
         synchronized(lock) {
             val cur = mutable.value
@@ -272,7 +283,7 @@ class MeasureSessionManager(
 
     fun retry() {
         val ui = synchronized(lock) { mutable.value } ?: return
-        start(ui.metric, ui.round)
+        start(ui.metric, ui.round, ui.captureId)
     }
 
     /** Forgets a finished session (the screen closed). */
@@ -297,7 +308,8 @@ class MeasureSessionManager(
                 if (record != null && ui.round == null) {
                     finish(sessionId, record.first, record.second)
                 } else {
-                    fail(sessionId, if (ui.step == MeasureStep.WAITING_WATCH) MeasureIssue.NO_RESPONSE else MeasureIssue.LOST)
+                    job?.cancel()
+                    fail(sessionId, if (ui.step == MeasureStep.OPENING || ui.step == MeasureStep.WAITING_WATCH) MeasureIssue.NO_RESPONSE else MeasureIssue.LOST)
                 }
             }
         }
@@ -334,6 +346,9 @@ class MeasureSessionManager(
 
     companion object {
         const val TAG = "Heartline/Measure"
+
+        /** Bound on RemoteOpener + fallback open call before giving up. */
+        const val OPEN_TIMEOUT_MS = 10_000L
 
         /** Opening plus the watch starting its app (a cold start takes a few seconds). */
         const val ACCEPT_TIMEOUT_MS = 15_000L

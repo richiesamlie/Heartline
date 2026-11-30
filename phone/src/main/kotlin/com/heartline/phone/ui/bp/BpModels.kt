@@ -257,6 +257,7 @@ class CalibrationViewModel(
     private var capturedGravity: List<Double>? = null
     private var capturedChannels: com.heartline.shared.bp.ChannelCapture? = null
     private var capturedSessionId: String? = null
+    private var fallbackSessionId: String? = null
 
     init {
         // A recalibration keeps the profile the user already entered.
@@ -283,10 +284,15 @@ class CalibrationViewModel(
             viewModelScope.launch {
                 manager.state.collect { session ->
                     val ui = mutable.value
+                    if (ui.phase != CalibrationUi.Phase.WAITING_FOR_WATCH) return@collect
                     val ours = session?.takeIf { it.metric == com.heartline.shared.model.Metric.BLOOD_PRESSURE && it.round == ui.round }
                     if (ours?.issue == com.heartline.phone.measure.MeasureIssue.WATCH_OUTDATED) {
                         // An older watch app runs the round itself once its calibration screen is open.
-                        openOnWatch(CALIBRATION_ROUTE)
+                        if (fallbackSessionId != ours.sessionId) {
+                            fallbackSessionId = ours.sessionId
+                            repository.requestCapture(CaptureRequest(captureId, ui.round))
+                            openOnWatch(CALIBRATION_ROUTE)
+                        }
                         mutable.value = ui.copy(watch = null)
                     } else {
                         mutable.value = ui.copy(watch = ours)
@@ -298,8 +304,12 @@ class CalibrationViewModel(
 
     /** Asks the watch for round [round]: run from the phone when it can, else the watch's calibration screen. */
     private suspend fun requestRound(round: Int) {
-        repository.requestCapture(CaptureRequest(captureId, round))
-        if (measure != null) measure.start(com.heartline.shared.model.Metric.BLOOD_PRESSURE, round) else openOnWatch(CALIBRATION_ROUTE)
+        if (measure != null) {
+            measure.start(com.heartline.shared.model.Metric.BLOOD_PRESSURE, round, captureId = captureId)
+        } else {
+            repository.requestCapture(CaptureRequest(captureId, round))
+            openOnWatch(CALIBRATION_ROUTE)
+        }
     }
 
     /** The round didn't work out on the watch: ask for it again. */
@@ -308,6 +318,7 @@ class CalibrationViewModel(
     /** Measure this round the old way: open the calibration screen on the watch. */
     fun openRoundOnWatch() = viewModelScope.launch {
         measure?.cancel()
+        repository.requestCapture(CaptureRequest(captureId, mutable.value.round))
         openOnWatch(CALIBRATION_ROUTE)
         mutable.value = mutable.value.copy(watch = null)
     }

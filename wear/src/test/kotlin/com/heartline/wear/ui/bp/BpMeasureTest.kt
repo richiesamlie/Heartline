@@ -106,6 +106,47 @@ class BpMeasureTest {
     }
 
     @Test
+    fun remoteCaptureRequestStartsWithoutPendingCaptureAndCancelClearsBusyOnce() = runBlocking {
+        val coordinator = com.heartline.wear.remote.RemoteMeasureCoordinator(
+            sendState = { true },
+            sendResult = {},
+            scope = this,
+        )
+        val runner = com.heartline.wear.bp.BpSessionRunner(
+            FakePpgSource(chunkDelayMs = 0),
+            bp,
+            records,
+            { scheduled++ },
+            uiIntervalMs = 0,
+        )
+        val directVm = BpMeasureViewModel(runner, coordinator = coordinator)
+        directVm.start(calibrationSession = true, captureRequest = CaptureRequest("cap-remote", 2))
+        val done = withTimeout(BP_TIMEOUT_MS) { directVm.state.first { it is BpState.CalibrationRecorded } } as BpState.CalibrationRecorded
+        assertEquals(2, done.round)
+        assertTrue(records.pendingMessages().single().payload.decodeToString().contains("cap-remote"))
+        assertEquals(false, coordinator.busy)
+
+        // Cancel during a slow session immediately clears coordinator.busy and never double-decrements.
+        val slowRunner = com.heartline.wear.bp.BpSessionRunner(
+            FakePpgSource(chunkDelayMs = 20),
+            bp,
+            records,
+            { scheduled++ },
+            uiIntervalMs = 0,
+        )
+        val slowVm = BpMeasureViewModel(slowRunner, coordinator = coordinator)
+        coordinator.recording(true) // baseline active other slot to verify no double-decrement
+        slowVm.start(calibrationSession = true, captureRequest = CaptureRequest("cap-cancel", 3))
+        withTimeout(BP_TIMEOUT_MS) { slowVm.state.first { it is BpState.Measuring && it.progress > 0f } }
+        slowVm.cancel()
+        assertTrue(coordinator.busy) // still 1 from baseline
+        kotlinx.coroutines.delay(50)
+        assertTrue(coordinator.busy) // still 1 after NonCancellable cleanup finishes (no double-decrement)
+        coordinator.recording(false)
+        assertEquals(false, coordinator.busy)
+    }
+
+    @Test
     fun aRoundLeftOverFromAnUnfinishedCalibrationNeverTurnsAMeasurementIntoARound() = runBlocking {
         // A real Galaxy Watch6: after a round was taken again, every later "measure" recorded a
         // calibration round and never showed a number.

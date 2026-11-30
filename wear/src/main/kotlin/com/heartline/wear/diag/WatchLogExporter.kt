@@ -65,15 +65,18 @@ class WatchLogExporter(private val context: Context, private val gateway: Sensor
         RawCapture.flush()
         val raw = RawCapture.files()
         GZIPOutputStream(logcat.outputStream().buffered()).use { it.write(HLog.processLogcat().toByteArray(Charsets.UTF_8)) }
+        // LogOffload can stream and delete a sealed file concurrently while manifest() builds;
+        // omit vanished or empty entries so the phone reads them from its archive instead.
+        val logEntries = segments.mapNotNull { f -> f.takeIf { it.isFile }?.length()?.takeIf { it > 0L }?.let { LogSegment(f.name, it) } }
+        val rawEntries = raw.mapNotNull { f -> f.takeIf { it.isFile }?.length()?.takeIf { it > 0L }?.let { LogSegment(RAW_PREFIX + f.name, it) } }
+        val logcatEntry = logcat.takeIf { it.isFile }?.length()?.takeIf { it > 0L }?.let { LogSegment(logcat.name, it) }
         val head = header().apply {
-            put("Log segments", "${segments.size} on the watch, ${formatLogSize(segments.sumOf { it.length() })} compressed")
-            put("Raw sessions", "${raw.size} on the watch, ${formatLogSize(raw.sumOf { it.length() })} (the rest moved to the phone)")
+            put("Log segments", "${logEntries.size} on the watch, ${formatLogSize(logEntries.sumOf { it.size })} compressed")
+            put("Raw sessions", "${rawEntries.size} on the watch, ${formatLogSize(rawEntries.sumOf { it.size })} (the rest moved to the phone)")
         }
         return LogManifest(
             header = LogBundle.head(head),
-            segments = segments.map { LogSegment(it.name, it.length()) } +
-                raw.map { LogSegment(RAW_PREFIX + it.name, it.length()) } +
-                LogSegment(logcat.name, logcat.length()),
+            segments = logEntries + rawEntries + listOfNotNull(logcatEntry),
         )
     }
 
