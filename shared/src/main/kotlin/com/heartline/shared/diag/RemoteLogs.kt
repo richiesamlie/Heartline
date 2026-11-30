@@ -83,6 +83,7 @@ class RemoteLogs(
     }
 
     private suspend fun downloadOnce(segment: LogSegment, target: File, onBytes: (Long) -> Unit): Boolean {
+        if (segment.size <= 0L) return false
         val id = newId()
         val part = File(target.parentFile, "${target.name}.$id.part")
         val download = Download(part)
@@ -106,7 +107,7 @@ class RemoteLogs(
             }
             val received = runCatching { download.done.await() }.getOrNull() ?: return false
             onBytes(received)
-            if (received != segment.size) return false
+            if (received <= 0L || received != segment.size) return false
             target.delete()
             return part.renameTo(target)
         } finally {

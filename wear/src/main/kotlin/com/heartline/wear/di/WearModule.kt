@@ -155,10 +155,12 @@ fun wearModule(useFakeSensors: Boolean = BuildConfig.USE_FAKE_SENSORS) = module 
             onOpen = { route -> if (AppForeground.resumed) get<WatchCommandBus>().post(route) else get<WatchNotifier>().openRequest(route) },
             onCaptureRequest = { request ->
                 get<WatchBpStore>().setPendingCapture(request)
-                if (AppForeground.resumed) {
-                    get<WatchCommandBus>().post(MainActivity.ROUTE_BP_CALIBRATION)
-                } else {
-                    get<WatchNotifier>().calibrationRequest(request.round)
+                if (!get<com.heartline.wear.remote.RemoteMeasureCoordinator>().busy) {
+                    if (AppForeground.resumed) {
+                        get<WatchCommandBus>().post(MainActivity.ROUTE_BP_CALIBRATION)
+                    } else {
+                        get<WatchNotifier>().calibrationRequest(request.round)
+                    }
                 }
             },
             onStatus = { get<WatchLinkStore>().update(it) },
@@ -232,7 +234,10 @@ fun wearModule(useFakeSensors: Boolean = BuildConfig.USE_FAKE_SENSORS) = module 
                     sensorServiceVersion = (get<SensorGateway>().state.value as? GatewayState.Connected)?.serviceVersion,
                     deviceName = Build.MODEL,
                     settings = get<WatchSettingsStore>().settings.value,
-                    features = listOf(com.heartline.shared.sync.Features.REMOTE_MEASURE),
+                    features = listOf(
+                        com.heartline.shared.sync.Features.REMOTE_MEASURE,
+                        com.heartline.shared.sync.Features.REMOTE_CALIBRATION,
+                    ),
                 )
             },
             log = { HLog.i("Heartline/Link", it) },

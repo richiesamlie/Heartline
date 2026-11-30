@@ -274,4 +274,24 @@ class BpSessionRunnerTest {
             com.heartline.wear.diag.RawCapture.setEnabled(false)
         }
     }
+
+    @Test
+    fun finishedBpSessionIsNotDuplicatedInRawCaptureWhenStoredInOutbox() = runBlocking {
+        val features = PpgFeatures.extract(SyntheticPpg.generate(20.0, 68.0, 0.5), 100)!!
+        bp.setCalibration(BpCalibration("c", System.currentTimeMillis(), List(3) { CalibrationPoint(features, 122, 80, 68) }))
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        com.heartline.wear.diag.RawCapture.init(context, "test") {}
+        com.heartline.wear.diag.RawCapture.clear()
+        com.heartline.wear.diag.RawCapture.setEnabled(true)
+        try {
+            val runner = BpSessionRunner(FakePpgSource(chunkDelayMs = 0), bp, records, {}, uiIntervalMs = 0)
+            runner.run(runner.prepare()!!) {}
+            com.heartline.wear.diag.RawCapture.flush()
+            assertEquals(1, records.pendingSessions().size)
+            assertTrue(com.heartline.wear.diag.RawCapture.files().isEmpty())
+        } finally {
+            com.heartline.wear.diag.RawCapture.setEnabled(false)
+            com.heartline.wear.diag.RawCapture.clear()
+        }
+    }
 }

@@ -3,6 +3,7 @@
 
 package com.heartline.phone.sync
 
+import com.google.android.gms.wearable.CapabilityInfo
 import com.google.android.gms.wearable.ChannelClient
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
@@ -45,6 +46,12 @@ class PhoneSyncService : WearableListenerService() {
         } else {
             messageQueue.submit(handleTask)
         }
+    }
+
+    override fun onCapabilityChanged(capabilityInfo: CapabilityInfo) {
+        if (capabilityInfo.name != Protocol.CAPABILITY_WATCH || capabilityInfo.nodes.isEmpty()) return
+        HLog.i("Heartline/Sync", "capability '${capabilityInfo.name}' reachable: ${capabilityInfo.nodes.joinToString { it.id }}")
+        transport.onPeerReachable()
     }
 
     override fun onChannelOpened(channel: ChannelClient.Channel) {

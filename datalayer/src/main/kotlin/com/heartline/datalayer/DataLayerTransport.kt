@@ -59,6 +59,11 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
         inbox.tryEmit(envelope)
     }
 
+    /** Clears routine peer backoff when Play Services reports the peer capability reachable again. */
+    fun onPeerReachable() {
+        backoff?.reset()
+    }
+
     /** Nodes running the other Heartline app (looked up now, whatever the [backoff]). */
     suspend fun peers(): Set<Node> = lookup(routine = false).orEmpty()
 

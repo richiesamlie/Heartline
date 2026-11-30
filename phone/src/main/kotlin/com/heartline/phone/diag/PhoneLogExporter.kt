@@ -126,11 +126,26 @@ class PhoneLogExporter(
                 if (segment == null || !segment.exists()) {
                     out.write("\n[part ${i + 1} of ${segments.size} of this log didn't arrive]\n".toByteArray())
                 } else {
-                    SegmentedLog.open(segment).use { copyLog(it, out) }
+                    runCatching {
+                        SegmentedLog.open(segment).use { copyLog(it, out) }
+                    }.onFailure { e ->
+                        HLog.w(TAG, "skipping unreadable log segment ${segment.name}", e)
+                        out.write("\n[part ${i + 1} of ${segments.size} of this log could not be read]\n".toByteArray())
+                    }
                 }
             }
             out.write("\n${LogBundle.LOGCAT_TITLE}\n".toByteArray())
-            if (logcat != null) GZIPInputStream(logcat.inputStream().buffered()).use { copyLog(it, out) } else out.write("(not received)\n".toByteArray())
+            val logcatFile = logcat
+            if (logcatFile != null) {
+                runCatching {
+                    GZIPInputStream(logcatFile.inputStream().buffered()).use { copyLog(it, out) }
+                }.onFailure { e ->
+                    HLog.w(TAG, "skipping unreadable logcat", e)
+                    out.write("(unreadable)\n".toByteArray())
+                }
+            } else {
+                out.write("(not received)\n".toByteArray())
+            }
         }
 
         private fun copyLog(input: InputStream, out: OutputStream) {
@@ -186,24 +201,30 @@ class PhoneLogExporter(
      * still on the watch, fetched piece by piece into [work]; [onPart] reports (part, parts, bytes).
      */
     suspend fun watchParts(work: File, onPart: (Int, Int, Long) -> Unit = { _, _, _ -> }): WatchParts {
-        val archivedLog = archive?.logSegments().orEmpty()
-        val archivedRaw = archive?.rawSessions().orEmpty()
+        // Ask the watch first: manifest() seals active files, which can trigger LogOffload into
+        // archive while we wait. Reading archive afterward sees everything already stored here.
         return when (val answer = remote.manifest()) {
-            null -> WatchParts(
-                LogParts(
-                    LogBundle.head(
-                        linkedMapOf("App" to "Heartline watch ${updates.current().watchVersion ?: "(unknown version)"}", "Exported" to ZonedDateTime.now().toString()),
-                        note = "The watch did not answer, so this is only what had already moved to the phone. Make sure the watch is " +
-                            "connected and open Heartline on it, then export again for the newest part.",
+            null -> {
+                val archivedLog = archive?.logSegments().orEmpty()
+                val archivedRaw = archive?.rawSessions().orEmpty()
+                WatchParts(
+                    LogParts(
+                        LogBundle.head(
+                            linkedMapOf("App" to "Heartline watch ${updates.current().watchVersion ?: "(unknown version)"}", "Exported" to ZonedDateTime.now().toString()),
+                            note = "The watch did not answer, so this is only what had already moved to the phone. Make sure the watch is " +
+                                "connected and open Heartline on it, then export again for the newest part.",
+                        ),
+                        archivedLog,
+                        null,
+                        reached = false,
                     ),
-                    archivedLog,
-                    null,
-                    reached = false,
-                ),
-                archivedRaw,
-            )
-            is RemoteLogs.Answer.WholeLog -> WatchParts(LogParts("", emptyList(), null, wholeLog = answer.text), archivedRaw)
+                    archivedRaw,
+                )
+            }
+            is RemoteLogs.Answer.WholeLog -> WatchParts(LogParts("", emptyList(), null, wholeLog = answer.text), archive?.rawSessions().orEmpty())
             is RemoteLogs.Answer.Manifest -> {
+                val archivedLog = archive?.logSegments().orEmpty()
+                val archivedRaw = archive?.rawSessions().orEmpty()
                 val have = (archivedLog + archivedRaw).map { it.name }.toSet()
                 // Only what isn't on the phone yet comes over.
                 val wanted = answer.manifest.segments.filter { it.name.substringAfterLast('/') !in have }
@@ -226,10 +247,14 @@ class PhoneLogExporter(
                     s.name.startsWith(RAW) -> "raw"
                     else -> "log"
                 }
-                val logs = archivedLog.map { SegmentedLog.number(it.name) to it } +
-                    fetched.filter { kind(it.first) == "log" }.map { (s, f) -> SegmentedLog.number(s.name) to f }
+                val fetchedLogs = fetched.filter { kind(it.first) == "log" }.associate { (s, f) -> s.name to f }
+                val logsByName = linkedMapOf<String, File?>().apply {
+                    archivedLog.forEach { put(it.name, it) }
+                    archive?.logSegments().orEmpty().forEach { putIfAbsent(it.name, it) }
+                    fetchedLogs.forEach { (name, file) -> putIfAbsent(name, file) }
+                }
                 val raws = fetched.filter { kind(it.first) == "raw" }
-                val validRaws = raws.mapNotNull { (seg, file) ->
+                val fetchedRawFiles = raws.mapNotNull { (seg, file) ->
                     val rawName = seg.name.removePrefix(RAW)
                     if (!RawSessions.isSession(rawName)) {
                         HLog.w(TAG, "skipping invalid watch session name: ${seg.name}")
@@ -238,10 +263,19 @@ class PhoneLogExporter(
                         file?.let { f -> f.renamed(rawName) }
                     }
                 }
+                val rawsByName = linkedMapOf<String, File>().apply {
+                    archivedRaw.forEach { put(it.name, it) }
+                    archive?.rawSessions().orEmpty().forEach { putIfAbsent(it.name, it) }
+                    fetchedRawFiles.forEach { putIfAbsent(it.name, it) }
+                }
                 WatchParts(
-                    LogParts(answer.manifest.header, logs.sortedBy { it.first }.map { it.second }, fetched.firstOrNull { kind(it.first) == "logcat" }?.second),
-                    (archivedRaw + validRaws).sortedBy { it.name },
-                    missingSessions = raws.count { it.second == null },
+                    LogParts(
+                        answer.manifest.header,
+                        logsByName.entries.sortedBy { SegmentedLog.number(it.key) }.map { it.value },
+                        fetched.firstOrNull { kind(it.first) == "logcat" }?.second,
+                    ),
+                    rawsByName.values.sortedBy { it.name },
+                    missingSessions = raws.count { (seg, file) -> file == null && seg.name.removePrefix(RAW) !in rawsByName },
                 )
             }
         }

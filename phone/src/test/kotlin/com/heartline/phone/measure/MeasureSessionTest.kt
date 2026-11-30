@@ -288,4 +288,38 @@ class MeasureSessionTest {
         assertEquals(MeasureStep.FAILED, racer.state.value!!.step)
         assertEquals(MeasureIssue.NO_RESPONSE, racer.state.value!!.issue)
     }
+
+    @Test fun hungOpenTimesOutToNoResponseViaWatchdog() {
+        val gate = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        val hanging = MeasureSessionManager(
+            probe = { PeerProbe.REACHABLE },
+            features = { listOf(Features.REMOTE_MEASURE) },
+            calibrated = { true },
+            open = { gate.await() },
+            cancelOnWatch = { true },
+            recordSince = { _, _ -> null },
+            scope = scope,
+            now = { scope.testScheduler.currentTime },
+            newId = { "s-hang" },
+        )
+        hanging.start(Metric.SPO2)
+        scope.runCurrent()
+        assertEquals(MeasureStep.OPENING, hanging.state.value!!.step)
+        scope.advanceTimeBy(MeasureSessionManager.OPEN_TIMEOUT_MS + MeasureSessionManager.ACCEPT_TIMEOUT_MS + 1)
+        assertEquals(MeasureStep.FAILED, hanging.state.value!!.step)
+        assertEquals(MeasureIssue.NO_RESPONSE, hanging.state.value!!.issue)
+    }
+
+    @Test fun remoteCalibrationRequiresRemoteCalibrationFeatureAndCarriesCaptureId() {
+        features = listOf(Features.REMOTE_MEASURE)
+        manager.start(Metric.BLOOD_PRESSURE, round = 2, captureId = "cap-1")
+        scope.runCurrent()
+        assertEquals(MeasureIssue.WATCH_OUTDATED, manager.state.value!!.issue)
+        assertTrue(opened.isEmpty())
+
+        features = listOf(Features.REMOTE_MEASURE, Features.REMOTE_CALIBRATION)
+        manager.start(Metric.BLOOD_PRESSURE, round = 2, captureId = "cap-1")
+        scope.runCurrent()
+        assertEquals(listOf("remote/BLOOD_PRESSURE?session=s2&round=2&capture=cap-1"), opened)
+    }
 }

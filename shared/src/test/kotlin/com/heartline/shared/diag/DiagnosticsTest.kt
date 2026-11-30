@@ -235,6 +235,25 @@ class DiagnosticsTest {
     }
 
     @Test
+    fun zeroSizeManifestSegmentFailsDownloadWithoutOverwritingWithEmptyFile() = runTest {
+        var asked = 0
+        val remote = RemoteLogs(
+            send = {
+                asked++
+                true
+            },
+            idleMs = 1_000,
+            attempts = 2,
+            io = kotlin.coroutines.EmptyCoroutineContext
+        )
+        val dir = Files.createTempDirectory("empty-seg").toFile()
+        val target = java.io.File(dir, "seg-00000001.log.gz")
+        assertFalse(remote.download(LogSegment("seg-00000001.log.gz", 0L), target))
+        assertEquals(0, asked)
+        assertFalse(target.exists())
+    }
+
+    @Test
     fun anOlderWatchSendsItsWholeLog() = runTest {
         val (phoneSide, watchSide) = InMemoryTransport.pair()
         lateinit var watch: WatchSyncEngine

@@ -23,8 +23,8 @@ object WatchRoutes {
     const val QUICK = "quick/{metric}"
     const val OPTIONS = "options/{metric}"
 
-    /** A measurement the phone started: `remote/<METRIC>?session=<id>[&round=<n>]`. */
-    const val REMOTE = "remote/{metric}?session={session}&round={round}"
+    /** A measurement the phone started: `remote/<METRIC>?session=<id>[&round=<n>&capture=<id>]`. */
+    const val REMOTE = "remote/{metric}?session={session}&round={round}&capture={capture}"
     const val EXTRA_ROUTE = "route"
 
     fun options(metric: Metric) = "options/${metric.name}"

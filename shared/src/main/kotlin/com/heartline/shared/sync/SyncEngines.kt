@@ -10,6 +10,7 @@ import com.heartline.shared.hr.MonitorSettings
 import com.heartline.shared.model.RecordMeta
 import com.heartline.shared.profile.UserProfile
 import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
@@ -103,8 +104,11 @@ class WatchSyncEngine(
     /** The phone stopped a measurement it started. */
     private val onMeasureCancel: suspend (MeasureCancel) -> Unit = {},
     /** A message that could not be handled (it stays unacknowledged, so the phone sends it again). */
-    private val onError: (path: String, error: Throwable) -> Unit = { _, _ -> }
+    private val onError: (path: String, error: Throwable) -> Unit = { _, _ -> },
+    private val clockMs: () -> Long = System::currentTimeMillis
 ) {
+    private val recentlySent = ConcurrentHashMap<String, Long>()
+
     /** Watch → phone: the diagnostic log (or its manifest) the phone asked for with [LogRequest]. */
     suspend fun sendLogs(requestId: String, text: ByteArray): Boolean = transport.sendLarge(Protocol.logsPath(requestId), text)
 
@@ -126,7 +130,9 @@ class WatchSyncEngine(
 
     /** Watch → phone: outcome of a measurement the phone started (also kept in the outbox until acked). */
     suspend fun sendMeasureResult(result: MeasureResult): Boolean =
-        transport.sendImmediate(Protocol.MEASURE_RESULT, Protocol.json.encodeToString(result).encodeToByteArray())
+        transport.sendImmediate(Protocol.MEASURE_RESULT, Protocol.json.encodeToString(result).encodeToByteArray()).also { ok ->
+            if (ok) recentlySent[result.id] = clockMs()
+        }
 
     /** @return number of records handed to the transport. */
     suspend fun flush(): Int {
@@ -141,8 +147,16 @@ class WatchSyncEngine(
             }
             sent++
         }
+        val nowMs = clockMs()
+        recentlySent.entries.removeIf { (_, sentAt) -> nowMs - sentAt >= IMMEDIATE_GRACE_MS }
         for (message in outbox.pendingMessages()) {
-            if (!transport.send(message.path, message.payload)) break
+            if (recentlySent[message.id]?.let { nowMs - it < IMMEDIATE_GRACE_MS } == true) continue
+            val ok = if (message.payload.size > LARGE_MESSAGE_BYTES) {
+                transport.sendLarge(message.path, message.payload)
+            } else {
+                transport.send(message.path, message.payload)
+            }
+            if (!ok) break
             sent++
         }
         for (session in outbox.pendingSessionStreams()) {
@@ -166,7 +180,10 @@ class WatchSyncEngine(
             Protocol.RECORD_ACK -> {
                 val ack = Protocol.json.decodeFromString<Ack>(envelope.data.decodeToString())
                 Protocol.requireSafeId(ack.id)
-                if (ack.ok) outbox.markDelivered(ack.id)
+                if (ack.ok) {
+                    recentlySent.remove(ack.id)
+                    outbox.markDelivered(ack.id)
+                }
             }
             Protocol.DELETE -> {
                 val id = Protocol.json.decodeFromString<DeleteRecord>(envelope.data.decodeToString()).id
@@ -187,6 +204,11 @@ class WatchSyncEngine(
             Protocol.MEASURE_CANCEL -> onMeasureCancel(Protocol.json.decodeFromString<MeasureCancel>(envelope.data.decodeToString()))
         }
     }
+
+    companion object {
+        const val IMMEDIATE_GRACE_MS = 5_000L
+        const val LARGE_MESSAGE_BYTES = 64 * 1024
+    }
 }
 
 /**
@@ -195,13 +217,13 @@ class WatchSyncEngine(
  */
 class PhoneSyncSender(private val transport: SyncTransport, private val sink: RecordSink) {
     suspend fun sendCalibration(calibration: BpCalibration?): Boolean =
-        transport.send(Protocol.BP_CALIBRATION, Protocol.json.encodeToString(calibration).encodeToByteArray())
+        transport.sendLarge(Protocol.BP_CALIBRATION, Protocol.json.encodeToString(calibration).encodeToByteArray())
 
     suspend fun requestCapture(request: CaptureRequest): Boolean =
         transport.send(Protocol.BP_CALIBRATION_CAPTURE, Protocol.json.encodeToString(request).encodeToByteArray())
 
     /** Asks the watch to open a measurement screen (it shows a tap-to-open notification). */
-    suspend fun openOnWatch(route: String): Boolean = transport.send(Protocol.OPEN, route.encodeToByteArray())
+    suspend fun openOnWatch(route: String): Boolean = transport.sendImmediate(Protocol.OPEN, route.encodeToByteArray())
 
     /** Phone → watch: stop the measurement this phone started. */
     suspend fun cancelMeasure(sessionId: String): Boolean =

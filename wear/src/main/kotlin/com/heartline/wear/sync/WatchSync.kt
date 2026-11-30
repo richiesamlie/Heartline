@@ -10,6 +10,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.google.android.gms.wearable.CapabilityInfo
 import com.google.android.gms.wearable.ChannelClient
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
@@ -173,11 +174,31 @@ class WatchSyncService : WearableListenerService() {
         }
     }
 
+    override fun onCapabilityChanged(capabilityInfo: CapabilityInfo) {
+        if (capabilityInfo.name != Protocol.CAPABILITY_PHONE || capabilityInfo.nodes.isEmpty()) return
+        HLog.i("Heartline/Sync", "capability '${capabilityInfo.name}' reachable: ${capabilityInfo.nodes.joinToString { it.id }}")
+        transport.onPeerReachable()
+        scope.launch {
+            runCatching { SyncWorker.enqueueAfterInbound(this@WatchSyncService, store) }.onFailure { e ->
+                if (e is CancellationException) throw e
+                HLog.w("Heartline/Sync", "capability wakeup failed", e)
+            }
+        }
+    }
+
     override fun onChannelOpened(channel: ChannelClient.Channel) {
         scope.launch {
             runCatching {
-                engine.handle(Envelope(channel.path, transport.readChannel(channel)))
-                SyncWorker.enqueueAfterInbound(this@WatchSyncService, store)
+                val data = transport.readChannel(channel)
+                messageQueue.submit {
+                    runCatching {
+                        engine.handle(Envelope(channel.path, data))
+                        SyncWorker.enqueueAfterInbound(this@WatchSyncService, store)
+                    }.onFailure { e ->
+                        if (e is CancellationException) throw e
+                        HLog.w("Heartline/Sync", "channel ${channel.path} handle failed", e)
+                    }
+                }
             }.onFailure { e ->
                 if (e is CancellationException) throw e
                 HLog.w("Heartline/Sync", "channel ${channel.path} failed", e)

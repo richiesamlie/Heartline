@@ -7,10 +7,14 @@ import com.heartline.shared.model.Metric
 
 /**
  * The watch route of a measurement started from the phone: `remote/<METRIC>?session=<id>`, with
- * `&round=<n>` for a blood-pressure calibration round. Both apps build and read it here.
+ * `&round=<n>` (and optional `&capture=<id>`) for a blood-pressure calibration round. Both apps
+ * build and read it here.
  */
-data class RemoteMeasureLink(val metric: Metric, val sessionId: String, val round: Int? = null) {
-    val route: String get() = "$PREFIX${metric.name}?session=$sessionId" + (round?.let { "&round=$it" } ?: "")
+data class RemoteMeasureLink(val metric: Metric, val sessionId: String, val round: Int? = null, val captureId: String? = null) {
+    val route: String
+        get() = "$PREFIX${metric.name}?session=$sessionId" +
+            (round?.let { "&round=$it" } ?: "") +
+            (captureId?.takeIf { round != null && it.isNotBlank() }?.let { "&capture=$it" } ?: "")
 
     companion object {
         const val PREFIX = "remote/"
@@ -26,7 +30,13 @@ data class RemoteMeasureLink(val metric: Metric, val sessionId: String, val roun
                 k to v
             }.toMap()
             val session = params["session"]?.takeIf { it.isNotBlank() && it.length <= 64 } ?: return null
-            return RemoteMeasureLink(metric, session, params["round"]?.toIntOrNull()?.takeIf { it in 1..4 })
+            val round = params["round"]?.toIntOrNull()?.takeIf { it in 1..4 }
+            val captureId = if (round != null) {
+                params["capture"]?.takeIf { it.isNotBlank() && it.length <= 64 && com.heartline.shared.sync.Protocol.isSafeId(it) }
+            } else {
+                null
+            }
+            return RemoteMeasureLink(metric, session, round, captureId)
         }
     }
 }
