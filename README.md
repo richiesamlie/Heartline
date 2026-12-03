@@ -50,6 +50,7 @@ Built on top of **Selin's** original [Heartline](https://github.com/selin2005/he
 - **Automatic sleep tracking:** Sleep duration, naps, regularity, overnight vitals, and on-device phone sleep stage estimates.
 - **Upgraded algorithms and models:** Blood pressure Algorithm 7 with fixed personal phone refinement, retrained ECG watch and phone models, and cleaner irregular rhythm, stress, and postural-rise checks.
 - **Better battery, sync, and privacy:** Lower idle watch battery use, fixed remote measurement and calibration sync stalls, Android 12+ cloud backup opt-out, HTTPS-only downloads, and private lock-screen notifications.
+- **Real measurements only:** Removed simulated sensor, demo data, and unmeasured fallback modes from app builds, enforced by CI and APK checks.
 
 For the full plain-English breakdown, see [How This Fork Differs from the Original Heartline](docs/FORK_DIFFERENCES.md) and [CHANGELOG.md](CHANGELOG.md).
 

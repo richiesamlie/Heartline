@@ -15,7 +15,7 @@ In software, a **fork** is an independent copy of a project that starts from the
 This fork (`richiesamlie/Heartline`) is built on top of the original **[Heartline](https://github.com/selin2005/heartline)** created by **Selin** and upstream contributors, to whom all credit goes for creating the app and its core science.
 
 - **Where this fork split from the original:** Version `0.0.2.282-beta.1` (commit `e5dc83b`, October 25, 2026)
-- **What this document covers:** All **68 commits** made in this fork from November 12 through December 3, 2026 (through commit `98e7464`, automatic development release base `0.0.2.290`, spanning **601 changed files** across watch, phone, shared health math, AI models, sleep tracking, and build checks).
+- **What this document covers:** All **71 commits** made in this fork from November 12 through December 3, 2026 (through commit `408c872`, automatic development release base `0.0.2.291`, spanning **623 changed files** across watch, phone, shared health math, AI models, sleep tracking, and build checks).
 
 You do **not** need to be a programmer or technician to read this guide. Every section starts in plain, everyday language explaining **what changed** and **what you will actually notice** on your watch and phone. Whenever there is deeper math or code detail, it is tucked neatly inside an optional **"Behind the scenes"** dropdown so you can skip it or open it whenever you want.
 
@@ -41,7 +41,7 @@ You do **not** need to be a programmer or technician to read this guide. Every s
 
 ## At a Glance: Original vs. This Fork
 
-| Area | Original Heartline (`0.0.2.282-beta.1`) | This Fork (`0.0.2.290` dev base) |
+| Area | Original Heartline (`0.0.2.282-beta.1`) | This Fork (`0.0.2.291` dev base) |
 |---|---|---|
 | **Watch App Updates** | Updated via phone / `adb`; no standalone watch self-updater | **Watch can check, download, and install its own updates** directly from GitHub Releases (with Stable / Beta / Dev channels) |
 | **Where Builds Come From** | Points to `selin2005/heartline`; builds Google Play `.aab` bundles too | Points to **`richiesamlie/Heartline`**, distributes via **GitHub Releases only** (Play bundles off by default), and publishes automatic **Dev** builds on every `main` update |
@@ -68,7 +68,7 @@ You do **not** need to be a programmer or technician to read this guide. Every s
 ### Fork-Specific Releases & Automatic Dev Builds
 - **Separate release home:** Update checks, "What's new" links, and issue links inside the app now point to **`richiesamlie/Heartline`** instead of the original repository.
 - **GitHub Releases only:** This fork distributes exclusively through **GitHub Releases**. Building Google Play Store `.aab` bundles is turned off by default (`play_bundles: false`) so releases focus on direct APK installs.
-- **Fresh Development builds:** Whenever improvements land on the `main` branch, an automated GitHub workflow builds fresh phone and watch APKs, generates `SHA256SUMS` checksum files, and publishes a development pre-release (progressing through `0.0.2.283` up to the `0.0.2.290` dev base). The README's "dev" badge was also fixed so it sorts by date and always points to the newest development tag.
+- **Fresh Development builds:** Whenever improvements land on the `main` branch, an automated GitHub workflow builds fresh phone and watch APKs, generates `SHA256SUMS` checksum files, and publishes a development pre-release (progressing through `0.0.2.283` up to the `0.0.2.291` dev base). The README's "dev" badge was also fixed so it sorts by date and always points to the newest development tag.
 
 ### Safer Download Verification
 - Both phone and watch now share a single hardened download client (`GitHubReleaseClient`) that restricts downloads and redirects strictly to **HTTPS GitHub hosts**, checks file sizes and `SHA-256` hashes, and validates package identity before installing.
@@ -78,7 +78,7 @@ You do **not** need to be a programmer or technician to read this guide. Every s
 <summary>Behind the scenes: updater & release workflow details</summary>
 
 - Watch self-updater implemented in `wear/src/main/kotlin/com/heartline/wear/update/WatchUpdater.kt` using Android `PackageInstaller`, backed by shared `GitHubReleaseClient` in `:shared`.
-- `.github/workflows/release-main.yml` publishes automatic dev pre-releases with `--min-base` progression (`0.0.2.283` → `0.0.2.290`), falling back to `keystore/debug.keystore` if release signing secrets are unset.
+- `.github/workflows/release-main.yml` publishes automatic dev pre-releases with `--min-base` progression (`0.0.2.283` → `0.0.2.291`), falling back to `keystore/debug.keystore` if release signing secrets are unset.
 - Deprecated Java `URL` constructors in `GitHubReleaseClient` and `UpdateTest` were replaced with `URI` conversions to eliminate Java 21 deprecation warnings.
 - See [Releasing documentation](RELEASING.md) for full channel and signing rules.
 
@@ -349,7 +349,7 @@ Even if you never open a single line of code, these structural upgrades matter b
   - Added `tools/ci/check-boundaries.py` to enforce the architectural walls above automatically.
   - Expanded `tools/ci/check-apks.py` to verify that phone and watch APKs share matching signing keys, app IDs, versions, bundled AI models, and un-obfuscated SDK/Data Layer classes.
   - Added an illustrated [System Architecture guide](architecture/ARCHITECTURE.md) (`docs/architecture/architecture-flow.png`) and synchronized all algorithm, protocol, and ML documentation.
-  - Organized all Python ML scripts cleanly under `tools/ml/` (`ecg-eval`, `ecg-ml`, `bp-ml`) and mirrored unit test folders to match app features.
+  - Organized all Python ML scripts cleanly under `tools/ml/` (`ecg-eval`, `ecg-ml`, `bp-ml`, `sleep-ml`) and mirrored unit test folders to match app features.
 - **Windows developer support & faster builds:**
   - Fixed Room database migration tests failing on Windows backslash (`\`) paths, fixed screenshot golden comparison sorting on Windows, and updated `check-apks.py` to find `.exe`/`.bat` Android build tools on Windows.
   - Eliminated compiler warnings, fixed resource/file-stream/ONNX/CloseGuard leaks, deduplicated Gradle setup, and isolated Paparazzi screenshot tests so automated checks run faster.
