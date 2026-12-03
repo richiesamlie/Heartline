@@ -52,6 +52,7 @@ import com.heartline.phone.ui.onboarding.OnboardingViewModel
 import com.heartline.phone.ui.profile.ProfileViewModel
 import com.heartline.phone.ui.settings.SettingsViewModel
 import com.heartline.phone.ui.share.ShareViewModel
+import com.heartline.phone.ui.sleep.SleepViewModel
 import com.heartline.phone.ui.update.UpdatesViewModel
 import com.heartline.phone.ui.update.WhatsNewViewModel
 import com.heartline.phone.update.ReleaseSource
@@ -144,6 +145,7 @@ class PhoneModuleGraphTest {
             assertNotNull(koin.get<WidgetUpdater>())
 
             assertNotNull(koin.get<HomeViewModel>())
+            assertNotNull(koin.get<SleepViewModel>())
             assertNotNull(koin.get<EcgListViewModel>())
             assertNotNull(koin.get<EcgDetailViewModel> { parametersOf("test-id") })
             assertNotNull(koin.get<SettingsViewModel>())

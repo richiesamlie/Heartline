@@ -25,10 +25,19 @@ import com.heartline.phone.ui.heart.HeartRateUi
 import com.heartline.shared.hr.AlertKind
 import com.heartline.phone.ui.ecg.EcgRecordUi
 import com.heartline.phone.ui.home.HomeState
+import com.heartline.phone.ui.sleep.SleepChartBar
+import com.heartline.phone.ui.sleep.SleepNapUi
+import com.heartline.phone.ui.sleep.SleepNightUi
+import com.heartline.phone.ui.sleep.SleepUi
 import com.heartline.shared.model.EcgResult
 import com.heartline.shared.model.Metric
 import com.heartline.shared.model.Symptom
 import com.heartline.shared.sample.SyntheticEcg
+import com.heartline.shared.sleep.SleepInsight
+import com.heartline.shared.sleep.SleepInsightKind
+import com.heartline.shared.sleep.SleepNightVitals
+import com.heartline.shared.sleep.SleepSegment
+import com.heartline.shared.sleep.SleepSegmentKind
 
 /** Deterministic UI state for screenshots (fixed strings, fixed seeds, no clock). */
 object SampleData {
@@ -312,5 +321,63 @@ object SampleData {
             Metric.BODY_COMPOSITION to TileValue("21.4", "%", "Sep 20", "Body fat"),
             Metric.STRESS to TileValue("Low", null, "Now"),
         ),
+        sleepTile = TileValue("7h 24m", null, "Today", "11:10 PM–6:50 AM"),
     )
+
+    val sleep: SleepUi by lazy {
+        val base = 1_790_204_400_000L // fixed anchor
+        val min = 60_000L
+        val segments = listOf(
+            SleepSegment(base, base + 190 * min, SleepSegmentKind.ASLEEP),
+            SleepSegment(base + 190 * min, base + 206 * min, SleepSegmentKind.AWAKE),
+            SleepSegment(base + 206 * min, base + 460 * min, SleepSegmentKind.ASLEEP),
+        )
+        val weekDays = listOf("Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed")
+        val weekMins = listOf(425, 450, 495, 470, 410, 460, 444)
+        val weekBars = weekDays.mapIndexed { i, lbl ->
+            val bed = 300 + (i % 3) * 20
+            SleepChartBar(20_714L + i, lbl, lbl, weekMins[i], bed, bed + weekMins[i] + if (i == 6) 16 else 0, isSelected = i == 6)
+        }
+        val monthBars = (0 until 28).map { i ->
+            val mins = 410 + (i * 19) % 85
+            val bed = 295 + (i * 13) % 45
+            SleepChartBar(20_693L + i, "Day $i", if (i % 7 == 0) "Sep ${i + 1}" else null, mins, bed, bed + mins, isSelected = i == 27)
+        }
+        SleepUi(
+            hasData = true,
+            subtitle = "Today · 11:10 PM–6:50 AM",
+            selected = SleepNightUi(
+                day = 20_720L,
+                dateLabel = "Today",
+                duration = "7h 24m",
+                goalMinutes = 480,
+                efficiencyPercent = 97,
+                bedtime = "11:10 PM",
+                wakeTime = "6:50 AM",
+                awakeMinutes = 16,
+                wakeups = 1,
+                approximate = false,
+                segments = segments,
+                naps = listOf(SleepNapUi("2:15 PM–2:50 PM", "35m")),
+                vitals = SleepNightVitals(
+                    avgHrBpm = 53,
+                    minHrBpm = 47,
+                    hrDipPercent = 16,
+                    medianRmssdMs = 46.0,
+                    spo2Median = 96,
+                    spo2Min = 93,
+                    skinTempDeltaC = 0.2f,
+                ),
+            ),
+            goalMinutes = 480,
+            weekBars = weekBars,
+            monthBars = monthBars,
+            usualDuration = "7h 32m",
+            usualSchedule = "11:15 PM–6:55 AM",
+            regularitySri = 84,
+            insight = SleepInsight(SleepInsightKind.CONSISTENT_WEEK, -8, 22, sri = 84),
+        )
+    }
+
+    val sleepEmpty = SleepUi(hasData = false)
 }

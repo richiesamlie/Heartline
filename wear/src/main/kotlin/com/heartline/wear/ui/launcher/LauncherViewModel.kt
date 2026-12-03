@@ -49,7 +49,11 @@ data class LauncherHeader(
 sealed interface LauncherState {
     data object Loading : LauncherState
 
-    data class Ready(val entries: List<LauncherEntry>, val header: LauncherHeader = LauncherHeader()) : LauncherState
+    data class Ready(
+        val entries: List<LauncherEntry>,
+        val header: LauncherHeader = LauncherHeader(),
+        val sleepSummary: String? = null,
+    ) : LauncherState
 
     data class Problem(val problem: SensorProblem, val resolvable: Boolean) : LauncherState
 }
@@ -73,15 +77,27 @@ class LauncherViewModel(
         prefs?.pinned ?: MutableStateFlow(emptyList()),
     ) { profile, monitor, pinned -> Triple(profile.takeIf { monitor.showNameOnWatch }, pinned, monitor) }
 
-    val state: StateFlow<LauncherState> = combine(gateway.state, store.history, personal) { gatewayState, recent, (profile, pinned, monitor) ->
+    private val sleepFlow = settings?.activityFlow ?: MutableStateFlow(com.heartline.shared.hr.ActivityTimeline())
+
+    val state: StateFlow<LauncherState> = combine(gateway.state, store.history, personal, sleepFlow) { gatewayState, recent, (profile, pinned, monitor), activity ->
         when (gatewayState) {
-            is GatewayState.Connected -> LauncherState.Ready(
-                order(MetricRequirements.supportedMetrics(gatewayState.trackers), recent, pinned, now()).map { metric ->
-                    val last = recent.firstOrNull { it.kind.metric == metric }
-                    LauncherEntry(metric, last?.let(WatchRecordFormat::lastValue), last?.startedAtMs, last?.let(::severity), metric in pinned)
-                },
-                header(recent, profile, now(), zone(), monitor.dailyGoal),
-            )
+            is GatewayState.Connected -> {
+                val nowMs = now()
+                val z = zone()
+                val sleepDuration = com.heartline.shared.sleep.SleepAnalyzer.groupByDay(
+                    com.heartline.shared.sleep.SleepAnalyzer.extractBouts(activity.changes, nowMs = nowMs),
+                    z,
+                ).lastOrNull { it.main != null && it.main!!.endMs >= nowMs - 36 * 3_600_000L }
+                    ?.main?.let { com.heartline.wear.ui.sleep.WatchSleepViewModel.formatDuration(it.asleepMs) }
+                LauncherState.Ready(
+                    order(MetricRequirements.supportedMetrics(gatewayState.trackers), recent, pinned, nowMs).map { metric ->
+                        val last = recent.firstOrNull { it.kind.metric == metric }
+                        LauncherEntry(metric, last?.let(WatchRecordFormat::lastValue), last?.startedAtMs, last?.let(::severity), metric in pinned)
+                    },
+                    header(recent, profile, nowMs, z, monitor.dailyGoal),
+                    sleepSummary = sleepDuration,
+                )
+            }
             is GatewayState.Failed -> LauncherState.Problem(gatewayState.problem, gatewayState.resolvable)
             else -> LauncherState.Loading
         }

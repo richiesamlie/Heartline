@@ -6,6 +6,7 @@ package com.heartline.shared.profile
 import com.heartline.shared.model.Metric
 import com.heartline.shared.model.RecordMeta
 import com.heartline.shared.model.RecordSummary
+import com.heartline.shared.sleep.SleepDay
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -95,10 +96,18 @@ data class WeekSummary(
     val goalDays: Int,
     val bpAverage: Pair<Int, Int>?,
     val bpChange: Int?,
-    val streak: Int
+    val streak: Int,
+    val sleepAvgMinutes: Int? = null,
+    val sleepNights: Int = 0
 ) {
     companion object {
-        fun of(records: List<RecordMeta>, goal: List<Metric>, today: LocalDate, zone: ZoneId): WeekSummary {
+        fun of(
+            records: List<RecordMeta>,
+            goal: List<Metric>,
+            today: LocalDate,
+            zone: ZoneId,
+            sleepDays: List<SleepDay> = emptyList()
+        ): WeekSummary {
             val start = today.minusDays(6)
             fun inWeek(r: RecordMeta, from: LocalDate) = Instant.ofEpochMilli(r.startedAtMs).atZone(zone).toLocalDate().let {
                 !it.isBefore(from) &&
@@ -110,13 +119,17 @@ data class WeekSummary(
                 ?.let { l -> l.map { it.systolic }.average().roundToInt() to l.map { it.diastolic }.average().roundToInt() }
             val byDay = DailyGoal.byDay(records, zone)
             val avg = bp(week)
+            val weekSleep = sleepDays.filter { it.day in start.toEpochDay()..today.toEpochDay() && it.main != null }
+            val sleepAvg = weekSleep.takeIf { it.isNotEmpty() }?.map { it.main!!.asleepMs / 60_000.0 }?.average()?.roundToInt()
             return WeekSummary(
                 measurements = week.size,
                 byMetric = week.groupingBy { it.kind.metric }.eachCount(),
                 goalDays = (0..6).count { DailyGoal.complete(byDay[start.plusDays(it.toLong())], goal) },
                 bpAverage = avg,
                 bpChange = avg?.let { a -> bp(before)?.let { a.first - it.first } },
-                streak = Streak.of(byDay, goal, today)
+                streak = Streak.of(byDay, goal, today),
+                sleepAvgMinutes = sleepAvg,
+                sleepNights = weekSleep.size
             )
         }
     }

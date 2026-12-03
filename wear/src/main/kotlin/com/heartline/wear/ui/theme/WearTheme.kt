@@ -41,6 +41,7 @@ object WearColors {
     /** The user's accent colour (Settings on the phone); blue by default. */
     val primary: Color get() = AccentState.color
     val ecg = Color(Palette.Dark.ECG)
+    val sleep = Color(Palette.Dark.SLEEP)
     val warn = Color(Palette.Dark.STATUS_WARN)
 
     fun metric(metric: Metric): Color = Color(

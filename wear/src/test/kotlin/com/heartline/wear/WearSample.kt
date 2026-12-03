@@ -28,4 +28,16 @@ internal object WearSample {
     val launcherHeader = LauncherHeader(DayPart.MORNING, "Sara", done = 1, total = 3, next = Metric.BLOOD_PRESSURE, streak = 6)
     val liveEcg: FloatArray by lazy { SyntheticEcg.generate(durationSec = 3.0, heartRateBpm = 72.0) }
     val livePpg: FloatArray by lazy { SyntheticPpg.generate(3.0, 68.0, 0.5) }
+    val sleep = com.heartline.wear.ui.sleep.WatchSleepUi(
+        duration = "7h 24m",
+        range = "11:10 PM–6:50 AM",
+        awakeMinutes = 16,
+        wakeups = 1,
+        segments = listOf(
+            com.heartline.shared.sleep.SleepSegment(0L, 190 * MIN, com.heartline.shared.sleep.SleepSegmentKind.ASLEEP),
+            com.heartline.shared.sleep.SleepSegment(190 * MIN, 206 * MIN, com.heartline.shared.sleep.SleepSegmentKind.AWAKE),
+            com.heartline.shared.sleep.SleepSegment(206 * MIN, 460 * MIN, com.heartline.shared.sleep.SleepSegmentKind.ASLEEP),
+        ),
+        naps = listOf(com.heartline.wear.ui.sleep.WatchSleepNapUi("2:15 PM–2:50 PM", "35m")),
+    )
 }

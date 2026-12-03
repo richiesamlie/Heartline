@@ -442,4 +442,25 @@ class HeartRepositoryTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun activitiesAreStoredIdempotentlyAndIncludedInBackgroundExport() = runBlocking {
+        val t0 = 1_800_000_000_000L
+        val batch = HrBatch(
+            id = "sleep-1",
+            minutes = emptyList(),
+            activities = listOf(
+                com.heartline.shared.hr.ActivityChange(t0, com.heartline.shared.hr.WatchActivity.ASLEEP),
+                com.heartline.shared.hr.ActivityChange(t0 + 7 * 3_600_000L, com.heartline.shared.hr.WatchActivity.PASSIVE),
+            ),
+        )
+        coordinator.saveBatch(batch)
+        coordinator.saveBatch(batch)
+        assertEquals(2, repo.activitiesSince(0).first().size)
+        val exported = repo.backgroundAll(t0 + 8 * 3_600_000L, java.time.ZoneOffset.UTC)
+        assertEquals(1, exported.sleep.size)
+        assertEquals(7 * 3_600_000L, exported.sleep.single().main!!.asleepMs)
+        repo.deleteAll()
+        assertTrue(repo.activitiesSince(0).first().isEmpty())
+    }
 }

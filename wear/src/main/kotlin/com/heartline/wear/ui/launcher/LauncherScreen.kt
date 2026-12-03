@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocalFireDepartment
@@ -72,8 +73,10 @@ data class LauncherEntry(
 fun LauncherScreen(
     entries: List<LauncherEntry>,
     header: LauncherHeader? = null,
+    sleepSummary: String? = null,
     onOpen: (Metric) -> Unit = {},
     onOptions: (Metric) -> Unit = {},
+    onSleep: () -> Unit = {},
     onHistory: () -> Unit = {},
     onSettings: () -> Unit = {},
     nowMs: Long = System.currentTimeMillis(),
@@ -81,7 +84,7 @@ fun LauncherScreen(
     confettiFrameMs: Long? = null,
 ) {
     Box(Modifier.fillMaxSize()) {
-        LauncherList(entries, header, onOpen, onOptions, onHistory, onSettings, nowMs)
+        LauncherList(entries, header, sleepSummary, onOpen, onOptions, onSleep, onHistory, onSettings, nowMs)
         if (celebrate) {
             val vibrate = com.heartline.wear.ui.components.rememberBuzz(true)
             LaunchedEffect(Unit) { vibrate(com.heartline.wear.ui.components.Buzz.CELEBRATE) }
@@ -94,8 +97,10 @@ fun LauncherScreen(
 private fun LauncherList(
     entries: List<LauncherEntry>,
     header: LauncherHeader?,
+    sleepSummary: String?,
     onOpen: (Metric) -> Unit,
     onOptions: (Metric) -> Unit,
+    onSleep: () -> Unit,
     onHistory: () -> Unit,
     onSettings: () -> Unit,
     nowMs: Long,
@@ -128,6 +133,16 @@ private fun LauncherList(
             }
             entries.forEach { entry ->
                 item { MetricRow(entry, nowMs, onClick = { onOpen(entry.metric) }, onLongClick = { onOptions(entry.metric) }) }
+            }
+            item {
+                Button(
+                    onClick = onSleep,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.filledTonalButtonColors(),
+                    icon = { Icon(Icons.Rounded.Bedtime, contentDescription = null, tint = WearColors.sleep, modifier = Modifier.size(24.dp)) },
+                    label = { Text(stringResource(R.string.sleep), maxLines = 1) },
+                    secondaryLabel = sleepSummary?.let { s -> { Text(s, maxLines = 1, color = WearColors.onSurfaceVariant) } },
+                )
             }
             item {
                 LauncherButton(Icons.Rounded.History, WearColors.onSurfaceVariant, stringResource(R.string.history), onHistory)

@@ -24,8 +24,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         Spo2AttemptEntity::class,
         StandProbeEntity::class,
         RiseSymptomsEntity::class,
+        ActivityChangeEntity::class,
     ],
-    version = 14,
+    version = 15,
     exportSchema = true,
 )
 abstract class HeartlineDatabase : RoomDatabase() {
@@ -171,6 +172,13 @@ abstract class HeartlineDatabase : RoomDatabase() {
             }
         }
 
+        /** v15: exact watch activity transitions (ASLEEP/PASSIVE/EXERCISE) for sleep tracking. */
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `activity_changes` (`atMs` INTEGER NOT NULL, `activity` TEXT NOT NULL, PRIMARY KEY(`atMs`))")
+            }
+        }
+
         fun create(context: Context): HeartlineDatabase =
             Room.databaseBuilder(context, HeartlineDatabase::class.java, "heartline.db")
                 .addMigrations(
@@ -187,6 +195,7 @@ abstract class HeartlineDatabase : RoomDatabase() {
                     MIGRATION_11_12,
                     MIGRATION_12_13,
                     MIGRATION_13_14,
+                    MIGRATION_14_15,
                 )
                 .build()
 

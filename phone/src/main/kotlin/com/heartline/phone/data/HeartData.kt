@@ -16,6 +16,7 @@ import com.heartline.shared.hr.AlertKind
 import com.heartline.shared.hr.HeartTrend
 import com.heartline.shared.hr.HrContext
 import com.heartline.shared.hr.VitalAlert
+import com.heartline.shared.hr.WatchActivity
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "hr_minutes")
@@ -108,6 +109,13 @@ internal data class StandProbeEntity(
 internal data class RiseSymptomsEntity(
     @PrimaryKey val startMs: Long,
     val symptoms: String,
+)
+
+/** Watch activity state transition (v15): ASLEEP, PASSIVE, EXERCISE, UNKNOWN. */
+@Entity(tableName = "activity_changes")
+internal data class ActivityChangeEntity(
+    @PrimaryKey val atMs: Long,
+    val activity: WatchActivity,
 )
 
 @Dao
@@ -239,6 +247,24 @@ internal interface HeartDao {
     @Query("DELETE FROM alerts")
     suspend fun deleteAlerts()
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertActivities(changes: List<ActivityChangeEntity>)
+
+    @Query("SELECT * FROM activity_changes WHERE atMs >= :fromMs ORDER BY atMs")
+    fun activitiesSince(fromMs: Long): Flow<List<ActivityChangeEntity>>
+
+    @Query("SELECT * FROM activity_changes WHERE atMs >= :fromMs ORDER BY atMs")
+    suspend fun activitiesSinceOnce(fromMs: Long): List<ActivityChangeEntity>
+
+    @Query("SELECT * FROM activity_changes ORDER BY atMs")
+    suspend fun allActivities(): List<ActivityChangeEntity>
+
+    @Query("SELECT * FROM hr_minutes ORDER BY minuteStartMs")
+    suspend fun allMinutes(): List<HrMinuteEntity>
+
+    @Query("DELETE FROM activity_changes")
+    suspend fun deleteActivities()
+
     @Transaction
     suspend fun storeBatchTransaction(
         incoming: List<HrMinuteEntity>,
@@ -248,6 +274,7 @@ internal interface HeartDao {
         spo2Attempts: List<Spo2AttemptEntity>,
         pruneAttemptsBeforeMs: Long?,
         stands: List<StandProbeEntity>,
+        activities: List<ActivityChangeEntity> = emptyList(),
     ): Long? {
         if (incoming.isNotEmpty()) {
             val byMinute = incoming.map { it.minuteStartMs }.chunked(500).flatMap { minutesAt(it) }
@@ -271,6 +298,7 @@ internal interface HeartDao {
             if (pruneAttemptsBeforeMs != null) deleteSpo2AttemptsBefore(pruneAttemptsBeforeMs)
         }
         if (stands.isNotEmpty()) insertStandProbes(stands)
+        if (activities.isNotEmpty()) insertActivities(activities)
         // As of the newest data stored: a probe can arrive before the still minutes it needs.
         return if (incoming.isNotEmpty() || stands.isNotEmpty()) {
             listOfNotNull(newestMinuteMs()?.plus(60_000L), newestStandProbeMs()).maxOrNull()
@@ -289,5 +317,6 @@ internal interface HeartDao {
         deleteStandProbes()
         deleteRiseSymptoms()
         deleteAlerts()
+        deleteActivities()
     }
 }

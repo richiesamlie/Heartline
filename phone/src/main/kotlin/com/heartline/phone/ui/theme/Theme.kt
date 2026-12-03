@@ -33,6 +33,7 @@ data class HeartlineColors(
     val body: Color,
     val stress: Color,
     val heartRate: Color,
+    val sleep: Color,
     val statusNormal: Color,
     val statusWarn: Color,
     val statusAlert: Color,
@@ -64,7 +65,7 @@ private fun c(argb: Long) = Color(argb)
 val LightHeartlineColors = with(Palette.Light) {
     HeartlineColors(
         c(BACKGROUND), c(SURFACE), c(SURFACE_VARIANT), c(ON_BACKGROUND), c(ON_SURFACE_VARIANT), c(DIVIDER),
-        c(PRIMARY), c(ECG), c(BP), c(SPO2), c(TEMP), c(BODY), c(STRESS), c(HEART_RATE),
+        c(PRIMARY), c(ECG), c(BP), c(SPO2), c(TEMP), c(BODY), c(STRESS), c(HEART_RATE), c(SLEEP),
         c(STATUS_NORMAL), c(STATUS_WARN), c(STATUS_ALERT), c(ECG_GRID_MAJOR), c(ECG_GRID_MINOR), c(ECG_TRACE),
         isDark = false,
     )
@@ -73,7 +74,7 @@ val LightHeartlineColors = with(Palette.Light) {
 val DarkHeartlineColors = with(Palette.Dark) {
     HeartlineColors(
         c(BACKGROUND), c(SURFACE), c(SURFACE_VARIANT), c(ON_BACKGROUND), c(ON_SURFACE_VARIANT), c(DIVIDER),
-        c(PRIMARY), c(ECG), c(BP), c(SPO2), c(TEMP), c(BODY), c(STRESS), c(HEART_RATE),
+        c(PRIMARY), c(ECG), c(BP), c(SPO2), c(TEMP), c(BODY), c(STRESS), c(HEART_RATE), c(SLEEP),
         c(STATUS_NORMAL), c(STATUS_WARN), c(STATUS_ALERT), c(ECG_GRID_MAJOR), c(ECG_GRID_MINOR), c(ECG_TRACE),
         isDark = true,
     )

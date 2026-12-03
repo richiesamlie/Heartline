@@ -74,4 +74,28 @@ class SharingTest {
         assertEquals("Explain my ECG", intent.getStringExtra(Intent.EXTRA_TEXT))
         assertFalse(intent.hasExtra(Intent.EXTRA_STREAM))
     }
+
+    @Test
+    fun sleepSummaryIncludesNightsVitalsAndDisclaimer() {
+        val text = ResultSummary.sleep(
+            context.resources,
+            SleepShareSummary(
+                goal = "8h",
+                usualDuration = "7h 30m",
+                usualSchedule = "11:15 PM–6:45 AM",
+                regularitySri = 84,
+                nights = listOf(
+                    SleepShareNight("Today", "11:10 PM", "6:50 AM", "7h 24m", awakeMinutes = 16, wakeups = 1, avgHrBpm = 53, medianRmssdMs = 44, spo2Median = 96, skinTempDelta = "+0.2 °C"),
+                ),
+            ),
+            person = "Sara",
+            prompt = "Summarize my sleep",
+        )
+        assertTrue(text.contains("Summarize my sleep"))
+        assertTrue(text.contains("Person: Sara"))
+        assertTrue(text.contains("Sleep Regularity Index (SRI): 84/100"))
+        assertTrue(text.contains("Today: 7h 24m (11:10 PM–6:50 AM)"))
+        assertTrue(text.contains("HR 53 bpm"))
+        assertTrue(text.contains("not a medical diagnosis"))
+    }
 }

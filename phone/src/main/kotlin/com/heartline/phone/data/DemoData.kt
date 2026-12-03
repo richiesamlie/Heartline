@@ -3,11 +3,13 @@
 
 package com.heartline.phone.data
 
+import com.heartline.shared.hr.ActivityChange
 import com.heartline.shared.hr.AlertKind
 import com.heartline.shared.hr.HealthAlert
 import com.heartline.shared.hr.HrBatch
 import com.heartline.shared.hr.HrContext
 import com.heartline.shared.hr.HrMinute
+import com.heartline.shared.hr.WatchActivity
 import com.heartline.shared.model.EcgResult
 import com.heartline.shared.model.RecordKind
 import com.heartline.shared.model.RecordMeta
@@ -88,7 +90,25 @@ object DemoData {
             )
             t += 5 * 60_000L
         }
-        return HrBatch("demo-hr", minutes)
+        val activities = mutableListOf<ActivityChange>()
+        val firstMidnight = ((now - 6 * DAY) / DAY) * DAY
+        for (d in 0..6) {
+            val dayStart = firstMidnight + d * DAY
+            if (dayStart + 20 * 60_000L <= now) {
+                activities += ActivityChange(dayStart + 10 * 60_000L, WatchActivity.ASLEEP)
+                if (d == 5 && dayStart + 3 * 3_600_000L <= now) {
+                    activities += ActivityChange(dayStart + 2 * 3_600_000L + 30 * 60_000L, WatchActivity.PASSIVE)
+                    activities += ActivityChange(dayStart + 2 * 3_600_000L + 45 * 60_000L, WatchActivity.ASLEEP)
+                }
+                val wake = minOf(now, dayStart + 6 * 3_600_000L + (d % 3) * 15 * 60_000L)
+                if (wake > dayStart + 30 * 60_000L) activities += ActivityChange(wake, WatchActivity.PASSIVE)
+            }
+            if (d == 4 && dayStart + 15 * 3_600_000L <= now) {
+                activities += ActivityChange(dayStart + 14 * 3_600_000L + 10 * 60_000L, WatchActivity.ASLEEP)
+                activities += ActivityChange(dayStart + 14 * 3_600_000L + 45 * 60_000L, WatchActivity.PASSIVE)
+            }
+        }
+        return HrBatch("demo-hr", minutes, activities = activities.filter { it.atMs <= now })
     }
 
     fun alert(now: Long) = HealthAlert("demo-alert", AlertKind.IRREGULAR_RHYTHM, now - 3 * DAY + 3_600_000L, 94, List(5) { now - 3 * DAY - it * 900_000L })

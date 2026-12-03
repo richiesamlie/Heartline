@@ -89,7 +89,11 @@ class WearScreenshotTest(private val size: String) {
         }
     }
 
-    @Test fun launcher() = shot("launcher") { LauncherScreen(WearSample.launcher, WearSample.launcherHeader, nowMs = WearSample.NOW_MS) }
+    @Test fun launcher() = shot("launcher") { LauncherScreen(WearSample.launcher, WearSample.launcherHeader, sleepSummary = "7h 24m", nowMs = WearSample.NOW_MS) }
+
+    @Test fun sleep() = shot("sleep") { com.heartline.wear.ui.sleep.WatchSleepScreen(WearSample.sleep) }
+
+    @Test fun sleepEmpty() = shot("sleep_empty") { com.heartline.wear.ui.sleep.WatchSleepScreen(com.heartline.wear.ui.sleep.WatchSleepUi()) }
 
     @Test fun launcherBirthday() = shot("launcher_birthday") {
         LauncherScreen(WearSample.launcher, WearSample.launcherHeader.copy(birthday = true, done = 3, next = null), nowMs = WearSample.NOW_MS, celebrate = true, confettiFrameMs = 420)

@@ -115,6 +115,11 @@ PHONE = [
         ("skin_temperature", "Skin temperature"),
         ("stress", "Stress"),
     ]),
+    ("sleep", "Sleep", "Automatic sleep duration, bedtime and wake schedule, wakeups, naps and overnight vitals.", [
+        ("sleep", "Sleep"),
+        ("sleep_trends", "Sleep trends and bedtime consistency"),
+        ("sleep_empty", "Sleep, no data yet"),
+    ]),
     ("body-composition", "Body composition", "Body fat, muscle, water and body type, with trends and ranges.", [
         ("body_composition", "Body composition"),
         ("body_composition_measures", "All measures"),
@@ -216,6 +221,10 @@ WEAR = [
         ("stress_measuring", "Stress: measuring"),
         ("stress_result", "Stress: result"),
     ]),
+    ("sleep", "Sleep", "Last night's sleep summary on the watch.", [
+        ("sleep", "Sleep"),
+        ("sleep_empty", "Sleep, no data yet"),
+    ]),
     ("body-composition", "Body composition", "Bioelectrical impedance with the two keys.", [
         ("body_weight", "Today's weight, set with the bezel"),
         ("body_instruction", "How to measure"),
@@ -235,11 +244,11 @@ WEAR = [
 PREFIXES = {
     "phone": [("connect_watch", "onboarding"), ("profile", "onboarding"), ("home", "home"), ("ecg", "ecg"),
               ("bp_", "blood-pressure"), ("heart_rate", "heart-rate"), ("hr_", "heart-rate"),
-              ("body_composition", "body-composition"), ("settings", "settings"), ("share", "settings"),
+              ("sleep", "sleep"), ("body_composition", "body-composition"), ("settings", "settings"), ("share", "settings"),
               ("measure", "measure")],
     "wear": [("setup", "setup"), ("error", "setup"), ("dev_mode", "setup"), ("launcher", "launcher"), ("ecg", "ecg"),
              ("bp_", "blood-pressure"), ("heart_rate", "heart-rate"), ("spo2", "more-measurements"),
-             ("temp", "more-measurements"), ("stress", "more-measurements"), ("body", "body-composition"),
+             ("temp", "more-measurements"), ("stress", "more-measurements"), ("sleep", "sleep"), ("body", "body-composition"),
              ("settings", "settings")],
 }
 

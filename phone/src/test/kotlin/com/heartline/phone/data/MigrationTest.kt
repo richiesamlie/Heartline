@@ -211,6 +211,24 @@ class MigrationTest {
         }
     }
 
+    @Test
+    fun migrate14To15AddsActivityChangesTable() {
+        helper.createDatabase(DB, 14).use { db ->
+            db.execSQL("INSERT INTO hr_minutes (minuteStartMs, avgBpm, minBpm, maxBpm, rmssdMs, resting, activity) VALUES (0, 56, 54, 58, NULL, 0, 'SLEEP')")
+        }
+        helper.runMigrationsAndValidate(DB, 15, true, HeartlineDatabase.MIGRATION_14_15).use { db ->
+            db.execSQL("INSERT INTO activity_changes (atMs, activity) VALUES (1000, 'ASLEEP')")
+            db.query("SELECT activity FROM activity_changes WHERE atMs = 1000").use { c ->
+                c.moveToFirst()
+                assertEquals("ASLEEP", c.getString(0))
+            }
+            db.query("SELECT COUNT(*) FROM hr_minutes").use { c ->
+                c.moveToFirst()
+                assertEquals(1, c.getInt(0))
+            }
+        }
+    }
+
     private companion object {
         const val DB = "migration-test.db"
 

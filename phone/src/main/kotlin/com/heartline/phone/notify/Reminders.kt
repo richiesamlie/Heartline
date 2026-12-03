@@ -63,14 +63,21 @@ object Reminders {
     fun weeklyText(context: Context, week: com.heartline.shared.profile.WeekSummary, name: String?): Pair<String, String> {
         val r = context.resources
         val title = name?.let { r.getString(com.heartline.phone.R.string.weekly_title, it) } ?: r.getString(com.heartline.phone.R.string.weekly_title_plain)
-        if (week.measurements == 0) return title to r.getString(com.heartline.phone.R.string.weekly_nothing)
+        if (week.measurements == 0 && week.sleepNights == 0) return title to r.getString(com.heartline.phone.R.string.weekly_nothing)
+        val sleepPart = week.sleepAvgMinutes?.let { mins ->
+            val h = mins / 60
+            val m = mins % 60
+            val formatted = if (m > 0) "${h}h ${m}m" else "${h}h"
+            r.getString(com.heartline.phone.R.string.weekly_sleep, formatted)
+        }
         val parts = listOfNotNull(
-            r.getString(com.heartline.phone.R.string.weekly_measurements, week.measurements),
+            week.measurements.takeIf { it > 0 }?.let { r.getString(com.heartline.phone.R.string.weekly_measurements, it) },
             week.goalDays.takeIf { it > 0 }?.let { r.getString(com.heartline.phone.R.string.weekly_goal_days, it) },
             week.streak.takeIf { it >= 2 }?.let { r.getString(com.heartline.phone.R.string.weekly_streak, it) },
             week.bpAverage?.let { (s, d) ->
                 r.getString(com.heartline.phone.R.string.weekly_bp, s, d) + (week.bpChange?.takeIf { it != 0 }?.let { " " + r.getString(com.heartline.phone.R.string.weekly_bp_change, it) } ?: "")
             },
+            sleepPart,
         )
         return title to parts.joinToString(" · ")
     }
@@ -131,6 +138,7 @@ class WeeklySummaryWorker(context: Context, params: WorkerParameters) :
     KoinComponent {
     private val settings: SettingsRepository by inject()
     private val records: com.heartline.phone.data.RecordRepository by inject()
+    private val heart: com.heartline.phone.data.HeartRepository by inject()
     private val profiles: com.heartline.phone.data.ProfileRepository by inject()
     private val notifier: PhoneNotifier by inject()
 
@@ -141,7 +149,8 @@ class WeeklySummaryWorker(context: Context, params: WorkerParameters) :
             records.observe(kind).first().map { com.heartline.shared.model.RecordMeta(it.id, kind, it.startedAtMs, 0, 0, 0, it.summary) }
         }
         val zone = java.time.ZoneId.systemDefault()
-        val week = com.heartline.shared.profile.WeekSummary.of(metas, current.dailyGoal, java.time.LocalDate.now(zone), zone)
+        val sleepDays = heart.recentSleepDays(10, System.currentTimeMillis(), zone)
+        val week = com.heartline.shared.profile.WeekSummary.of(metas, current.dailyGoal, java.time.LocalDate.now(zone), zone, sleepDays)
         val name = profiles.profile.first()?.displayName?.takeIf { it.isNotBlank() }
         val (title, text) = Reminders.weeklyText(applicationContext, week, name)
         notifier.weeklySummary(title, text)

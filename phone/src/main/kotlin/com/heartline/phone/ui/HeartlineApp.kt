@@ -120,6 +120,7 @@ object Routes {
     const val ECG = "ecg"
     const val ECG_DETAIL = "ecg/{id}"
     const val HEART_RATE = "heart_rate"
+    const val SLEEP = "sleep"
     const val ALERTS = "alerts"
     const val POSTURAL = PhoneNav.POSTURAL_ROUTE
     const val POSTURAL_RISE = "${PhoneNav.POSTURAL_ROUTE}/{start}"
@@ -179,7 +180,7 @@ fun HeartlineApp(
             PhoneRoutes.SETTINGS -> Routes.SETTINGS
             Routes.UPDATES, PhoneNav.UPDATES_INSTALL_ROUTE -> link.route
             // Home-screen widgets open their metric.
-            Routes.HEART_RATE, Routes.ECG, Routes.BLOOD_PRESSURE -> link.route
+            Routes.HEART_RATE, Routes.ECG, Routes.BLOOD_PRESSURE, Routes.SLEEP -> link.route
             // The notice of rises after getting up opens their report.
             Routes.POSTURAL -> link.route
             else -> link.route.takeIf { it.startsWith("metric/") && Metric.entries.any { m -> it == Routes.metric(m) } }
@@ -269,6 +270,7 @@ fun HeartlineApp(
                         onWatchRetry = linkVm::refresh,
                         onOpenWatch = linkVm::openWatchApp,
                         onOpenEcg = { navController.navigate(Routes.ECG) },
+                        onOpenSleep = { navController.navigate(Routes.SLEEP) },
                         onOpenMetric = {
                             when (it) {
                                 Metric.HEART_RATE -> navController.navigate(Routes.HEART_RATE)
@@ -369,6 +371,24 @@ fun HeartlineApp(
                                     ResultSummary.heartRate(context.resources, state.toShareSummary(), person, prompt)
                                 }),
                             )
+                        },
+                    )
+                }
+                composable(Routes.SLEEP) {
+                    val vm: com.heartline.phone.ui.sleep.SleepViewModel = koinViewModel()
+                    val state by vm.state.collectAsStateWithLifecycle()
+                    com.heartline.phone.ui.sleep.SleepScreen(
+                        state,
+                        onSelectDay = vm::selectDay,
+                        onBack = goBack,
+                        onShare = state.shareSummary?.let { summary ->
+                            {
+                                share(
+                                    ShareRequest("Sleep", text = { prompt, person ->
+                                        ResultSummary.sleep(context.resources, summary, person, prompt)
+                                    }),
+                                )
+                            }
                         },
                     )
                 }

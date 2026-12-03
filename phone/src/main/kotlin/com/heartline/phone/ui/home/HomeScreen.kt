@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,6 +46,7 @@ fun HomeScreen(
     state: HomeState,
     onOpenEcg: () -> Unit = {},
     onOpenMetric: (Metric) -> Unit = {},
+    onOpenSleep: () -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
     watchLink: WatchLinkUi? = null,
     onWatchRetry: () -> Unit = {},
@@ -146,7 +148,36 @@ fun HomeScreen(
             }
         }
         item {
-            TileCard(Metric.STRESS, state.tiles[Metric.STRESS], large = true, onOpenMetric = onOpenMetric, modifier = Modifier.gutter())
+            Row(Modifier.gutter().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TileCard(Metric.STRESS, state.tiles[Metric.STRESS], onOpenMetric = onOpenMetric, modifier = Modifier.weight(1f).fillMaxHeight())
+                SleepTileCard(state.sleepTile, onClick = onOpenSleep, modifier = Modifier.weight(1f).fillMaxHeight())
+            }
+        }
+    }
+}
+
+/** Compact Sleep tile paired beside Stress, using the indigo Sleep accent. */
+@Composable
+private fun SleepTileCard(
+    value: TileValue?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = HeartlineTheme.colors
+    CompactCardShell(
+        title = stringResource(R.string.sleep_title),
+        icon = Icons.Rounded.Bedtime,
+        tint = colors.sleep,
+        caption = value?.caption,
+        compact = true,
+        onClick = onClick,
+        modifier = modifier,
+    ) {
+        if (value == null) {
+            SmallCaption(stringResource(R.string.no_data_yet))
+        } else {
+            MetricValue(value.value, value.unit, large = false)
+            value.detail?.let { SmallCaption(it) }
         }
     }
 }
@@ -191,28 +222,51 @@ fun MetricCard(
     onClick: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
+    CompactCardShell(
+        title = stringResource(metric.label),
+        icon = metric.icon,
+        tint = HeartlineTheme.colors.metric(metric),
+        caption = caption,
+        modifier = modifier,
+        compact = compact,
+        onClick = onClick,
+        content = content,
+    )
+}
+
+@Composable
+private fun CompactCardShell(
+    title: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: androidx.compose.ui.graphics.Color,
+    caption: String?,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
     val colors = HeartlineTheme.colors
     RoundedCard(modifier, onClick = onClick, contentPadding = if (compact) 16.dp else 20.dp) {
         if (compact) {
             // Samsung Health-style tile: title top-left, icon top-right.
             Row(verticalAlignment = Alignment.Top) {
                 Text(
-                    stringResource(metric.label),
+                    title,
                     style = MaterialTheme.typography.titleSmall,
                     color = colors.onBackground,
                     maxLines = 2,
                     modifier = Modifier.weight(1f).padding(top = 4.dp),
                 )
                 Spacer(Modifier.width(8.dp))
-                IconBadge(metric.icon, colors.metric(metric), size = 30)
+                IconBadge(icon, tint, size = 30)
             }
             caption?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconBadge(metric.icon, colors.metric(metric), size = 36)
+                IconBadge(icon, tint, size = 36)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(stringResource(metric.label), style = MaterialTheme.typography.titleSmall, color = colors.onBackground)
+                    Text(title, style = MaterialTheme.typography.titleSmall, color = colors.onBackground)
                     caption?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
                 }
             }

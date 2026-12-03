@@ -59,6 +59,30 @@ data class HeartRateShareSummary(
     val hrvTodayMs: Int?,
 )
 
+/** Shareable representation of one night for [ResultSummary.sleep]. */
+data class SleepShareNight(
+    val date: String,
+    val bedtime: String,
+    val wakeTime: String,
+    val duration: String,
+    val awakeMinutes: Int,
+    val wakeups: Int,
+    val napMinutes: Int = 0,
+    val avgHrBpm: Int? = null,
+    val medianRmssdMs: Int? = null,
+    val spo2Median: Int? = null,
+    val skinTempDelta: String? = null,
+)
+
+/** Shareable representation of sleep history for [ResultSummary.sleep]. */
+data class SleepShareSummary(
+    val goal: String,
+    val usualDuration: String?,
+    val usualSchedule: String?,
+    val regularitySri: Int? = null,
+    val nights: List<SleepShareNight>,
+)
+
 /**
  * Plain-text summaries sent to an AI assistant: the user's prompt first, then the measured values
  * in a compact, unambiguous form, and a reminder that this is wellness data, not a diagnosis.
@@ -166,6 +190,40 @@ object ResultSummary {
             val felt = r.symptoms.joinToString { res.getString(it.label) }
             val extra = listOfNotNull(source, felt.takeIf { it.isNotEmpty() }).joinToString(" · ")
             appendLine("${r.date} ${r.time}: ${r.restBpm} → ${res.getString(R.string.ecg_bpm_value, r.peakBpm)} (+${r.riseBpm}) · $extra")
+        }
+        appendLine()
+        append(res.getString(R.string.ai_disclaimer))
+    }
+
+    /** Recent sleep nights and overnight vitals, for AI apps: factual wellness summary only. */
+    fun sleep(res: Resources, state: SleepShareSummary, person: String?, prompt: String): String = buildString {
+        appendLine(prompt)
+        appendLine()
+        appendLine(res.getString(R.string.ai_sleep_header))
+        person?.let { appendLine(res.getString(R.string.ai_person, it)) }
+        appendLine(res.getString(R.string.ai_sleep_goal, state.goal))
+        state.usualDuration?.let { d ->
+            val sched = state.usualSchedule?.let { " ($it)" }.orEmpty()
+            appendLine(res.getString(R.string.ai_sleep_usual, "$d$sched"))
+        }
+        state.regularitySri?.let { sri ->
+            appendLine(res.getString(R.string.ai_sleep_regularity, sri))
+        }
+        state.nights.take(7).forEach { n ->
+            val awakeSummary = when {
+                n.wakeups > 0 -> "${n.awakeMinutes}m awake (${n.wakeups}x)"
+                n.awakeMinutes > 0 -> "${n.awakeMinutes}m awake"
+                else -> "0m awake"
+            }
+            val details = listOfNotNull(
+                awakeSummary,
+                n.napMinutes.takeIf { it > 0 }?.let { "+${it}m nap" },
+                n.avgHrBpm?.let { "HR $it bpm" },
+                n.medianRmssdMs?.let { "HRV $it ms" },
+                n.spo2Median?.let { "SpO2 $it%" },
+                n.skinTempDelta?.let { "Temp $it" },
+            ).joinToString(", ")
+            appendLine("${n.date}: ${n.duration} (${n.bedtime}–${n.wakeTime}) · $details")
         }
         appendLine()
         append(res.getString(R.string.ai_disclaimer))

@@ -72,4 +72,27 @@ class CsvExportTest {
             spo2Row
         )
     }
+
+    @Test
+    fun sleepRowsAppearInBackgroundExport() {
+        val bout = com.heartline.shared.sleep.SleepBout(
+            startMs = 0L,
+            endMs = 25_200_000L,
+            asleepMs = 24_600_000L,
+            awakeMs = 600_000L,
+            wakeupCount = 1,
+            segments = emptyList(),
+            precision = com.heartline.shared.sleep.SleepPrecision.EXACT,
+        )
+        val rows = CsvFormat.backgroundRows(
+            com.heartline.phone.data.BackgroundAll(
+                sleep = listOf(com.heartline.shared.sleep.SleepDay(1L, main = bout)),
+            ),
+        )
+        assertEquals(1, rows.size)
+        assertEquals(
+            "1970-01-01T00:00:00Z,SLEEP,410,min,source=background;kind=main;end_utc=1970-01-01T07:00:00Z;awake_min=10;wakeups=1;precision=exact",
+            rows.single().second,
+        )
+    }
 }

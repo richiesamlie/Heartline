@@ -21,10 +21,33 @@ import java.time.Instant
 object CsvFormat {
     const val HEADER = "timestamp_utc,type,value,unit,details"
 
-    fun backgroundRows(all: BackgroundAll): List<Pair<Long, String>> =
-        all.spo2.map { it.tsMs to line(it.tsMs, "SPO2", "${it.percent}", "%", "source=background;context=${it.context};recheck=${it.confirmation}") } +
+    fun backgroundRows(all: BackgroundAll): List<Pair<Long, String>> {
+        val sleepRows = all.sleep.flatMap { day ->
+            val mainRow = day.main?.let { b ->
+                b.startMs to line(
+                    b.startMs,
+                    "SLEEP",
+                    "${b.asleepMs / 60_000L}",
+                    "min",
+                    "source=background;kind=main;end_utc=${Instant.ofEpochMilli(b.endMs)};awake_min=${b.awakeMs / 60_000L};wakeups=${b.wakeupCount};precision=${b.precision.name.lowercase(java.util.Locale.US)}",
+                )
+            }
+            val napRows = day.naps.map { b ->
+                b.startMs to line(
+                    b.startMs,
+                    "SLEEP",
+                    "${b.asleepMs / 60_000L}",
+                    "min",
+                    "source=background;kind=nap;end_utc=${Instant.ofEpochMilli(b.endMs)};awake_min=${b.awakeMs / 60_000L};wakeups=${b.wakeupCount};precision=${b.precision.name.lowercase(java.util.Locale.US)}",
+                )
+            }
+            listOfNotNull(mainRow) + napRows
+        }
+        return all.spo2.map { it.tsMs to line(it.tsMs, "SPO2", "${it.percent}", "%", "source=background;context=${it.context};recheck=${it.confirmation}") } +
             all.temps.map { it.tsMs to line(it.tsMs, "SKIN_TEMPERATURE", "${it.skinC}", "C", "source=background;ambient=${it.ambientC ?: ""};context=${it.context}") } +
-            all.stress.map { it.tsMs to line(it.tsMs, "STRESS", it.score?.toString().orEmpty(), "score", "source=background;rmssd_ms=${"%.1f".format(java.util.Locale.US, it.rmssdMs)};bpm=${it.bpm};context=${it.context}") }
+            all.stress.map { it.tsMs to line(it.tsMs, "STRESS", it.score?.toString().orEmpty(), "score", "source=background;rmssd_ms=${"%.1f".format(java.util.Locale.US, it.rmssdMs)};bpm=${it.bpm};context=${it.context}") } +
+            sleepRows
+    }
 
     private fun line(atMs: Long, type: String, value: String, unit: String, details: String) =
         listOf(Instant.ofEpochMilli(atMs).toString(), type, value, unit, details).joinToString(",") { escape(it) }

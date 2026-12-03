@@ -155,16 +155,28 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
 
     @Volatile
     private var cachedActivity: ActivityTimeline? = null
+    private val activityMutable = MutableStateFlow<ActivityTimeline?>(null)
 
     /** Sleep, workouts and steps as the watch recognised them. */
     var activity: ActivityTimeline
         get() = cachedActivity
             ?: (decodePref<ActivityTimeline>(KEY_ACTIVITY) ?: ActivityTimeline())
-                .also { cachedActivity = it }
+                .also {
+                    cachedActivity = it
+                    activityMutable.value = it
+                }
         private set(value) {
             cachedActivity = value
+            activityMutable.value = value
             prefs.edit().putString(KEY_ACTIVITY, Protocol.json.encodeToString(value)).apply()
         }
+
+    /** Observable activity timeline for watch UI (read-only sleep card). */
+    val activityFlow: StateFlow<ActivityTimeline> by lazy {
+        if (activityMutable.value == null) activityMutable.value = activity
+        @Suppress("UNCHECKED_CAST")
+        activityMutable as StateFlow<ActivityTimeline>
+    }
 
     @Synchronized
     fun recordActivity(change: ActivityChange) {
@@ -495,8 +507,19 @@ class WatchMonitorOutput(
 
     override suspend fun enqueueBatch(batch: HrBatch) {
         batch.limits?.let { settings.limits = it }
-        store.enqueueMessage(batch.id, Protocol.HR_BATCH, Protocol.json.encodeToString(batch).encodeToByteArray())
+        val payload = if (batch.activities.isEmpty() && settings.activity.changes.isNotEmpty()) {
+            batch.copy(activities = settings.activity.changes)
+        } else {
+            batch
+        }
+        store.enqueueMessage(payload.id, Protocol.HR_BATCH, Protocol.json.encodeToString(payload).encodeToByteArray())
         backgroundSync()
+    }
+
+    /** Enqueues a sleep-boundary activity update immediately so phone Sleep UI updates promptly. */
+    suspend fun enqueueActivities(changes: List<ActivityChange>) {
+        if (changes.isEmpty()) return
+        enqueueBatch(HrBatch(id = java.util.UUID.randomUUID().toString(), minutes = emptyList(), activities = changes))
     }
 
     override suspend fun enqueueAlert(alert: HealthAlert) {
