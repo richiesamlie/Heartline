@@ -34,4 +34,11 @@ class WeeklySummaryTest {
         assertEquals("Your week, Sara", title)
         assertEquals("12 measurements · check-ins done on 5 of 7 days · 4-day streak · blood pressure 119/77 (-2 vs last week)", text)
     }
+
+    @Test
+    fun weekIncludesSleepAverageWhenPresent() {
+        val week = WeekSummary(4, emptyMap(), goalDays = 2, bpAverage = null, bpChange = null, streak = 0, sleepAvgMinutes = 7 * 60 + 24, sleepNights = 6)
+        val (_, text) = Reminders.weeklyText(context, week, null)
+        assertEquals("4 measurements · check-ins done on 2 of 7 days · sleep avg 7h 24m", text)
+    }
 }

@@ -29,6 +29,7 @@ data class HomeState(
     val watchName: String? = null,
     val latestEcg: EcgRecordUi? = null,
     val tiles: Map<Metric, TileValue> = emptyMap(),
+    val sleepTile: TileValue? = null,
     /** Greeting on top of Home: the user's name (when set) and the part of the day. */
     val name: String? = null,
     val dayPart: com.heartline.shared.profile.DayPart = com.heartline.shared.profile.DayPart.MORNING,
@@ -82,13 +83,31 @@ class HomeViewModel(
         .distinctUntilChangedBy { r -> r?.let { Triple(it.id, it.hasWave, it.summary) } }
         .map { r -> r?.let { formatter.ecg(it, repository.displayWave(it)) } }
 
+    private val sleepTile = combine(
+        heart.activitiesSince(now() - 3 * 86_400_000L),
+        heart.minutes(now() - 3 * 86_400_000L, Long.MAX_VALUE),
+    ) { activities, minutes ->
+        val nowMs = now()
+        val zone = java.time.ZoneId.systemDefault()
+        val bouts = com.heartline.shared.sleep.SleepAnalyzer.extractBouts(activities, minutes, nowMs)
+        val day = com.heartline.shared.sleep.SleepAnalyzer.groupByDay(bouts, zone)
+            .lastOrNull { it.main != null && it.main!!.endMs >= nowMs - 48 * 3_600_000L }
+        val main = day?.main ?: return@combine null
+        TileValue(
+            value = com.heartline.phone.ui.sleep.SleepFormat.durationMs(main.asleepMs),
+            unit = null,
+            caption = formatter.date(main.endMs),
+            detail = "${formatter.time(main.startMs)}–${formatter.time(main.endMs)}",
+        )
+    }
+
     val state: StateFlow<HomeState> = combine(
         latestEcg,
         heart.latestMinute,
-        settings.monitor,
+        sleepTile,
         combine(bp.readings, bp.calibration) { r, c -> r to c },
         others,
-    ) { ecg, minute, _, (bpReadings, calibration), otherTiles ->
+    ) { ecg, minute, sleep, (bpReadings, calibration), otherTiles ->
         val tiles = buildMap {
             putAll(otherTiles)
             bpReadings.firstOrNull()?.let { r ->
@@ -110,6 +129,7 @@ class HomeViewModel(
         HomeState(
             latestEcg = ecg,
             tiles = tiles,
+            sleepTile = sleep,
         )
     }.combine(profile) { home, p ->
         val local = java.time.Instant.ofEpochMilli(now()).atZone(java.time.ZoneId.systemDefault())

@@ -334,6 +334,7 @@ fun wearModule(useFakeSensors: Boolean = BuildConfig.USE_FAKE_SENSORS) = module 
         }
     }
     viewModel { HistoryViewModel(get()) }
+    viewModel { com.heartline.wear.ui.sleep.WatchSleepViewModel(get()) }
     viewModel { HeartRateViewModel(get()) }
     viewModel { com.heartline.wear.ui.heart.HeartRateCheckViewModel(get(), get(), get(), coordinator = get()) }
     viewModel {

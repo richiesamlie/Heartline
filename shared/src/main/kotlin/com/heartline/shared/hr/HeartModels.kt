@@ -73,7 +73,9 @@ data class HrBatch(
     /** Every background SpO2 try that was due, and how it ended (older phones ignore it). */
     val spo2Attempts: List<com.heartline.shared.vitals.Spo2Attempt> = emptyList(),
     /** Measurements right after getting up (older phones ignore them). */
-    val stands: List<com.heartline.shared.pots.StandProbe> = emptyList()
+    val stands: List<com.heartline.shared.pots.StandProbe> = emptyList(),
+    /** Exact activity transitions (ASLEEP / PASSIVE / EXERCISE) from the watch (older phones ignore them). */
+    val activities: List<ActivityChange> = emptyList()
 )
 
 @Serializable
@@ -249,6 +251,8 @@ data class MonitorSettings(
     /** Usual sleep, used when the watch can't tell (no activity recognition). */
     val sleepStartMinute: Int = 23 * 60,
     val sleepEndMinute: Int = 7 * 60,
+    /** Target nightly sleep duration in minutes (default 8 hours). */
+    val sleepGoalMinutes: Int = 8 * 60,
     /** Remind 3 days before the BP calibration expires. */
     val calibrationReminder: Boolean = true,
     /** Daily reminder to take a measurement, at [dailyReminderMinute] (minutes after midnight). */

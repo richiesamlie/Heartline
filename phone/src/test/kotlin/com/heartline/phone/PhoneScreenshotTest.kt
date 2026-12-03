@@ -486,5 +486,18 @@ class PhoneScreenshotTest(private val theme: String) {
 
     @Test fun homeNoWatch() = shot("home_no_watch") { HomeScreen(SampleData.home, watchLink = WatchLinkUi(PeerProbe.NO_DEVICE)) }
 
+    @Test fun sleep() = shot("sleep") { com.heartline.phone.ui.sleep.SleepScreen(SampleData.sleep, onBack = {}, onShare = {}) }
+
+    @Test fun sleepTrends() = shot("sleep_trends") {
+        com.heartline.phone.ui.sleep.SleepScreen(
+            SampleData.sleep,
+            onBack = {},
+            onShare = {},
+            listState = rememberLazyListState(initialFirstVisibleItemIndex = 2),
+        )
+    }
+
+    @Test fun sleepEmpty() = shot("sleep_empty") { com.heartline.phone.ui.sleep.SleepScreen(SampleData.sleepEmpty, onBack = {}) }
+
     @Test fun devModeHelp() = shot("dev_mode_help") { com.heartline.phone.ui.settings.DevModeHelpScreen(onBack = {}) }
 }

@@ -3,6 +3,7 @@
 
 package com.heartline.phone.data
 
+import com.heartline.shared.hr.ActivityChange
 import com.heartline.shared.hr.AlertKind
 import com.heartline.shared.hr.HealthAlert
 import com.heartline.shared.hr.HeartTrend
@@ -14,6 +15,8 @@ import com.heartline.shared.hr.VitalAlert
 import com.heartline.shared.model.Symptom
 import com.heartline.shared.pots.StandProbe
 import com.heartline.shared.pots.StandReading
+import com.heartline.shared.sleep.SleepAnalyzer
+import com.heartline.shared.sleep.SleepDay
 import com.heartline.shared.stress.StressSample
 import com.heartline.shared.sync.Protocol
 import com.heartline.shared.vitals.Spo2Outcome
@@ -72,12 +75,36 @@ class HeartRepository internal constructor(
             BackgroundLatest(o?.toSample(), t?.toSample(), s?.toSample())
         }
 
+    /** Exact watch activity transitions since [fromMs], for sleep tracking. */
+    fun activitiesSince(fromMs: Long): Flow<List<ActivityChange>> =
+        dao.activitiesSince(fromMs).map { list -> list.map { ActivityChange(it.atMs, it.activity) } }
+
     /** Every background reading, for the data export. */
-    suspend fun backgroundAll() = BackgroundAll(
-        dao.allSpo2().map { it.toSample() },
-        dao.allTemps().map { it.toSample() },
-        dao.allStress().map { it.toSample() },
-    )
+    suspend fun backgroundAll(
+        nowMs: Long = System.currentTimeMillis(),
+        zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    ): BackgroundAll {
+        val activities = dao.allActivities().map { ActivityChange(it.atMs, it.activity) }
+        val minutes = dao.allMinutes().map { it.toMinute() }
+        val sleep = SleepAnalyzer.groupByDay(SleepAnalyzer.extractBouts(activities, minutes, nowMs), zone)
+        return BackgroundAll(
+            dao.allSpo2().map { it.toSample() },
+            dao.allTemps().map { it.toSample() },
+            dao.allStress().map { it.toSample() },
+            sleep,
+        )
+    }
+
+    internal suspend fun recentSleepDays(
+        days: Int,
+        nowMs: Long = System.currentTimeMillis(),
+        zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    ): List<SleepDay> {
+        val fromMs = nowMs - days * 86_400_000L
+        val activities = dao.activitiesSinceOnce(fromMs).map { ActivityChange(it.atMs, it.activity) }
+        val minutes = dao.minutesBetween(fromMs, Long.MAX_VALUE).map { it.toMinute() }
+        return SleepAnalyzer.groupByDay(SleepAnalyzer.extractBouts(activities, minutes, nowMs), zone)
+    }
 
     fun minutes(fromMs: Long, toMs: Long): Flow<List<HrMinute>> = dao.minutes(fromMs, toMs).map { list -> list.map { it.toMinute() } }
 
@@ -105,6 +132,7 @@ class HeartRepository internal constructor(
             spo2Attempts = attempts.map { Spo2AttemptEntity(it.tsMs, it.outcome, it.percent, it.retryAtMs) },
             pruneAttemptsBeforeMs = pruneBefore,
             stands = batch.stands.map { it.toEntity() },
+            activities = batch.activities.map { ActivityChangeEntity(it.atMs, it.activity) },
         )
     }
 
@@ -201,6 +229,7 @@ class HeartRepository internal constructor(
         dao.deleteDemoAlerts()
         // Demo minutes have no ids; no real minute could have arrived before this fix (the link never worked).
         dao.deleteMinutes()
+        dao.deleteActivities()
     }
 
     suspend fun deleteAll() = dao.deleteAllTransaction()
@@ -209,4 +238,9 @@ class HeartRepository internal constructor(
 /** The newest background blood oxygen, skin temperature and stress reading, if any. */
 data class BackgroundLatest(val spo2: Spo2Sample? = null, val temp: TempSample? = null, val stress: StressSample? = null)
 
-data class BackgroundAll(val spo2: List<Spo2Sample> = emptyList(), val temps: List<TempSample> = emptyList(), val stress: List<StressSample> = emptyList())
+data class BackgroundAll(
+    val spo2: List<Spo2Sample> = emptyList(),
+    val temps: List<TempSample> = emptyList(),
+    val stress: List<StressSample> = emptyList(),
+    val sleep: List<SleepDay> = emptyList(),
+)

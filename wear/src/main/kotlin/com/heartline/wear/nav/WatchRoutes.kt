@@ -20,6 +20,7 @@ object WatchRoutes {
     const val DEV_MODE = "dev_mode"
     const val DIAGNOSTICS = "diagnostics"
     const val SETTINGS = "settings"
+    const val SLEEP = "sleep"
     const val QUICK = "quick/{metric}"
     const val OPTIONS = "options/{metric}"
 
@@ -39,7 +40,7 @@ object WatchRoutes {
     }
 
     /** Screens the phone, notifications, tiles and complications may open. */
-    fun isExternal(route: String) = route in setOf(ECG, HEART_RATE, BLOOD_PRESSURE, BP_CALIBRATION, HISTORY, UPDATES, BREATHE) ||
+    fun isExternal(route: String) = route in setOf(ECG, HEART_RATE, BLOOD_PRESSURE, BP_CALIBRATION, HISTORY, UPDATES, BREATHE, SLEEP) ||
         (route.startsWith("quick/") && Metric.entries.any { route == quick(it) }) ||
         RemoteMeasureLink.parse(route) != null
 }

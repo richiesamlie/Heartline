@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.SelfImprovement
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.TaskAlt
@@ -121,6 +122,7 @@ sealed interface SettingChange {
     data class NameOnWidgets(val on: Boolean) : SettingChange
     data class Celebrations(val on: Boolean) : SettingChange
     data class Goal(val metrics: List<Metric>) : SettingChange
+    data class SleepGoal(val minutes: Int) : SettingChange
     data class AccentColour(val accent: Accent) : SettingChange
     data class WeeklySummary(val on: Boolean) : SettingChange
 
@@ -144,6 +146,7 @@ sealed interface SettingChange {
         is NameOnWidgets -> s.copy(showNameOnWidgets = on)
         is Celebrations -> s.copy(celebrations = on)
         is Goal -> s.copy(dailyGoal = metrics)
+        is SleepGoal -> s.copy(sleepGoalMinutes = minutes)
         is AccentColour -> s.copy(accent = accent)
         is WeeklySummary -> s.copy(weeklySummary = on)
     }
@@ -156,6 +159,7 @@ private sealed interface Picker {
     data object Name : Picker
     data object QuickTile : Picker
     data object Goal : Picker
+    data object SleepGoal : Picker
     data object AccentPick : Picker
 }
 
@@ -419,6 +423,13 @@ fun SettingsScreen(
                     onClick = { picker = Picker.Goal },
                 )
                 CardRow(
+                    stringResource(R.string.settings_sleep_goal),
+                    subtitle = com.heartline.phone.ui.sleep.SleepFormat.durationMinutes(monitor.sleepGoalMinutes),
+                    leading = { IconBadge(Icons.Rounded.Bedtime, colors.sleep) },
+                    showDivider = true,
+                    onClick = { picker = Picker.SleepGoal },
+                )
+                CardRow(
                     stringResource(R.string.settings_accent),
                     subtitle = stringResource(monitor.accent.label),
                     leading = {
@@ -669,6 +680,12 @@ fun SettingsScreen(
             onDismiss = { picker = null },
         ) { onChange(SettingChange.Fahrenheit(it)) }
         Picker.Goal -> GoalDialog(monitor.dailyGoal, onDismiss = { picker = null }) { onChange(SettingChange.Goal(it)) }
+        Picker.SleepGoal -> ChoiceDialog(
+            stringResource(R.string.settings_sleep_goal),
+            (360..600 step 30).map { mins -> com.heartline.phone.ui.sleep.SleepFormat.durationMinutes(mins) to mins },
+            monitor.sleepGoalMinutes,
+            onDismiss = { picker = null },
+        ) { onChange(SettingChange.SleepGoal(it)) }
         Picker.AccentPick -> ChoiceDialog(
             stringResource(R.string.settings_accent),
             Accent.entries.map { stringResource(it.label) to it },

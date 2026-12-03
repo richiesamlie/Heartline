@@ -23,6 +23,7 @@ object Palette {
         const val BODY = 0xFF2FBF71
         const val STRESS = 0xFFF5B400
         const val HEART_RATE = 0xFFFF5E7E
+        const val SLEEP = 0xFF5B6EF5
         const val STATUS_NORMAL = 0xFF2FBF71
         const val STATUS_WARN = 0xFFF59E0B
         const val STATUS_ALERT = 0xFFE5484D
@@ -46,6 +47,7 @@ object Palette {
         const val BODY = 0xFF45D487
         const val STRESS = 0xFFFFC933
         const val HEART_RATE = 0xFFFF7A94
+        const val SLEEP = 0xFF7B8CFF
         const val STATUS_NORMAL = 0xFF45D487
         const val STATUS_WARN = 0xFFFBB63C
         const val STATUS_ALERT = 0xFFFF6369

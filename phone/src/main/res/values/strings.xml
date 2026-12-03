@@ -1118,4 +1118,55 @@
     <string name="settings_limits_temp_f">Temperature: notifies at +%1$s °F over your usual night</string>
     <string name="notif_private_alert">Health alert</string>
     <string name="notif_private_reminder">Heartline summary</string>
+
+    <!-- Sleep -->
+    <string name="sleep_title">Sleep</string>
+    <string name="sleep_empty_title">No sleep tracked yet</string>
+    <string name="sleep_empty_body">Wear your watch overnight with all-day heart rate on to track bedtime, wake time, wakeups and overnight vitals automatically.</string>
+    <string name="sleep_approximate_badge">Estimated from heart rate</string>
+    <string name="sleep_goal_efficiency">Goal %1$s · %2$d%% asleep share</string>
+    <string name="sleep_bedtime">Bedtime</string>
+    <string name="sleep_wake_up">Wake up</string>
+    <string name="sleep_awake_label">Awake</string>
+    <string name="sleep_no_wakeups">0m</string>
+    <string name="sleep_awake_only">%1$dm</string>
+    <plurals name="sleep_awake_stat">
+        <item quantity="one">%1$dm · %2$d×</item>
+        <item quantity="other">%1$dm · %2$d×</item>
+    </plurals>
+    <string name="sleep_naps_title">Naps</string>
+    <string name="sleep_vitals_title">During sleep</string>
+    <string name="sleep_hr_min">min %1$d</string>
+    <string name="sleep_hr_dip">−%1$d%% vs rest</string>
+    <string name="sleep_hr_above_rest">+%1$d%% vs rest</string>
+    <string name="sleep_hrv">HRV</string>
+    <string name="sleep_spo2_low">low %1$d%%</string>
+    <string name="sleep_temp_vs_usual">vs usual night</string>
+    <string name="sleep_trends_title">Trends</string>
+    <string name="sleep_period_week">Week</string>
+    <string name="sleep_period_month">28 nights</string>
+    <string name="sleep_duration_chart_title">Time asleep</string>
+    <string name="sleep_schedule_chart_title">Bedtime &amp; wake</string>
+    <string name="sleep_usual_title">Your usual sleep</string>
+    <string name="sleep_usual_duration">Duration</string>
+    <string name="sleep_usual_schedule">Schedule</string>
+    <string name="sleep_usual_regularity">Regularity (SRI)</string>
+    <string name="sleep_sri_value">%1$d / 100</string>
+    <string name="sleep_insight_shorter">Your sleep this week averaged %1$d minutes shorter than your usual.</string>
+    <string name="sleep_insight_shorter_goal">Your sleep this week averaged %1$d minutes under your %2$s goal.</string>
+    <string name="sleep_insight_irregular">Your bedtime varied by about ±%1$d minutes over the last week.</string>
+    <string name="sleep_insight_irregular_sri">Your sleep timing shifted a lot this week (regularity %1$d/100).</string>
+    <string name="sleep_insight_consistent">Your sleep duration and timing stayed steady this week.</string>
+    <string name="sleep_insight_consistent_sri">Your sleep duration and timing stayed steady this week (regularity %1$d/100).</string>
+    <string name="sleep_about_title">About sleep</string>
+    <string name="sleep_about_body">Heartline reads sleep automatically from your watch\'s activity recognition and pairs it with overnight heart rate, HRV, blood oxygen and skin temperature. Asleep share measures time asleep between sleep onset and final wake (excluding time spent falling asleep in bed). Regularity (0–100) compares your minute-by-minute sleep and wake timing across consecutive days. This is a general wellness summary, not a medical diagnosis.</string>
+    <string name="a11y_sleep_timeline">Sleep timeline from %1$s to %2$s</string>
+    <string name="a11y_sleep_duration_chart">Sleep duration chart</string>
+    <string name="a11y_sleep_schedule_chart">Bedtime and wake schedule chart</string>
+    <string name="settings_sleep_goal">Sleep goal</string>
+    <string name="weekly_sleep">sleep avg %1$s</string>
+    <string name="ai_sleep_header">Sleep summary from a Galaxy Watch (Heartline):</string>
+    <string name="ai_sleep_goal">Goal: %1$s</string>
+    <string name="ai_sleep_usual">Usual: %1$s</string>
+    <string name="ai_sleep_regularity">Sleep Regularity Index (SRI): %1$d/100</string>
 </resources>

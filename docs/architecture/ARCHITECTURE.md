@@ -53,7 +53,7 @@ flowchart TB
 
 | Module | Type | Key Dependencies | Responsibilities |
 |---|---|---|---|
-| **`:shared`** | Kotlin/JVM (`Java 17`) | `kotlinx.serialization`, `kotlinx.coroutines` | Domain models (`Metric`, `RecordMeta`, `RecordSummary`), DSP (`Biquad`, `Decimate`, `PpgRepair`, `StreamingEcgFilter`), ECG Algorithm 4 + 4 JSON GBDTs, BP Algorithm 7 + `HybridBpModel`, background heart/IRN/stress/vitals/POTS monitors, `Protocol` + `WatchSyncEngine` / `PhoneSyncEngine` + `SyncMessageQueue` + `WaveCodec` (`HLW1`), `SegmentedLog`, `LogOffload`, `Redactor`, `Palette`, `Releases`, and `GitHubReleaseClient`. |
+| **`:shared`** | Kotlin/JVM (`Java 17`) | `kotlinx.serialization`, `kotlinx.coroutines` | Domain models (`Metric`, `RecordMeta`, `RecordSummary`), DSP (`Biquad`, `Decimate`, `PpgRepair`, `StreamingEcgFilter`), ECG Algorithm 4 + 4 JSON GBDTs, BP Algorithm 7 + `HybridBpModel`, background heart/IRN/stress/vitals/POTS/sleep monitors (`SleepAnalyzer`), `Protocol` + `WatchSyncEngine` / `PhoneSyncEngine` + `SyncMessageQueue` + `WaveCodec` (`HLW1`), `SegmentedLog`, `LogOffload`, `Redactor`, `Palette`, `Releases`, and `GitHubReleaseClient`. |
 | **`:logging`** | Android Library | `:shared` | `HLog` structured ring-buffer logger (20 MB watch / 150 MB phone budgets) with single-thread batched disk writes, logcat mirroring, uncaught-exception flush, and PII redaction (`Redactor`). |
 | **`:datalayer`** | Android Library | `:shared`, `:logging`, Play Services Wearable, `wear-remote-interactions` | `DataLayerTransport` (`SyncTransport` + `PeerDirectory`) wrapping `MessageClient`, `ChannelClient`, `CapabilityClient`, and `NodeClient` with `PeerBackoff`; `RemoteOpener` wrapping `RemoteActivityHelper` for cross-device `heartline://` deep links. |
 | **`:bubbles`** | Android Compose Library | `:shared`, Jetpack Compose | Animated `ParticleGlobe`, `ParticleGlobeOrb`, `ProgressDisplay`, and `Motion` visuals shared across phone and watch measurement/waiting screens. |
@@ -190,7 +190,7 @@ flowchart TD
 | **Watch (`:wear`)** | `WatchDatabase` | Room v3 (`records`, `messages` with indices) | Pending + recent measurement metadata (pruned to newest 300 delivered); outbound `HrBatch` (7-day TTL) & `HealthAlert` (30-day TTL). |
 | **Watch (`:wear`)** | Files (`filesDir`) | Binary `HLW1` (`outbox/`), gzip `HLBP` (`bp-sessions/`), gzip `SegmentedLog` (`logs/`, `raw/`) | Unacknowledged waveforms (deleted on ack); raw BP sessions (64 MB cap); `HLog` (20 MB budget) + `RawCapture` offloaded to phone. |
 | **Watch (`:wear`)** | SharedPreferences / stores | `WatchSettingsStore`, `WatchBpStore`, `WatchProfileStore`, `WatchLinkStore`, `PeerBackoff`, `LauncherPrefs` (`wear/data/`) | Synced `MonitorSettings`, active `BpCalibration`, `UserProfile`, `PhoneStatus`, Data Layer backoff timers, and launcher/tile state. |
-| **Phone (`:phone`)** | `HeartlineDatabase` | Room v14 (**12 tables**) | `records`, `deleted_records` (tombstones), `hr_minutes`, `alerts`, `spo2_samples`, `skin_temp_samples`, `stress_samples`, `bp_calibrations`, `bp_validations`, `spo2_attempts`, `stand_probes`, `rise_symptoms`. |
+| **Phone (`:phone`)** | `HeartlineDatabase` | Room v15 (**13 tables**) | `records`, `deleted_records` (tombstones), `hr_minutes`, `alerts`, `spo2_samples`, `skin_temp_samples`, `stress_samples`, `bp_calibrations`, `bp_validations`, `spo2_attempts`, `stand_probes`, `rise_symptoms`, `activity_changes`. |
 | **Phone (`:phone`)** | Files (`filesDir`) | `WaveStore` (`waves/*.bin`), `bp-sessions/*.hlbp`, `watch-logs/` (300 MB), `logs/` (150 MB), `updates/` | Decoded/raw measurement waveforms (`HLW1`), archived raw BP logs, offloaded watch logs, phone `HLog`, and SHA-256 verified update APKs. |
 | **Phone (`:phone`)** | Preferences DataStore | `SettingsRepository`, `ProfileRepository`, `UpdateRepository`, `QuickTilePrefs` | Monitoring settings (phone is source of truth), user profile, AI share consent, update track (`stable`/`beta`/`dev`), and Quick Tile metric choice. |
 
@@ -222,5 +222,5 @@ flowchart TD
 * [Watch ↔ phone sync protocol (v1)](PROTOCOL.md)
 * [Samsung Health Sensor SDK integration](../SAMSUNG_HEALTH_SENSOR_SDK.md)
 * [ECG algorithm 4](../algorithms/ECG_ALGORITHM.md) · [Blood pressure algorithm 7](../algorithms/BP_ALGORITHM.md)
-* [Heart monitoring](../algorithms/HEART_MONITORING.md) · [Postural rise](../algorithms/POSTURAL_RISE.md) · [Vitals monitoring](../algorithms/VITALS_MONITORING.md) · [Stress monitoring](../algorithms/STRESS_MONITORING.md)
+* [Heart monitoring](../algorithms/HEART_MONITORING.md) · [Postural rise](../algorithms/POSTURAL_RISE.md) · [Sleep tracking](../algorithms/SLEEP_TRACKING.md) · [Vitals monitoring](../algorithms/VITALS_MONITORING.md) · [Stress monitoring](../algorithms/STRESS_MONITORING.md)
 * [Design system](../DESIGN.md) · [Releasing](../RELEASING.md) · [Device testing](../DEVICE_TESTING.md)

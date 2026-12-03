@@ -231,9 +231,11 @@ private fun AppNavHost(nav: NavHostController, gate: SetupGateViewModel, haptics
                     LauncherScreen(
                         state.entries,
                         header = state.header,
+                        sleepSummary = state.sleepSummary,
                         celebrate = celebrate,
                         onOpen = { nav.navigate(Routes.measure(it)) },
                         onOptions = { nav.navigate(Routes.options(it)) },
+                        onSleep = { nav.navigate(Routes.SLEEP) },
                         onHistory = { nav.navigate(Routes.HISTORY) },
                         onSettings = { nav.navigate(Routes.SETTINGS) },
                     )
@@ -396,6 +398,11 @@ private fun AppNavHost(nav: NavHostController, gate: SetupGateViewModel, haptics
             val vm: HistoryViewModel = koinViewModel()
             val items by vm.items.collectAsStateWithLifecycle()
             HistoryScreen(items)
+        }
+        composable(Routes.SLEEP) {
+            val vm: com.heartline.wear.ui.sleep.WatchSleepViewModel = koinViewModel()
+            val state by vm.state.collectAsStateWithLifecycle()
+            com.heartline.wear.ui.sleep.WatchSleepScreen(state)
         }
     }
 }

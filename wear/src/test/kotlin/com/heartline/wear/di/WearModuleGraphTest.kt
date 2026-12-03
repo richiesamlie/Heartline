@@ -51,6 +51,7 @@ import com.heartline.wear.ui.quick.QuickMeasureViewModel
 import com.heartline.wear.ui.settings.WatchSettingsViewModel
 import com.heartline.wear.ui.settings.WatchUpdatesViewModel
 import com.heartline.wear.ui.setup.SetupGateViewModel
+import com.heartline.wear.ui.sleep.WatchSleepViewModel
 import com.heartline.wear.update.WatchReleaseSource
 import com.heartline.wear.update.WatchUpdateStore
 import com.heartline.wear.update.WatchUpdater
@@ -135,6 +136,7 @@ class WearModuleGraphTest {
             assertNotNull(koin.get<WatchAppViewModel>())
             assertNotNull(koin.get<SetupGateViewModel>())
             assertNotNull(koin.get<HistoryViewModel>())
+            assertNotNull(koin.get<WatchSleepViewModel>())
             assertNotNull(koin.get<HeartRateViewModel>())
             assertNotNull(koin.get<HeartRateCheckViewModel>())
             assertNotNull(koin.get<WatchSettingsViewModel>())

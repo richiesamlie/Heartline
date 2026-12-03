@@ -242,6 +242,10 @@ attach them to a bug report.
       oxygen and skin temperature tiles show last night's time with *Measured by your watch*,
       and each metric's history has a *by your watch* row for each stretch of readings (a night
       and a nap are two rows, with their times; tap one for the readings). The CSV export has them as `source=background`.
+    - **Sleep (multi-night, [SLEEP_TRACKING.md](algorithms/SLEEP_TRACKING.md)):** wear the watch for at least 5–6 nights while capturing `adb logcat -v time -s Heartline/Monitor Heartline/Sync`:
+      - Confirm `activity: ASLEEP` at sleep onset, `activity: PASSIVE` on waking, and immediate batch enqueue/sync in the morning without keeping extra sensors active;
+      - Check bedtime, wake time, awakenings (`> 5 min`), naps (`>= 20 min`), overnight HR/dip % vs. daytime rest, skin temperature delta (after 3+ prior nights), and Sleep Regularity Index (`SRI`) against your actual sleep log;
+      - Note 24 h battery drain and confirm no extra drain relative to monitoring without Sleep UI.
 16. **Blood pressure sensors (algorithm 6).** Every session writes a raw log. Capture
     `adb logcat -v time -s Heartline/BP Heartline/BpRaw Heartline/Sensor` and export
     Phone → Blood pressure → Share → **BP raw sessions (zip)**, or use Settings → Help & diagnostics →

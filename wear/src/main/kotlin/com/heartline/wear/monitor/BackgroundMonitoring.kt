@@ -253,6 +253,7 @@ class PassiveHeartRateService :
     KoinComponent {
     private val heart: BackgroundHeart by inject()
     private val store: WatchSettingsStore by inject()
+    private val output: WatchMonitorOutput by inject()
 
     override fun onNewDataPointsReceived(dataPoints: DataPointContainer) {
         val boot = Instant.ofEpochMilli(System.currentTimeMillis() - SystemClock.elapsedRealtime())
@@ -282,8 +283,12 @@ class PassiveHeartRateService :
             UserActivityState.USER_ACTIVITY_PASSIVE -> WatchActivity.PASSIVE
             else -> WatchActivity.UNKNOWN
         }
+        val prev = store.activity.changes.lastOrNull()?.activity
         HLog.i("Heartline/Monitor", "activity: $activity since ${LogLine.at(info.stateChangeTime.toEpochMilli())}")
         store.recordActivity(ActivityChange(info.stateChangeTime.toEpochMilli(), activity))
+        if (activity == WatchActivity.ASLEEP || prev == WatchActivity.ASLEEP) {
+            runBlocking { output.enqueueActivities(store.activity.changes) }
+        }
     }
 
     internal companion object {

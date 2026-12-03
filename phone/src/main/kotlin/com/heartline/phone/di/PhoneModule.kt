@@ -286,6 +286,7 @@ val phoneModule = module {
         )
     }
     viewModel { HomeViewModel(get(), get(), get(), get(), get(), get(), get(), BuildConfig.VERSION_NAME) }
+    viewModel { com.heartline.phone.ui.sleep.SleepViewModel(get(), get(), get()) }
     viewModel { EcgListViewModel(get(), get()) }
     single { EcgReportBuilder(androidContext()) }
     single { com.heartline.phone.report.PosturalReportBuilder(androidContext(), BuildConfig.VERSION_NAME) }

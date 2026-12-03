@@ -1,0 +1,502 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Selin and Heartline contributors
+
+package com.heartline.phone.ui.sleep
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.heartline.phone.R
+import com.heartline.phone.ui.components.CardTitle
+import com.heartline.phone.ui.components.Chip
+import com.heartline.phone.ui.components.MetricValue
+import com.heartline.phone.ui.components.ReachabilityScaffold
+import com.heartline.phone.ui.components.RoundedCard
+import com.heartline.phone.ui.components.ShareAction
+import com.heartline.phone.ui.components.StatColumn
+import com.heartline.phone.ui.components.gutter
+import com.heartline.phone.ui.ecg.EmptyCard
+import com.heartline.phone.ui.theme.HeartlineTheme
+import com.heartline.shared.sleep.SleepAnalyzer
+import com.heartline.shared.sleep.SleepInsightKind
+import com.heartline.shared.sleep.SleepNightVitals
+import com.heartline.shared.sleep.SleepSegment
+import com.heartline.shared.sleep.SleepSegmentKind
+import kotlin.math.abs
+
+@Composable
+fun SleepScreen(
+    state: SleepUi,
+    onSelectDay: (Long) -> Unit = {},
+    onBack: (() -> Unit)? = null,
+    onShare: (() -> Unit)? = null,
+    listState: LazyListState = rememberLazyListState(),
+) {
+    val colors = HeartlineTheme.colors
+    ReachabilityScaffold(
+        title = stringResource(R.string.sleep_title),
+        subtitle = state.subtitle,
+        onBack = onBack,
+        actions = { if (onShare != null && state.hasData) ShareAction(onShare) },
+        listState = listState,
+    ) {
+        if (!state.hasData || state.selected == null) {
+            item { EmptyCard(stringResource(R.string.sleep_empty_title), stringResource(R.string.sleep_empty_body)) }
+            item { AboutSleepCard() }
+        } else {
+            val night = state.selected
+            item(key = "selected-night") {
+                SelectedNightCard(night, color = colors.sleep)
+            }
+            night.vitals?.takeIf { it.hasAny }?.let { vitals ->
+                item(key = "night-vitals") {
+                    NightVitalsCard(vitals, state.fahrenheit, state.hrvUnreadable)
+                }
+            }
+            item(key = "sleep-trends") {
+                SleepTrendsCard(state, onSelectDay)
+            }
+            item(key = "about-sleep") {
+                AboutSleepCard()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectedNightCard(night: SleepNightUi, color: Color) {
+    val colors = HeartlineTheme.colors
+    RoundedCard(Modifier.gutter()) {
+        CardTitle(
+            night.dateLabel,
+            trailing = if (night.approximate) {
+                {
+                    Text(
+                        stringResource(R.string.sleep_approximate_badge),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+            } else {
+                null
+            },
+        )
+        Spacer(Modifier.height(8.dp))
+        MetricValue(night.duration, null, large = true)
+        Spacer(Modifier.height(2.dp))
+        Text(
+            stringResource(
+                R.string.sleep_goal_efficiency,
+                SleepFormat.durationMinutes(night.goalMinutes),
+                night.efficiencyPercent,
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+        )
+        if (night.segments.isNotEmpty()) {
+            Spacer(Modifier.height(14.dp))
+            SleepTimelineBar(
+                segments = night.segments,
+                bedtime = night.bedtime,
+                wakeTime = night.wakeTime,
+                asleepColor = color,
+                awakeColor = colors.statusWarn,
+                trackColor = colors.surfaceVariant,
+                labelColor = colors.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        val awakeText = when {
+            night.wakeups > 0 -> pluralStringResource(R.plurals.sleep_awake_stat, night.wakeups, night.awakeMinutes, night.wakeups)
+            night.awakeMinutes > 0 -> stringResource(R.string.sleep_awake_only, night.awakeMinutes)
+            else -> stringResource(R.string.sleep_no_wakeups)
+        }
+        Row(Modifier.fillMaxWidth()) {
+            StatColumn(stringResource(R.string.sleep_bedtime), night.bedtime, Modifier.weight(1f))
+            StatColumn(stringResource(R.string.sleep_wake_up), night.wakeTime, Modifier.weight(1f))
+            StatColumn(stringResource(R.string.sleep_awake_label), awakeText, Modifier.weight(1f))
+        }
+        if (night.naps.isNotEmpty()) {
+            Spacer(Modifier.height(14.dp))
+            HorizontalDivider(color = colors.divider)
+            Spacer(Modifier.height(10.dp))
+            Text(stringResource(R.string.sleep_naps_title), style = MaterialTheme.typography.labelLarge, color = colors.onBackground)
+            Spacer(Modifier.height(4.dp))
+            night.naps.forEach { nap ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(nap.range, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    Text(nap.duration, style = MaterialTheme.typography.bodyMedium, color = colors.onBackground)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SleepTimelineBar(
+    segments: List<SleepSegment>,
+    bedtime: String,
+    wakeTime: String,
+    asleepColor: Color,
+    awakeColor: Color,
+    trackColor: Color,
+    labelColor: Color,
+) {
+    val start = segments.first().startMs
+    val total = (segments.last().endMs - start).coerceAtLeast(1L).toFloat()
+    val a11y = stringResource(R.string.a11y_sleep_timeline, bedtime, wakeTime)
+    Column(Modifier.semantics { contentDescription = a11y }) {
+        Canvas(Modifier.fillMaxWidth().height(16.dp)) {
+            drawRoundRect(trackColor, cornerRadius = CornerRadius(size.height / 2, size.height / 2))
+            segments.forEach { seg ->
+                val left = ((seg.startMs - start) / total) * size.width
+                val width = ((seg.durationMs / total) * size.width).coerceAtLeast(3.dp.toPx())
+                val color = if (seg.kind == SleepSegmentKind.ASLEEP) asleepColor else awakeColor
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(left, 0f),
+                    size = Size(width.coerceAtMost(size.width - left), size.height),
+                    cornerRadius = CornerRadius(size.height / 2, size.height / 2),
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(bedtime, style = MaterialTheme.typography.labelSmall, color = labelColor)
+            Text(wakeTime, style = MaterialTheme.typography.labelSmall, color = labelColor)
+        }
+    }
+}
+
+@Composable
+private fun NightVitalsCard(vitals: SleepNightVitals, fahrenheit: Boolean, hrvUnreadable: Boolean) {
+    val colors = HeartlineTheme.colors
+    RoundedCard(Modifier.gutter()) {
+        CardTitle(stringResource(R.string.sleep_vitals_title))
+        Spacer(Modifier.height(12.dp))
+        val items = buildList {
+            vitals.avgHrBpm?.let { avg ->
+                val sub = listOfNotNull(
+                    vitals.minHrBpm?.let { stringResource(R.string.sleep_hr_min, it) },
+                    vitals.hrDipPercent?.let { dip ->
+                        if (dip >= 0) stringResource(R.string.sleep_hr_dip, dip) else stringResource(R.string.sleep_hr_above_rest, -dip)
+                    },
+                ).joinToString(" · ").takeIf { it.isNotEmpty() }
+                add(Triple(stringResource(R.string.metric_hr), "$avg bpm", sub))
+            }
+            if (!hrvUnreadable) {
+                vitals.medianRmssdMs?.let { rmssd ->
+                    add(Triple(stringResource(R.string.sleep_hrv), "${rmssd.toInt()} ms", null))
+                }
+            }
+            vitals.spo2Median?.let { med ->
+                val sub = vitals.spo2Min?.let { stringResource(R.string.sleep_spo2_low, it) }
+                add(Triple(stringResource(R.string.metric_spo2), "$med%", sub))
+            }
+            vitals.skinTempDeltaC?.let { delta ->
+                add(Triple(stringResource(R.string.metric_skin_temp), SleepFormat.tempDelta(delta, fahrenheit), stringResource(R.string.sleep_temp_vs_usual)))
+            }
+        }
+        items.chunked(2).forEachIndexed { rowIdx, row ->
+            if (rowIdx > 0) Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                row.forEach { (label, value, sub) ->
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(label, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                        Text(value, style = MaterialTheme.typography.titleMedium, color = colors.onBackground)
+                        if (sub != null) {
+                            Text(sub, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                        }
+                    }
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SleepTrendsCard(state: SleepUi, onSelectDay: (Long) -> Unit) {
+    val colors = HeartlineTheme.colors
+    var period by rememberSaveable { mutableStateOf(SleepPeriod.WEEK) }
+    val bars = if (period == SleepPeriod.WEEK) state.weekBars else state.monthBars
+
+    RoundedCard(Modifier.gutter()) {
+        CardTitle(stringResource(R.string.sleep_trends_title))
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SleepPeriod.entries.forEach { p -> Chip(stringResource(p.label), period == p) { period = p } }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(stringResource(R.string.sleep_duration_chart_title), style = MaterialTheme.typography.labelLarge, color = colors.onBackground)
+        Spacer(Modifier.height(6.dp))
+        SleepDurationChart(
+            bars = bars,
+            goalMinutes = state.goalMinutes,
+            color = colors.sleep,
+            onSelectDay = onSelectDay,
+        )
+        Spacer(Modifier.height(18.dp))
+        Text(stringResource(R.string.sleep_schedule_chart_title), style = MaterialTheme.typography.labelLarge, color = colors.onBackground)
+        Spacer(Modifier.height(6.dp))
+        SleepScheduleChart(
+            bars = bars,
+            color = colors.sleep,
+            onSelectDay = onSelectDay,
+        )
+
+        if (state.usualDuration != null && state.usualSchedule != null) {
+            Spacer(Modifier.height(16.dp))
+            HorizontalDivider(color = colors.divider)
+            Spacer(Modifier.height(12.dp))
+            Text(stringResource(R.string.sleep_usual_title), style = MaterialTheme.typography.labelLarge, color = colors.onBackground)
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth()) {
+                StatColumn(stringResource(R.string.sleep_usual_duration), state.usualDuration, Modifier.weight(1f))
+                StatColumn(stringResource(R.string.sleep_usual_schedule), state.usualSchedule, Modifier.weight(1.35f))
+            }
+            state.regularitySri?.let { sri ->
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    StatColumn(stringResource(R.string.sleep_usual_regularity), stringResource(R.string.sleep_sri_value, sri), Modifier.weight(1f))
+                    Spacer(Modifier.weight(1.35f))
+                }
+            }
+        }
+        state.insight?.let { insight ->
+            Spacer(Modifier.height(12.dp))
+            val insightSri = insight.sri
+            val text = when (insight.kind) {
+                SleepInsightKind.SHORTER_WEEK -> if (insight.comparedToGoal) {
+                    stringResource(
+                        R.string.sleep_insight_shorter_goal,
+                        abs(insight.deltaMinutes),
+                        SleepFormat.durationMinutes(state.goalMinutes),
+                    )
+                } else {
+                    stringResource(R.string.sleep_insight_shorter, abs(insight.deltaMinutes))
+                }
+                SleepInsightKind.IRREGULAR_SCHEDULE -> if (insightSri != null && insightSri < SleepAnalyzer.SRI_LOW_THRESHOLD) {
+                    stringResource(R.string.sleep_insight_irregular_sri, insightSri)
+                } else {
+                    stringResource(R.string.sleep_insight_irregular, insight.spreadMinutes)
+                }
+                SleepInsightKind.CONSISTENT_WEEK -> if (insightSri != null) {
+                    stringResource(R.string.sleep_insight_consistent_sri, insightSri)
+                } else {
+                    stringResource(R.string.sleep_insight_consistent)
+                }
+            }
+            Text(text, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun SleepDurationChart(
+    bars: List<SleepChartBar?>,
+    goalMinutes: Int,
+    color: Color,
+    onSelectDay: (Long) -> Unit,
+) {
+    val colors = HeartlineTheme.colors
+    val textMeasurer = rememberTextMeasurer()
+    val axisStyle = MaterialTheme.typography.labelSmall.copy(color = colors.onSurfaceVariant)
+    val maxMin = maxOf(600, goalMinutes + 60, bars.filterNotNull().maxOfOrNull { it.asleepMinutes } ?: 0)
+    val maxHours = ((maxMin + 59) / 60).coerceAtLeast(10)
+    val axisMaxMin = maxHours * 60f
+    val a11y = stringResource(R.string.a11y_sleep_duration_chart)
+
+    Column(Modifier.semantics { contentDescription = a11y }) {
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .height(130.dp)
+                .pointerInput(bars) {
+                    detectTapGestures { offset ->
+                        val plotW = size.width - AXIS_WIDTH.toPx()
+                        if (bars.isEmpty() || plotW <= 0f) return@detectTapGestures
+                        val idx = (offset.x / plotW * bars.size).toInt().coerceIn(0, bars.lastIndex)
+                        bars[idx]?.let { onSelectDay(it.day) }
+                    }
+                },
+        ) {
+            val plotW = size.width - AXIS_WIDTH.toPx()
+            fun y(min: Float) = size.height - (min / axisMaxMin).coerceIn(0f, 1f) * size.height
+
+            val stepHours = if (maxHours >= 10) 4 else 2
+            var h = stepHours
+            while (h <= maxHours) {
+                val py = y(h * 60f)
+                drawLine(colors.divider, Offset(0f, py), Offset(plotW, py), strokeWidth = 1f)
+                val t = textMeasurer.measure("${h}h", axisStyle)
+                val top = (py - t.size.height / 2).coerceIn(0f, size.height - t.size.height)
+                drawText(t, topLeft = Offset(plotW + 6.dp.toPx(), top))
+                h += stepHours
+            }
+
+            val goalY = y(goalMinutes.toFloat())
+            drawLine(
+                colors.onSurfaceVariant.copy(alpha = 0.6f),
+                Offset(0f, goalY),
+                Offset(plotW, goalY),
+                strokeWidth = 1.5f,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f)),
+            )
+
+            val slot = plotW / bars.size.coerceAtLeast(1)
+            val barW = (slot * 0.58f).coerceIn(3.dp.toPx(), 16.dp.toPx())
+            bars.forEachIndexed { i, b ->
+                val left = i * slot + (slot - barW) / 2
+                drawRoundRect(colors.surfaceVariant.copy(alpha = 0.55f), Offset(left, 0f), Size(barW, size.height), CornerRadius(barW / 2))
+                if (b != null) {
+                    val top = y(b.asleepMinutes.toFloat())
+                    val barColor = if (b.isSelected) color else color.copy(alpha = 0.4f)
+                    drawRoundRect(
+                        barColor,
+                        Offset(left, top),
+                        Size(barW, (size.height - top).coerceAtLeast(barW)),
+                        CornerRadius(barW / 2),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        ChartXLabels(bars, Modifier.fillMaxWidth().padding(end = AXIS_WIDTH))
+    }
+}
+
+@Composable
+private fun SleepScheduleChart(
+    bars: List<SleepChartBar?>,
+    color: Color,
+    onSelectDay: (Long) -> Unit,
+) {
+    val colors = HeartlineTheme.colors
+    val textMeasurer = rememberTextMeasurer()
+    val axisStyle = MaterialTheme.typography.labelSmall.copy(color = colors.onSurfaceVariant)
+    val nonEmpty = bars.filterNotNull()
+    val minRel = ((nonEmpty.minOfOrNull { it.bedRelMin } ?: 240) / 120) * 120
+    val maxRel = (((nonEmpty.maxOfOrNull { it.wakeRelMin } ?: 840) + 119) / 120) * 120
+    val lo = minOf(minRel, 240) // at least 22:00
+    val hi = maxOf(maxRel, 840) // at least 08:00
+    val span = (hi - lo).coerceAtLeast(240).toFloat()
+    val a11y = stringResource(R.string.a11y_sleep_schedule_chart)
+
+    Column(Modifier.semantics { contentDescription = a11y }) {
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .height(130.dp)
+                .pointerInput(bars) {
+                    detectTapGestures { offset ->
+                        val plotW = size.width - AXIS_WIDTH.toPx()
+                        if (bars.isEmpty() || plotW <= 0f) return@detectTapGestures
+                        val idx = (offset.x / plotW * bars.size).toInt().coerceIn(0, bars.lastIndex)
+                        bars[idx]?.let { onSelectDay(it.day) }
+                    }
+                },
+        ) {
+            val plotW = size.width - AXIS_WIDTH.toPx()
+            fun y(relMin: Int) = ((relMin - lo) / span).coerceIn(0f, 1f) * size.height
+
+            var tick = lo
+            while (tick <= hi) {
+                val py = y(tick)
+                drawLine(colors.divider, Offset(0f, py), Offset(plotW, py), strokeWidth = 1f)
+                val hour = Math.floorMod(SleepAnalyzer.NIGHT_CUTOFF_HOUR + tick / 60, 24)
+                val t = textMeasurer.measure("%02d".format(hour), axisStyle)
+                val top = (py - t.size.height / 2).coerceIn(0f, size.height - t.size.height)
+                drawText(t, topLeft = Offset(plotW + 6.dp.toPx(), top))
+                tick += 240
+            }
+
+            val slot = plotW / bars.size.coerceAtLeast(1)
+            val barW = (slot * 0.52f).coerceIn(3.dp.toPx(), 14.dp.toPx())
+            bars.forEachIndexed { i, b ->
+                if (b != null) {
+                    val left = i * slot + (slot - barW) / 2
+                    val top = y(b.bedRelMin)
+                    val bottom = maxOf(y(b.wakeRelMin), top + barW)
+                    val barColor = if (b.isSelected) color else color.copy(alpha = 0.4f)
+                    drawRoundRect(
+                        barColor,
+                        Offset(left, top),
+                        Size(barW, (bottom - top).coerceAtLeast(barW)),
+                        CornerRadius(barW / 2),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        ChartXLabels(bars, Modifier.fillMaxWidth().padding(end = AXIS_WIDTH))
+    }
+}
+
+@Composable
+private fun ChartXLabels(bars: List<SleepChartBar?>, modifier: Modifier = Modifier) {
+    val colors = HeartlineTheme.colors
+    if (bars.size <= 7) {
+        Row(modifier) {
+            bars.forEach { b ->
+                Text(
+                    b?.axisLabel ?: "",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    } else {
+        val labels = bars.mapNotNull { it?.axisLabel }
+        Row(modifier, horizontalArrangement = Arrangement.SpaceBetween) {
+            labels.forEach { lbl ->
+                Text(lbl, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutSleepCard() {
+    val colors = HeartlineTheme.colors
+    RoundedCard(Modifier.gutter()) {
+        CardTitle(stringResource(R.string.sleep_about_title))
+        Spacer(Modifier.height(6.dp))
+        Text(stringResource(R.string.sleep_about_body), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+    }
+}
+
+private val AXIS_WIDTH = 34.dp
