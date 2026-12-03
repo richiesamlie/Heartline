@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Selin and Heartline contributors
+
+package com.heartline.phone.sleep
+
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.heartline.phone.data.HeartRepository
+import com.heartline.phone.data.HeartlineDatabase
+import com.heartline.phone.sync.HeartIngestionCoordinator
+import com.heartline.shared.hr.ActivityChange
+import com.heartline.shared.hr.HrBatch
+import com.heartline.shared.hr.WatchActivity
+import com.heartline.shared.sleep.SleepAnalyzer
+import com.heartline.shared.sleep.SleepEpoch
+import com.heartline.shared.sleep.SleepStage
+import java.time.ZoneOffset
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class SleepMlEvaluatorTest {
+    private lateinit var db: HeartlineDatabase
+    private lateinit var repo: HeartRepository
+
+    @Before
+    fun setUp() {
+        db = HeartlineDatabase.inMemory(ApplicationProvider.getApplicationContext())
+        repo = HeartRepository(db.heart())
+    }
+
+    @After
+    fun tearDown() = db.close()
+
+    private fun makeEpochs(startMs: Long, count: Int, withMot: Boolean = true, withHr: Boolean = true): List<SleepEpoch> =
+        List(count) { i ->
+            SleepEpoch(
+                epochStartMs = startMs + i * 30_000L,
+                nMot = if (withMot) 600 else 0,
+                enmoMean = if (withMot) 0.008f else null,
+                enmoStd = if (withMot) 0.003f else null,
+                enmoP90 = if (withMot) 0.012f else null,
+                enmoMax = if (withMot) 0.016f else null,
+                vmStd = if (withMot) 0.004f else null,
+                madVm = if (withMot) 0.002f else null,
+                axisStdSum = if (withMot) 0.015f else null,
+                anglezMean = if (withMot) -18f + (i % 5) else null,
+                anglezStd = if (withMot) 1.5f else null,
+                nHr = if (withHr) 30 else 0,
+                hrMean = if (withHr) 56f + (i % 4) else null,
+                hrStd = if (withHr) 1.2f else null,
+                hrMin = if (withHr) 54f else null,
+                hrMax = if (withHr) 59f else null,
+                hrRmssdProxy = if (withHr) 1.5f else null,
+            )
+        }
+
+    @Test
+    fun stagesCompletedNightIdempotentlyAndSkipsLowCoverageOrOngoing() = runBlocking {
+        // UTC midnight = 2026-06-02T23:00:00Z .. 2026-06-02T23:30:00Z (60 epochs = 30 min)
+        val sleepStart = 1_780_441_200_000L
+        val sleepEnd = sleepStart + 60 * 30_000L
+        val sleepDay = SleepAnalyzer.dayOf(sleepEnd, ZoneOffset.UTC)
+
+        repo.storeBatch(
+            HrBatch(
+                id = "b1",
+                minutes = emptyList(),
+                activities = listOf(
+                    ActivityChange(sleepStart, WatchActivity.ASLEEP),
+                    ActivityChange(sleepEnd, WatchActivity.PASSIVE),
+                ),
+                sleepEpochs = makeEpochs(sleepStart, 60),
+            ),
+        )
+
+        var calls = 0
+        val fakeStager = SleepStager { features ->
+            calls++
+            assertEquals(60, features.size)
+            assertEquals(OnnxSleepStager.EXPECTED_FEATURES, features[0].size)
+            Array(features.size) { i ->
+                when (i % 4) {
+                    0 -> floatArrayOf(0.8f, 0.1f, 0.05f, 0.05f)
+                    1 -> floatArrayOf(0.05f, 0.8f, 0.1f, 0.05f)
+                    2 -> floatArrayOf(0.05f, 0.1f, 0.8f, 0.05f)
+                    else -> floatArrayOf(0.05f, 0.1f, 0.05f, 0.8f)
+                }
+            }
+        }
+        val eval = SleepMlEvaluator(repo, stager = { fakeStager }, zone = { ZoneOffset.UTC })
+
+        // Within 10-min grace window: ongoing -> skipped.
+        assertEquals(0, eval.evaluateRecentIfNeeded(sleepEnd + 2 * 60_000L))
+        assertEquals(0, calls)
+
+        // After 10-min grace window: staged once.
+        val afterGrace = sleepEnd + 15 * 60_000L
+        assertEquals(1, eval.evaluateRecentIfNeeded(afterGrace))
+        assertEquals(1, calls)
+
+        val stored = repo.sleepStagesSinceDay(0).first()[sleepDay].orEmpty()
+        assertEquals(60, stored.size)
+        assertEquals(SleepStage.WAKE, stored[0].stage)
+        assertEquals(SleepStage.LIGHT, stored[1].stage)
+        assertEquals(SleepStage.DEEP, stored[2].stage)
+        assertEquals(SleepStage.REM, stored[3].stage)
+
+        // Second pass skips cached night without calling stager again.
+        assertEquals(0, eval.evaluateRecentIfNeeded(afterGrace + 60_000L))
+        assertEquals(1, calls)
+
+        // Fresh evaluator instance with empty in-memory cache also skips via DB row count check.
+        val eval2 = SleepMlEvaluator(repo, stager = { fakeStager }, zone = { ZoneOffset.UTC })
+        assertEquals(0, eval2.evaluateRecentIfNeeded(afterGrace + 120_000L))
+        assertEquals(1, calls)
+
+        // Low-coverage night on next day is skipped.
+        val day2Start = sleepStart + 86_400_000L
+        val day2End = day2Start + 60 * 30_000L
+        repo.storeBatch(
+            HrBatch(
+                id = "b2",
+                minutes = emptyList(),
+                activities = listOf(
+                    ActivityChange(day2Start, WatchActivity.ASLEEP),
+                    ActivityChange(day2End, WatchActivity.PASSIVE),
+                ),
+                // Only 20 epochs out of 60 (< 50%).
+                sleepEpochs = makeEpochs(day2Start, 20),
+            ),
+        )
+        assertEquals(0, eval.evaluateRecentIfNeeded(day2End + 15 * 60_000L))
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun bundledGbdtAssetsLoadAndScoreCleanlyAndCoordinatorTriggersStaging() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val sleepStart = 1_780_441_200_000L
+        val epochs = makeEpochs(sleepStart, 60)
+
+        val assetEval = SleepMlEvaluator.fromAssets(ctx, repo)
+        try {
+            val overnightProbs = assetEval.classifyOvernightShadow(epochs)
+            assertNotNull("overnight_motion_hr_gbdt.json must parse from assets", overnightProbs)
+            assertEquals(60, overnightProbs!!.size)
+            assertTrue(overnightProbs.all { it in 0.0..1.0 })
+
+            val freeLivingProbs = assetEval.classifyFreeLivingShadow(epochs)
+            assertNotNull("freeliving_motion_gbdt.json must parse from assets", freeLivingProbs)
+            assertEquals(60, freeLivingProbs!!.size)
+            assertTrue(freeLivingProbs.all { it in 0.0..1.0 })
+        } finally {
+            assetEval.close()
+        }
+
+        val fakeStager = SleepStager { f -> Array(f.size) { floatArrayOf(0.1f, 0.7f, 0.1f, 0.1f) } }
+        val eval = SleepMlEvaluator(repo, stager = { fakeStager }, zone = { ZoneOffset.UTC })
+        val coord = HeartIngestionCoordinator(repo, sleepEvaluator = eval)
+
+        val sleepEnd = sleepStart + 60 * 30_000L
+        coord.saveBatch(
+            HrBatch(
+                id = "coord-1",
+                minutes = emptyList(),
+                activities = listOf(
+                    ActivityChange(sleepStart, WatchActivity.ASLEEP),
+                    ActivityChange(sleepEnd, WatchActivity.PASSIVE),
+                    ActivityChange(sleepEnd + 20 * 60_000L, WatchActivity.PASSIVE),
+                ),
+                sleepEpochs = epochs,
+            ),
+        )
+        val day = SleepAnalyzer.dayOf(sleepEnd, ZoneOffset.UTC)
+        assertEquals(60, repo.sleepStagesForDay(day).size)
+    }
+
+    @Test
+    fun daytimeEpochBatchFastSkipsFullScanUntilGraceOrOverlap() = runBlocking {
+        val sleepStart = 1_780_441_200_000L
+        val sleepEnd = sleepStart + 60 * 30_000L
+        repo.storeBatch(
+            HrBatch(
+                id = "night-1",
+                minutes = emptyList(),
+                activities = listOf(
+                    ActivityChange(sleepStart, WatchActivity.ASLEEP),
+                    ActivityChange(sleepEnd, WatchActivity.PASSIVE),
+                ),
+                sleepEpochs = makeEpochs(sleepStart, 60),
+            ),
+        )
+
+        var stagerCalls = 0
+        val fakeStager = SleepStager { f ->
+            stagerCalls++
+            Array(f.size) { floatArrayOf(0.1f, 0.7f, 0.1f, 0.1f) }
+        }
+        val eval = SleepMlEvaluator(repo, stager = { fakeStager }, zone = { ZoneOffset.UTC })
+        val coord = HeartIngestionCoordinator(repo, sleepEvaluator = eval)
+
+        // Initial evaluation inside 10-min grace populates fast-path cache and sets nextGraceDueMs.
+        assertEquals(0, eval.evaluateRecentIfNeeded(sleepEnd + 2 * 60_000L))
+        assertEquals(1, eval.fullEvalCount)
+        assertEquals(0, stagerCalls)
+
+        // Daytime batch before grace expires and outside sleep bout -> fast-skipped in O(1).
+        val preGraceStart = sleepEnd + 4 * 60_000L
+        assertEquals(
+            0,
+            eval.evaluateRecentIfNeeded(
+                referenceMs = sleepEnd + 5 * 60_000L,
+                incomingEpochSpan = preGraceStart..(preGraceStart + 59_999L),
+            ),
+        )
+        assertEquals(1, eval.fullEvalCount)
+
+        // Daytime batch after grace expires -> bypasses fast-path and stages the completed night.
+        val postGraceStart = sleepEnd + 14 * 60_000L
+        assertEquals(
+            1,
+            eval.evaluateRecentIfNeeded(
+                referenceMs = sleepEnd + 15 * 60_000L,
+                incomingEpochSpan = postGraceStart..(postGraceStart + 59_999L),
+            ),
+        )
+        assertEquals(2, eval.fullEvalCount)
+        assertEquals(1, stagerCalls)
+
+        // Subsequent awake daytime batch with unchanged activities attached (like WatchMonitorOutput) -> fast-skipped.
+        val noonStart = sleepEnd + 4 * 3_600_000L
+        val unchangedActivities = listOf(
+            ActivityChange(sleepStart, WatchActivity.ASLEEP),
+            ActivityChange(sleepEnd, WatchActivity.PASSIVE),
+        )
+        coord.saveBatch(
+            HrBatch(
+                id = "day-1",
+                minutes = emptyList(),
+                activities = unchangedActivities,
+                sleepEpochs = makeEpochs(noonStart, 18),
+            ),
+        )
+        assertEquals(2, eval.fullEvalCount)
+
+        // Batch carrying a new activity change bypasses the fast-path so the evaluator updates.
+        coord.saveBatch(
+            HrBatch(
+                id = "day-2",
+                minutes = emptyList(),
+                activities = unchangedActivities + ActivityChange(noonStart + 60 * 60_000L, WatchActivity.ASLEEP),
+                sleepEpochs = makeEpochs(noonStart + 30 * 60_000L, 4),
+            ),
+        )
+        assertEquals(3, eval.fullEvalCount)
+
+        // Reset activity back to PASSIVE so delayed overlapping epoch tests the bout-span bypass next.
+        val napEnd = noonStart + 65 * 60_000L
+        coord.saveBatch(
+            HrBatch(
+                id = "day-3",
+                minutes = emptyList(),
+                activities = unchangedActivities + listOf(
+                    ActivityChange(noonStart + 60 * 60_000L, WatchActivity.ASLEEP),
+                    ActivityChange(napEnd, WatchActivity.PASSIVE),
+                ),
+            ),
+        )
+        assertEquals(4, eval.fullEvalCount)
+
+        // Delayed epoch overlapping the sleep bout bypasses fast-path for full evaluation.
+        assertEquals(
+            0,
+            eval.evaluateRecentIfNeeded(
+                referenceMs = napEnd + 20 * 60_000L,
+                incomingEpochSpan = sleepStart..(sleepStart + 29_999L),
+            ),
+        )
+        assertEquals(5, eval.fullEvalCount)
+    }
+}

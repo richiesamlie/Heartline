@@ -120,6 +120,7 @@ class PhoneModuleGraphTest {
             assertNotNull(koin.get<Updater>())
             assertNotNull(koin.get<ProfileRepository>())
             assertNotNull(koin.get<HeartRepository>())
+            assertNotNull(koin.get<com.heartline.phone.sleep.SleepMlEvaluator>())
             assertNotNull(koin.get<PosturalAlertEvaluator>())
             assertNotNull(koin.get<HeartIngestionCoordinator>())
             assertNotNull(koin.get<RemoteLogs>())

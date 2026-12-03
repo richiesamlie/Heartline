@@ -104,6 +104,7 @@ class WearModuleGraphTest {
             assertNotNull(koin.get<WatchRecordStore>())
             assertNotNull(koin.get<WatchSettingsStore>())
             assertNotNull(koin.get<WatchNotifier>())
+            assertNotNull(koin.get<com.heartline.wear.monitor.SleepEpochCollector>())
             assertNotNull(koin.get<WatchMonitorOutput>())
             assertNotNull(koin.get<BackgroundHeart>())
             assertNotNull(koin.get<HrSource>())

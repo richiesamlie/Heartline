@@ -75,7 +75,9 @@ data class HrBatch(
     /** Measurements right after getting up (older phones ignore them). */
     val stands: List<com.heartline.shared.pots.StandProbe> = emptyList(),
     /** Exact activity transitions (ASLEEP / PASSIVE / EXERCISE) from the watch (older phones ignore them). */
-    val activities: List<ActivityChange> = emptyList()
+    val activities: List<ActivityChange> = emptyList(),
+    /** 30-second motion and HR epoch summaries for sleep ML staging (older phones ignore them). */
+    val sleepEpochs: List<com.heartline.shared.sleep.SleepEpoch> = emptyList()
 )
 
 @Serializable

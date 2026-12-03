@@ -24,6 +24,9 @@ import com.heartline.shared.hr.HrContext
 import com.heartline.shared.hr.HrMinute
 import com.heartline.shared.model.EcgResult
 import com.heartline.shared.hr.VitalAlert
+import com.heartline.shared.sleep.SleepEpoch
+import com.heartline.shared.sleep.SleepStage
+import com.heartline.shared.sleep.SleepStageEpoch
 import com.heartline.shared.stress.StressLimits
 import com.heartline.shared.stress.StressSample
 import com.heartline.shared.vitals.Spo2Sample
@@ -462,5 +465,38 @@ class HeartRepositoryTest {
         assertEquals(7 * 3_600_000L, exported.sleep.single().main!!.asleepMs)
         repo.deleteAll()
         assertTrue(repo.activitiesSince(0).first().isEmpty())
+    }
+
+    @Test
+    fun sleepEpochsMergePruneAndStagesPersistIdempotently() = runBlocking {
+        val dayMs = 86_400_000L
+        val oldEpoch = SleepEpoch(epochStartMs = dayMs, nMot = 100, enmoMean = 0.01f)
+        coordinator.saveBatch(HrBatch("ep-old", emptyList(), sleepEpochs = listOf(oldEpoch)))
+
+        val t0 = 50 * dayMs
+        val motPart = SleepEpoch(epochStartMs = t0, nMot = 600, enmoMean = 0.012f, anglezMean = -12f)
+        val hrPart = SleepEpoch(epochStartMs = t0, nHr = 30, hrMean = 57f, hrMin = 55f, hrMax = 60f)
+        coordinator.saveBatch(HrBatch("ep-mot", emptyList(), sleepEpochs = listOf(motPart)))
+        coordinator.saveBatch(HrBatch("ep-hr", emptyList(), sleepEpochs = listOf(hrPart)))
+
+        // Old epoch > 35d before newest is pruned; t0 has both motion and HR merged.
+        assertTrue(repo.sleepEpochsBetween(0, 2 * dayMs).isEmpty())
+        val merged = repo.sleepEpochsBetween(t0, t0 + 30_000L).single()
+        assertEquals(600, merged.nMot)
+        assertEquals(0.012f, merged.enmoMean)
+        assertEquals(30, merged.nHr)
+        assertEquals(57f, merged.hrMean)
+
+        val stages = listOf(
+            SleepStageEpoch(t0, SleepStage.LIGHT, 0.1f, 0.7f, 0.1f, 0.1f),
+            SleepStageEpoch(t0 + 30_000L, SleepStage.DEEP, 0.05f, 0.15f, 0.75f, 0.05f),
+        )
+        repo.replaceSleepStagesForDay(20_000L, stages)
+        assertEquals(stages, repo.sleepStagesForDay(20_000L))
+        assertEquals(stages, repo.sleepStagesSinceDay(20_000L).first()[20_000L])
+
+        repo.deleteAll()
+        assertTrue(repo.allSleepEpochs().isEmpty())
+        assertTrue(repo.allSleepStages().isEmpty())
     }
 }

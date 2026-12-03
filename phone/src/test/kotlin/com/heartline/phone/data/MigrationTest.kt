@@ -229,6 +229,32 @@ class MigrationTest {
         }
     }
 
+    @Test
+    fun migrate15To16AddsSleepEpochsAndStagesTables() {
+        helper.createDatabase(DB, 15).use { db ->
+            db.execSQL("INSERT INTO activity_changes (atMs, activity) VALUES (1000, 'ASLEEP')")
+        }
+        helper.runMigrationsAndValidate(DB, 16, true, HeartlineDatabase.MIGRATION_15_16).use { db ->
+            db.execSQL(
+                "INSERT INTO sleep_epochs (epochStartMs, nMot, enmoMean, enmoStd, enmoP90, enmoMax, vmStd, madVm, " +
+                    "axisStdSum, anglezMean, anglezStd, nHr, hrMean, hrStd, hrMin, hrMax, hrRmssdProxy) " +
+                    "VALUES (30000, 600, 0.01, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 30, 56.0, NULL, NULL, NULL, NULL)",
+            )
+            db.execSQL(
+                "INSERT INTO sleep_stages (epochStartMs, sleepDay, stage, wakeProb, lightProb, deepProb, remProb) " +
+                    "VALUES (30000, 20000, 'DEEP', 0.05, 0.15, 0.75, 0.05)",
+            )
+            db.query("SELECT activity FROM activity_changes WHERE atMs = 1000").use { c ->
+                c.moveToFirst()
+                assertEquals("ASLEEP", c.getString(0))
+            }
+            db.query("SELECT stage FROM sleep_stages WHERE sleepDay = 20000").use { c ->
+                c.moveToFirst()
+                assertEquals("DEEP", c.getString(0))
+            }
+        }
+    }
+
     private companion object {
         const val DB = "migration-test.db"
 

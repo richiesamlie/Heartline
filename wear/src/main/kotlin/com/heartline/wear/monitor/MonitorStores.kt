@@ -32,6 +32,7 @@ import com.heartline.shared.irn.IrnState
 import com.heartline.shared.stress.StressHistory
 import com.heartline.shared.vitals.VitalsHistory
 import com.heartline.shared.model.EcgResult
+import com.heartline.shared.sleep.SleepEpoch
 import com.heartline.shared.sync.Protocol
 import com.heartline.wear.MainActivity
 import com.heartline.wear.R
@@ -497,7 +498,8 @@ class WatchMonitorOutput(
     private val settings: WatchSettingsStore,
     private val notifier: WatchNotifier,
     private val sync: SyncScheduler,
-    private val backgroundSync: () -> Unit = { sync.schedule() }
+    private val backgroundSync: () -> Unit = { sync.schedule() },
+    private val drainSleepEpochs: () -> List<SleepEpoch> = { emptyList() },
 ) : MonitorOutput {
     override suspend fun loadIrnState() = settings.irnState
 
@@ -512,7 +514,30 @@ class WatchMonitorOutput(
         } else {
             batch
         }
-        store.enqueueMessage(payload.id, Protocol.HR_BATCH, Protocol.json.encodeToString(payload).encodeToByteArray())
+        val epochs = if (payload.sleepEpochs.isEmpty()) drainSleepEpochs() else payload.sleepEpochs
+        if (epochs.isEmpty()) {
+            store.enqueueMessage(payload.id, Protocol.HR_BATCH, Protocol.json.encodeToString(payload).encodeToByteArray())
+        } else {
+            val chunks = epochs.chunked(MAX_SLEEP_EPOCHS_PER_BATCH)
+            val firstPayload = payload.copy(sleepEpochs = chunks.first())
+            store.enqueueMessage(
+                firstPayload.id,
+                Protocol.HR_BATCH,
+                Protocol.json.encodeToString(firstPayload).encodeToByteArray(),
+            )
+            for (index in 1 until chunks.size) {
+                val overflow = HrBatch(
+                    id = "${payload.id}-se-$index",
+                    minutes = emptyList(),
+                    sleepEpochs = chunks[index],
+                )
+                store.enqueueMessage(
+                    overflow.id,
+                    Protocol.HR_BATCH,
+                    Protocol.json.encodeToString(overflow).encodeToByteArray(),
+                )
+            }
+        }
         backgroundSync()
     }
 
@@ -539,6 +564,11 @@ class WatchMonitorOutput(
 
     override fun latestMinute(bpm: Int) {
         settings.recordHeartRate(bpm)
+    }
+
+    companion object {
+        /** Keeps each Wear DataLayer `MessageClient` HR_BATCH comfortably below the ~100 KB cap. */
+        const val MAX_SLEEP_EPOCHS_PER_BATCH = 150
     }
 }
 

@@ -263,20 +263,21 @@ def _fit_and_export_model(
         oof_logits[te] = ML_UTILS.raw_logits(mf, X_v[te])
     temp, bias = ML_UTILS.fit_logit_calibration(oof_logits, y_v, sample_weight=sw)
 
+    import json
+
     final_model = _make_gbdt(max_iter=200, seed=42)
     final_model.fit(X_v, y_v, sample_weight=sw)
+    info_str = json.dumps(info, separators=(",", ":")) if isinstance(info, dict) else str(info)
     exported = ML_UTILS.export_hist_model(
         final_model,
         features=feat_names,
         classes=["WAKE", "SLEEP"],
         thresholds={"sleep": round(threshold, 4)},
-        info=info,
+        info=info_str,
         temperature=temp,
         logit_bias=bias,
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    import json
-
     out_path.write_text(json.dumps(exported, separators=(",", ":")), encoding="utf-8")
 
     # Verify JSON tree inference matches sklearn + calibration within 1e-5.

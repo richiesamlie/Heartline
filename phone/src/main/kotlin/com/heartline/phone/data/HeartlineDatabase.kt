@@ -25,8 +25,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         StandProbeEntity::class,
         RiseSymptomsEntity::class,
         ActivityChangeEntity::class,
+        SleepEpochEntity::class,
+        SleepStageEntity::class,
     ],
-    version = 15,
+    version = 16,
     exportSchema = true,
 )
 abstract class HeartlineDatabase : RoomDatabase() {
@@ -179,6 +181,24 @@ abstract class HeartlineDatabase : RoomDatabase() {
             }
         }
 
+        /** v16: 30-second motion/HR sleep epochs and 4-class sleep stage predictions. */
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `sleep_epochs` (`epochStartMs` INTEGER NOT NULL, `nMot` INTEGER NOT NULL, " +
+                        "`enmoMean` REAL, `enmoStd` REAL, `enmoP90` REAL, `enmoMax` REAL, `vmStd` REAL, `madVm` REAL, " +
+                        "`axisStdSum` REAL, `anglezMean` REAL, `anglezStd` REAL, `nHr` INTEGER NOT NULL, `hrMean` REAL, " +
+                        "`hrStd` REAL, `hrMin` REAL, `hrMax` REAL, `hrRmssdProxy` REAL, PRIMARY KEY(`epochStartMs`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `sleep_stages` (`epochStartMs` INTEGER NOT NULL, `sleepDay` INTEGER NOT NULL, " +
+                        "`stage` TEXT NOT NULL, `wakeProb` REAL NOT NULL, `lightProb` REAL NOT NULL, `deepProb` REAL NOT NULL, " +
+                        "`remProb` REAL NOT NULL, PRIMARY KEY(`epochStartMs`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sleep_stages_sleepDay_epochStartMs` ON `sleep_stages` (`sleepDay`, `epochStartMs`)")
+            }
+        }
+
         fun create(context: Context): HeartlineDatabase =
             Room.databaseBuilder(context, HeartlineDatabase::class.java, "heartline.db")
                 .addMigrations(
@@ -196,6 +216,7 @@ abstract class HeartlineDatabase : RoomDatabase() {
                     MIGRATION_12_13,
                     MIGRATION_13_14,
                     MIGRATION_14_15,
+                    MIGRATION_15_16,
                 )
                 .build()
 

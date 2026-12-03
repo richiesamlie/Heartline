@@ -17,6 +17,8 @@ import com.heartline.shared.pots.StandProbe
 import com.heartline.shared.pots.StandReading
 import com.heartline.shared.sleep.SleepAnalyzer
 import com.heartline.shared.sleep.SleepDay
+import com.heartline.shared.sleep.SleepEpoch
+import com.heartline.shared.sleep.SleepStageEpoch
 import com.heartline.shared.stress.StressSample
 import com.heartline.shared.sync.Protocol
 import com.heartline.shared.vitals.Spo2Outcome
@@ -79,6 +81,15 @@ class HeartRepository internal constructor(
     fun activitiesSince(fromMs: Long): Flow<List<ActivityChange>> =
         dao.activitiesSince(fromMs).map { list -> list.map { ActivityChange(it.atMs, it.activity) } }
 
+    /** 4-class sleep stage predictions per sleep day since [fromDay] (`LocalDate.toEpochDay`). */
+    fun sleepStagesSinceDay(fromDay: Long): Flow<Map<Long, List<SleepStageEpoch>>> =
+        dao.sleepStagesSinceDay(fromDay).map { list ->
+            list.groupBy(
+                keySelector = { it.sleepDay },
+                valueTransform = { it.toStageEpoch() },
+            )
+        }
+
     /** Every background reading, for the data export. */
     suspend fun backgroundAll(
         nowMs: Long = System.currentTimeMillis(),
@@ -124,6 +135,10 @@ class HeartRepository internal constructor(
         val foldedMinutes = batch.minutes.groupBy { it.minuteStartMs }.values.map { list ->
             list.reduce { acc, m -> com.heartline.shared.hr.MinuteAggregator.merge(acc, m) }
         }
+        val foldedEpochs = batch.sleepEpochs.groupBy { it.epochStartMs }.values.map { list ->
+            list.reduce { acc, ep -> SleepEpoch.merge(acc, ep) }
+        }
+        val pruneSleepBefore = foldedEpochs.maxOfOrNull { it.epochStartMs }?.minus(SLEEP_EPOCHS_KEPT_MS)
         return dao.storeBatchTransaction(
             incoming = foldedMinutes.map { it.toEntity() },
             spo2 = batch.spo2.map { Spo2SampleEntity(it.tsMs, it.percent, it.context, it.confirmation, it.lowConfidence) },
@@ -133,6 +148,8 @@ class HeartRepository internal constructor(
             pruneAttemptsBeforeMs = pruneBefore,
             stands = batch.stands.map { it.toEntity() },
             activities = batch.activities.map { ActivityChangeEntity(it.atMs, it.activity) },
+            sleepEpochs = foldedEpochs.map { it.toEntity() },
+            pruneSleepEpochsBeforeMs = pruneSleepBefore,
         )
     }
 
@@ -161,6 +178,24 @@ class HeartRepository internal constructor(
 
     internal suspend fun feltRiseSymptomsSince(fromMs: Long): List<Long> =
         dao.riseSymptomsSince(fromMs).filter { r -> decodeSymptoms(r.symptoms).any { it in FELT } }.map { it.startMs }
+
+    internal suspend fun activitiesSinceOnce(fromMs: Long): List<ActivityChange> =
+        dao.activitiesSinceOnce(fromMs).map { ActivityChange(it.atMs, it.activity) }
+
+    internal suspend fun sleepEpochsBetween(fromMs: Long, toMs: Long): List<SleepEpoch> =
+        dao.sleepEpochsBetween(fromMs, toMs).map { it.toEpoch() }
+
+    internal suspend fun allSleepEpochs(): List<SleepEpoch> =
+        dao.allSleepEpochs().map { it.toEpoch() }
+
+    internal suspend fun sleepStagesForDay(sleepDay: Long): List<SleepStageEpoch> =
+        dao.sleepStagesForDay(sleepDay).map { it.toStageEpoch() }
+
+    internal suspend fun allSleepStages(): List<Pair<Long, SleepStageEpoch>> =
+        dao.allSleepStages().map { it.sleepDay to it.toStageEpoch() }
+
+    internal suspend fun replaceSleepStagesForDay(sleepDay: Long, stages: List<SleepStageEpoch>) =
+        dao.replaceSleepStagesForDay(sleepDay, stages.map { it.toEntity(sleepDay) })
 
     /**
      * Stores an alert idempotently (the watch resends alerts until acknowledged).
@@ -192,6 +227,9 @@ class HeartRepository internal constructor(
     companion object {
         /** The SpO2 tries are for the "today" card and a look back; two weeks is plenty. */
         const val ATTEMPTS_KEPT_MS = 14 * 86_400_000L
+
+        /** 30-second sleep epochs are kept across a 35-day trend window alongside minutes. */
+        const val SLEEP_EPOCHS_KEPT_MS = 35 * 86_400_000L
         private const val MINUTE = 60_000L
 
         /** The pattern's two weeks, and the still minutes before its first day's rise. */
@@ -220,6 +258,65 @@ class HeartRepository internal constructor(
 
         internal fun StandProbeEntity.toProbe() = StandProbe(startMs, runCatching { Protocol.json.decodeFromString(ListSerializer(StandReading.serializer()), readingsJson) }.getOrDefault(emptyList()), stepsPerMinute)
 
+        internal fun SleepEpochEntity.toEpoch() = SleepEpoch(
+            epochStartMs = epochStartMs,
+            nMot = nMot,
+            enmoMean = enmoMean,
+            enmoStd = enmoStd,
+            enmoP90 = enmoP90,
+            enmoMax = enmoMax,
+            vmStd = vmStd,
+            madVm = madVm,
+            axisStdSum = axisStdSum,
+            anglezMean = anglezMean,
+            anglezStd = anglezStd,
+            nHr = nHr,
+            hrMean = hrMean,
+            hrStd = hrStd,
+            hrMin = hrMin,
+            hrMax = hrMax,
+            hrRmssdProxy = hrRmssdProxy,
+        )
+
+        internal fun SleepEpoch.toEntity() = SleepEpochEntity(
+            epochStartMs = epochStartMs,
+            nMot = nMot,
+            enmoMean = enmoMean,
+            enmoStd = enmoStd,
+            enmoP90 = enmoP90,
+            enmoMax = enmoMax,
+            vmStd = vmStd,
+            madVm = madVm,
+            axisStdSum = axisStdSum,
+            anglezMean = anglezMean,
+            anglezStd = anglezStd,
+            nHr = nHr,
+            hrMean = hrMean,
+            hrStd = hrStd,
+            hrMin = hrMin,
+            hrMax = hrMax,
+            hrRmssdProxy = hrRmssdProxy,
+        )
+
+        internal fun SleepStageEntity.toStageEpoch() = SleepStageEpoch(
+            epochStartMs = epochStartMs,
+            stage = stage,
+            wakeProb = wakeProb,
+            lightProb = lightProb,
+            deepProb = deepProb,
+            remProb = remProb,
+        )
+
+        internal fun SleepStageEpoch.toEntity(sleepDay: Long) = SleepStageEntity(
+            epochStartMs = epochStartMs,
+            sleepDay = sleepDay,
+            stage = stage,
+            wakeProb = wakeProb,
+            lightProb = lightProb,
+            deepProb = deepProb,
+            remProb = remProb,
+        )
+
         fun decodeSymptoms(text: String): List<Symptom> = text.split(',').mapNotNull { name -> Symptom.entries.firstOrNull { it.name == name } }
 
         internal fun merge(old: HrMinute, new: HrMinute) = com.heartline.shared.hr.MinuteAggregator.merge(old, new)
@@ -230,6 +327,8 @@ class HeartRepository internal constructor(
         // Demo minutes have no ids; no real minute could have arrived before this fix (the link never worked).
         dao.deleteMinutes()
         dao.deleteActivities()
+        dao.deleteSleepEpochs()
+        dao.deleteSleepStages()
     }
 
     suspend fun deleteAll() = dao.deleteAllTransaction()

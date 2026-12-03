@@ -6,26 +6,32 @@ package com.heartline.phone.sync
 import com.heartline.logging.HLog
 import com.heartline.phone.data.HeartRepository
 import com.heartline.phone.heart.PosturalAlertEvaluator
+import com.heartline.phone.sleep.SleepMlEvaluator
 import com.heartline.shared.hr.HealthAlert
 import com.heartline.shared.hr.HeartLimits
 import com.heartline.shared.hr.HrBatch
+import com.heartline.shared.hr.HrContext
 import com.heartline.shared.hr.describe
+import com.heartline.shared.sleep.SleepEpochAccumulator
 import com.heartline.shared.stress.StressLimits
 import com.heartline.shared.sync.HeartDataSink
 import com.heartline.shared.vitals.VitalsLimits
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /**
  * Coordinates incoming heart batches and watch alerts from [PhoneSyncEngine]: persists data in
- * [HeartRepository], updates synced limits, evaluates phone-side postural patterns, and notifies on fresh alerts.
+ * [HeartRepository], updates synced limits, evaluates phone-side postural patterns and sleep ML
+ * staging, and notifies on fresh alerts.
  */
 class HeartIngestionCoordinator(
     private val heart: HeartRepository,
     private val evaluator: PosturalAlertEvaluator? = null,
+    private val sleepEvaluator: SleepMlEvaluator? = null,
     private val onLimits: suspend (HeartLimits) -> Unit = {},
     private val onVitalsLimits: suspend (VitalsLimits) -> Unit = {},
     private val onStressLimits: suspend (StressLimits) -> Unit = {},
@@ -33,8 +39,12 @@ class HeartIngestionCoordinator(
     private val posturalScope: CoroutineScope? = null,
     private val onAlert: suspend (HealthAlert) -> Unit = {},
 ) : HeartDataSink {
+    private data class PendingSleep(val refMs: Long, val epochSpan: LongRange?)
+
     private val posturalRunning = AtomicBoolean(false)
     private val pendingPosturalMs = AtomicLong(Long.MIN_VALUE)
+    private val sleepRunning = AtomicBoolean(false)
+    private val pendingSleep = AtomicReference<PendingSleep?>(null)
 
     override suspend fun saveBatch(batch: HrBatch) {
         val newest = heart.storeBatch(batch)
@@ -48,6 +58,31 @@ class HeartIngestionCoordinator(
                 eval.evaluateIfDue(newest)?.let { onAlert(it) }
             } else if (eval != null && scope != null) {
                 schedulePostural(scope, eval, newest)
+            }
+        }
+        val sleepEval = sleepEvaluator
+        val hasSleepMinutes = batch.minutes.any { it.activity == HrContext.SLEEP }
+        if (sleepEval != null && (batch.sleepEpochs.isNotEmpty() || batch.activities.isNotEmpty() || hasSleepMinutes)) {
+            val epochMs = SleepEpochAccumulator.DEFAULT_EPOCH_SEC * 1_000L
+            val refMs = listOfNotNull(
+                newest,
+                batch.sleepEpochs.maxOfOrNull { it.epochStartMs + epochMs },
+                batch.activities.maxOfOrNull { it.atMs },
+            ).maxOrNull()
+            if (refMs != null) {
+                val incomingSpan = if (hasSleepMinutes || batch.sleepEpochs.isEmpty()) {
+                    null
+                } else {
+                    val minStart = batch.sleepEpochs.minOf { it.epochStartMs }
+                    val maxStart = batch.sleepEpochs.maxOf { it.epochStartMs }
+                    minStart..(maxStart + epochMs - 1L)
+                }
+                val scope = posturalScope
+                if (scope == null) {
+                    sleepEval.evaluateRecentIfNeeded(refMs, incomingSpan)
+                } else {
+                    scheduleSleep(scope, sleepEval, refMs, incomingSpan)
+                }
             }
         }
     }
@@ -79,6 +114,51 @@ class HeartIngestionCoordinator(
                 posturalRunning.set(false)
                 if (!cancelled && pendingPosturalMs.get() != Long.MIN_VALUE && posturalRunning.compareAndSet(false, true)) {
                     launchPosturalDrain(scope, eval)
+                }
+            }
+        }
+    }
+
+    private fun scheduleSleep(scope: CoroutineScope, eval: SleepMlEvaluator, refMs: Long, epochSpan: LongRange?) {
+        val next = PendingSleep(refMs, epochSpan)
+        pendingSleep.accumulateAndGet(next) { cur, n ->
+            if (cur == null) {
+                n
+            } else if (n == null) {
+                cur
+            } else {
+                val mergedSpan = if (cur.epochSpan == null || n.epochSpan == null) {
+                    null
+                } else {
+                    minOf(cur.epochSpan.first, n.epochSpan.first)..maxOf(cur.epochSpan.last, n.epochSpan.last)
+                }
+                PendingSleep(maxOf(cur.refMs, n.refMs), mergedSpan)
+            }
+        }
+        if (sleepRunning.compareAndSet(false, true)) launchSleepDrain(scope, eval)
+    }
+
+    private fun launchSleepDrain(scope: CoroutineScope, eval: SleepMlEvaluator) {
+        scope.launch {
+            var cancelled = false
+            try {
+                while (true) {
+                    val target = pendingSleep.getAndSet(null) ?: break
+                    try {
+                        eval.evaluateRecentIfNeeded(target.refMs, target.epochSpan)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        HLog.w("Heartline/Sleep", "sleep ML evaluation failed", t)
+                    }
+                }
+            } catch (e: CancellationException) {
+                cancelled = true
+                throw e
+            } finally {
+                sleepRunning.set(false)
+                if (!cancelled && pendingSleep.get() != null && sleepRunning.compareAndSet(false, true)) {
+                    launchSleepDrain(scope, eval)
                 }
             }
         }

@@ -20,6 +20,8 @@ import com.heartline.shared.sleep.SleepInsight
 import com.heartline.shared.sleep.SleepNightVitals
 import com.heartline.shared.sleep.SleepPrecision
 import com.heartline.shared.sleep.SleepSegment
+import com.heartline.shared.sleep.SleepStage
+import com.heartline.shared.sleep.SleepStageEpoch
 import com.heartline.shared.stress.StressSample
 import com.heartline.shared.vitals.Spo2Sample
 import com.heartline.shared.vitals.TempSample
@@ -35,6 +37,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
+import kotlin.math.roundToInt
 
 enum class SleepPeriod(val label: Int) {
     WEEK(R.string.sleep_period_week),
@@ -56,6 +59,18 @@ data class SleepChartBar(
     val isSelected: Boolean,
 )
 
+data class SleepStageSummaryUi(
+    val epochs: List<SleepStageEpoch>,
+    val wakeMinutes: Int,
+    val lightMinutes: Int,
+    val deepMinutes: Int,
+    val remMinutes: Int,
+    val wakePercent: Int,
+    val lightPercent: Int,
+    val deepPercent: Int,
+    val remPercent: Int,
+)
+
 data class SleepNightUi(
     val day: Long,
     val dateLabel: String,
@@ -70,6 +85,7 @@ data class SleepNightUi(
     val segments: List<SleepSegment>,
     val naps: List<SleepNapUi>,
     val vitals: SleepNightVitals?,
+    val stages: SleepStageSummaryUi? = null,
 )
 
 data class SleepUi(
@@ -128,6 +144,7 @@ object SleepFormat {
         nowMs: Long,
         zone: ZoneId,
         locale: Locale = Locale.getDefault(),
+        stagesByDay: Map<Long, List<SleepStageEpoch>> = emptyMap(),
     ): SleepUi {
         val clampedGoal = SleepAnalyzer.clampGoalMinutes(goalMinutes)
         val bouts = SleepAnalyzer.extractBouts(activities, hrMinutes, nowMs)
@@ -163,6 +180,25 @@ object SleepFormat {
             }
         }
 
+        val chosenStages = stagesByDay[chosen.day]?.takeIf { it.isNotEmpty() }?.let { epochs ->
+            val total = epochs.size.toDouble()
+            val wakeCount = epochs.count { it.stage == SleepStage.WAKE }
+            val lightCount = epochs.count { it.stage == SleepStage.LIGHT }
+            val deepCount = epochs.count { it.stage == SleepStage.DEEP }
+            val remCount = epochs.count { it.stage == SleepStage.REM }
+            SleepStageSummaryUi(
+                epochs = epochs,
+                wakeMinutes = (wakeCount * 0.5).roundToInt(),
+                lightMinutes = (lightCount * 0.5).roundToInt(),
+                deepMinutes = (deepCount * 0.5).roundToInt(),
+                remMinutes = (remCount * 0.5).roundToInt(),
+                wakePercent = ((wakeCount * 100.0) / total).roundToInt(),
+                lightPercent = ((lightCount * 100.0) / total).roundToInt(),
+                deepPercent = ((deepCount * 100.0) / total).roundToInt(),
+                remPercent = ((remCount * 100.0) / total).roundToInt(),
+            )
+        }
+
         val selectedUi = SleepNightUi(
             day = chosen.day,
             dateLabel = dayLabel(chosen.day),
@@ -179,6 +215,7 @@ object SleepFormat {
                 SleepNapUi("${formatter.time(nap.startMs)}–${formatter.time(nap.endMs)}", durationMs(nap.asleepMs))
             },
             vitals = chosen.vitals,
+            stages = chosenStages,
         )
 
         fun makeBars(count: Int): List<SleepChartBar?> = (count - 1 downTo 0).map { back ->
@@ -261,7 +298,7 @@ class SleepViewModel(
     private val selectedDay = MutableStateFlow<Long?>(null)
     private val lookbackFrom = now() - 35 * 86_400_000L
 
-    private val rawSignals = combine(
+    private val baseSignals = combine(
         heart.activitiesSince(lookbackFrom),
         heart.minutes(lookbackFrom, Long.MAX_VALUE),
         heart.spo2Since(lookbackFrom),
@@ -269,6 +306,13 @@ class SleepViewModel(
         heart.stressSince(lookbackFrom),
     ) { activities, minutes, spo2, temps, stress ->
         Signals(activities, minutes, spo2, temps, stress)
+    }
+
+    private val rawSignals = combine(
+        baseSignals,
+        heart.sleepStagesSinceDay(SleepAnalyzer.dayOf(lookbackFrom, zone())),
+    ) { base, stagesByDay ->
+        base.copy(stagesByDay = stagesByDay)
     }
 
     val state: StateFlow<SleepUi> = combine(
@@ -291,6 +335,7 @@ class SleepViewModel(
             formatter = formatter,
             nowMs = now(),
             zone = zone(),
+            stagesByDay = signals.stagesByDay,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SleepUi())
 
@@ -304,5 +349,6 @@ class SleepViewModel(
         val spo2: List<Spo2Sample>,
         val temps: List<TempSample>,
         val stress: List<StressSample>,
+        val stagesByDay: Map<Long, List<SleepStageEpoch>> = emptyMap(),
     )
 }
