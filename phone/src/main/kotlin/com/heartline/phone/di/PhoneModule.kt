@@ -118,6 +118,7 @@ val phoneModule = module {
     single { ProfileRepository(androidContext(), get()) }
     single { get<HeartlineDatabase>().heart() }
     single { HeartRepository(get()) }
+    single { com.heartline.phone.sleep.SleepMlEvaluator.fromAssets(androidContext(), get()) }
     single {
         val settings = get<SettingsRepository>()
         val profiles = get<ProfileRepository>()
@@ -141,6 +142,7 @@ val phoneModule = module {
         HeartIngestionCoordinator(
             heart = get(),
             evaluator = get(),
+            sleepEvaluator = get(),
             onLimits = settings::saveHeartLimits,
             onVitalsLimits = settings::saveVitalsLimits,
             onStressLimits = settings::saveStressLimits,
@@ -184,6 +186,7 @@ val phoneModule = module {
             records = get(),
             bpSessions = java.io.File(androidContext().filesDir, BP_SESSIONS),
             bpExporter = get(),
+            heart = get(),
         )
     }
     single {

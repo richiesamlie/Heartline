@@ -17,6 +17,8 @@ import com.heartline.shared.hr.HeartTrend
 import com.heartline.shared.hr.HrContext
 import com.heartline.shared.hr.VitalAlert
 import com.heartline.shared.hr.WatchActivity
+import com.heartline.shared.sleep.SleepEpoch
+import com.heartline.shared.sleep.SleepStage
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "hr_minutes")
@@ -116,6 +118,43 @@ internal data class RiseSymptomsEntity(
 internal data class ActivityChangeEntity(
     @PrimaryKey val atMs: Long,
     val activity: WatchActivity,
+)
+
+/** 30-second motion and HR epoch summary for sleep ML staging (v16). */
+@Entity(tableName = "sleep_epochs")
+internal data class SleepEpochEntity(
+    @PrimaryKey val epochStartMs: Long,
+    val nMot: Int,
+    val enmoMean: Float?,
+    val enmoStd: Float?,
+    val enmoP90: Float?,
+    val enmoMax: Float?,
+    val vmStd: Float?,
+    val madVm: Float?,
+    val axisStdSum: Float?,
+    val anglezMean: Float?,
+    val anglezStd: Float?,
+    val nHr: Int,
+    val hrMean: Float?,
+    val hrStd: Float?,
+    val hrMin: Float?,
+    val hrMax: Float?,
+    val hrRmssdProxy: Float?,
+)
+
+/** 4-class sleep stage prediction per 30-second epoch of a completed night (v16). */
+@Entity(
+    tableName = "sleep_stages",
+    indices = [Index("sleepDay", "epochStartMs")],
+)
+internal data class SleepStageEntity(
+    @PrimaryKey val epochStartMs: Long,
+    val sleepDay: Long,
+    val stage: SleepStage,
+    val wakeProb: Float,
+    val lightProb: Float,
+    val deepProb: Float,
+    val remProb: Float,
 )
 
 @Dao
@@ -265,6 +304,51 @@ internal interface HeartDao {
     @Query("DELETE FROM activity_changes")
     suspend fun deleteActivities()
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSleepEpochs(epochs: List<SleepEpochEntity>)
+
+    @Query("SELECT * FROM sleep_epochs WHERE epochStartMs IN (:starts)")
+    suspend fun sleepEpochsAt(starts: List<Long>): List<SleepEpochEntity>
+
+    @Query("SELECT * FROM sleep_epochs WHERE epochStartMs >= :fromMs AND epochStartMs < :toMs ORDER BY epochStartMs")
+    suspend fun sleepEpochsBetween(fromMs: Long, toMs: Long): List<SleepEpochEntity>
+
+    @Query("SELECT * FROM sleep_epochs ORDER BY epochStartMs")
+    suspend fun allSleepEpochs(): List<SleepEpochEntity>
+
+    @Query("DELETE FROM sleep_epochs WHERE epochStartMs < :beforeMs")
+    suspend fun deleteSleepEpochsBefore(beforeMs: Long)
+
+    @Query("DELETE FROM sleep_epochs")
+    suspend fun deleteSleepEpochs()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSleepStages(stages: List<SleepStageEntity>)
+
+    @Query("DELETE FROM sleep_stages WHERE sleepDay = :sleepDay")
+    suspend fun deleteSleepStagesForDay(sleepDay: Long)
+
+    @Query("SELECT * FROM sleep_stages WHERE sleepDay >= :fromDay ORDER BY sleepDay, epochStartMs")
+    fun sleepStagesSinceDay(fromDay: Long): Flow<List<SleepStageEntity>>
+
+    @Query("SELECT * FROM sleep_stages WHERE sleepDay = :sleepDay ORDER BY epochStartMs")
+    suspend fun sleepStagesForDay(sleepDay: Long): List<SleepStageEntity>
+
+    @Query("SELECT * FROM sleep_stages ORDER BY sleepDay, epochStartMs")
+    suspend fun allSleepStages(): List<SleepStageEntity>
+
+    @Query("DELETE FROM sleep_stages WHERE sleepDay < :beforeDay")
+    suspend fun deleteSleepStagesBeforeDay(beforeDay: Long)
+
+    @Query("DELETE FROM sleep_stages")
+    suspend fun deleteSleepStages()
+
+    @Transaction
+    suspend fun replaceSleepStagesForDay(sleepDay: Long, stages: List<SleepStageEntity>) {
+        deleteSleepStagesForDay(sleepDay)
+        if (stages.isNotEmpty()) insertSleepStages(stages)
+    }
+
     @Transaction
     suspend fun storeBatchTransaction(
         incoming: List<HrMinuteEntity>,
@@ -275,6 +359,8 @@ internal interface HeartDao {
         pruneAttemptsBeforeMs: Long?,
         stands: List<StandProbeEntity>,
         activities: List<ActivityChangeEntity> = emptyList(),
+        sleepEpochs: List<SleepEpochEntity> = emptyList(),
+        pruneSleepEpochsBeforeMs: Long? = null,
     ): Long? {
         if (incoming.isNotEmpty()) {
             val byMinute = incoming.map { it.minuteStartMs }.chunked(500).flatMap { minutesAt(it) }
@@ -299,6 +385,18 @@ internal interface HeartDao {
         }
         if (stands.isNotEmpty()) insertStandProbes(stands)
         if (activities.isNotEmpty()) insertActivities(activities)
+        if (sleepEpochs.isNotEmpty()) {
+            val byEpoch = sleepEpochs.map { it.epochStartMs }.chunked(500).flatMap { sleepEpochsAt(it) }
+                .associate { it.epochStartMs to with(HeartRepository) { it.toEpoch() } }.toMutableMap()
+            for (e in sleepEpochs) {
+                val incomingEpoch = with(HeartRepository) { e.toEpoch() }
+                val merged = byEpoch[e.epochStartMs]?.let { SleepEpoch.merge(it, incomingEpoch) } ?: incomingEpoch
+                byEpoch[e.epochStartMs] = merged
+            }
+            val incomingKeys = sleepEpochs.map { it.epochStartMs }.toSet()
+            insertSleepEpochs(incomingKeys.mapNotNull { k -> byEpoch[k]?.let { with(HeartRepository) { it.toEntity() } } })
+            if (pruneSleepEpochsBeforeMs != null) deleteSleepEpochsBefore(pruneSleepEpochsBeforeMs)
+        }
         // As of the newest data stored: a probe can arrive before the still minutes it needs.
         return if (incoming.isNotEmpty() || stands.isNotEmpty()) {
             listOfNotNull(newestMinuteMs()?.plus(60_000L), newestStandProbeMs()).maxOrNull()
@@ -318,5 +416,7 @@ internal interface HeartDao {
         deleteRiseSymptoms()
         deleteAlerts()
         deleteActivities()
+        deleteSleepEpochs()
+        deleteSleepStages()
     }
 }

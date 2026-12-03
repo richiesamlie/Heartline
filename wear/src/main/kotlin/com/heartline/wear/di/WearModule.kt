@@ -102,13 +102,15 @@ fun wearModule(useFakeSensors: Boolean = BuildConfig.USE_FAKE_SENSORS) = module 
     single { WatchRecordStore(get(), androidContext().filesDir, get()) }
     single { WatchSettingsStore(androidContext()) }
     single { WatchNotifier(androidContext()) }
+    single { com.heartline.wear.monitor.SleepEpochCollector() }
     single {
         WatchMonitorOutput(
             get(),
             get(),
             get(),
             get(),
-            backgroundSync = { SyncWorker.enqueue(androidContext(), replace = false) }
+            backgroundSync = { SyncWorker.enqueue(androidContext(), replace = false) },
+            drainSleepEpochs = { get<com.heartline.wear.monitor.SleepEpochCollector>().drainCompleted(context = androidContext()) },
         )
     } bind com.heartline.wear.monitor.MonitorOutput::class
     single {

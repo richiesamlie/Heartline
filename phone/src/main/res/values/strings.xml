@@ -1135,6 +1135,12 @@
         <item quantity="other">%1$dm · %2$d×</item>
     </plurals>
     <string name="sleep_naps_title">Naps</string>
+    <string name="sleep_stages_title">Sleep stages</string>
+    <string name="sleep_stages_note">Estimated from wrist motion and heart rate</string>
+    <string name="sleep_stage_wake">Wake</string>
+    <string name="sleep_stage_rem">REM</string>
+    <string name="sleep_stage_light">Light</string>
+    <string name="sleep_stage_deep">Deep</string>
     <string name="sleep_vitals_title">During sleep</string>
     <string name="sleep_hr_min">min %1$d</string>
     <string name="sleep_hr_dip">−%1$d%% vs rest</string>
@@ -1161,6 +1167,7 @@
     <string name="sleep_about_title">About sleep</string>
     <string name="sleep_about_body">Heartline reads sleep automatically from your watch\'s activity recognition and pairs it with overnight heart rate, HRV, blood oxygen and skin temperature. Asleep share measures time asleep between sleep onset and final wake (excluding time spent falling asleep in bed). Regularity (0–100) compares your minute-by-minute sleep and wake timing across consecutive days. This is a general wellness summary, not a medical diagnosis.</string>
     <string name="a11y_sleep_timeline">Sleep timeline from %1$s to %2$s</string>
+    <string name="a11y_sleep_stages_chart">Sleep stages hypnogram from %1$s to %2$s</string>
     <string name="a11y_sleep_duration_chart">Sleep duration chart</string>
     <string name="a11y_sleep_schedule_chart">Bedtime and wake schedule chart</string>
     <string name="settings_sleep_goal">Sleep goal</string>

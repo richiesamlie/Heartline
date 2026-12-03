@@ -1119,4 +1119,11 @@
     <string name="settings_limits_temp_f">温度：比平时夜间高 %1$s °F 时通知</string>
     <string name="notif_private_alert">健康提醒</string>
     <string name="notif_private_reminder">Heartline 摘要</string>
+    <string name="sleep_stages_title">睡眠阶段</string>
+    <string name="sleep_stages_note">根据手腕活动与心率估算</string>
+    <string name="sleep_stage_wake">清醒</string>
+    <string name="sleep_stage_rem">快速眼动</string>
+    <string name="sleep_stage_light">浅睡</string>
+    <string name="sleep_stage_deep">深睡</string>
+    <string name="a11y_sleep_stages_chart">从 %1$s 到 %2$s 的睡眠阶段分期图</string>
 </resources>

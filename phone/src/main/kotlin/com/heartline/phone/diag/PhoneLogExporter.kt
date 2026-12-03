@@ -12,6 +12,7 @@ import android.provider.DocumentsContract
 import com.heartline.logging.HLog
 import com.heartline.phone.BuildConfig
 import com.heartline.phone.bp.BpDatasetExporter
+import com.heartline.phone.data.HeartRepository
 import com.heartline.phone.data.RecordRepository
 import com.heartline.phone.data.SettingsRepository
 import com.heartline.phone.update.UpdateRepository
@@ -65,6 +66,9 @@ class PhoneLogExporter(
     private val bpSessions: File? = null,
     /** Blood-pressure calibrations and cuff checks (the cuff values every session is compared with). */
     private val bpExporter: BpDatasetExporter? = null,
+    /** Background sleep epochs and staged hypnograms stored on the phone for audit exports. */
+    private val heart: HeartRepository? = null,
+    private val now: () -> Long = System::currentTimeMillis,
 ) {
     enum class Step { PHONE, WATCH, SAVING }
 
@@ -103,6 +107,7 @@ class PhoneLogExporter(
         zip.entry("watch.log") { watch.log.writeTo(it) }
         writeSessions(zip, watch.sessions)
         writeRecords(zip)
+        writeSleepDiagnostics(zip)
         bpExporter?.diagnosticsFiles()?.forEach { (name, bytes) -> zip.entry(name) { it.write(bytes) } }
     }
 
@@ -346,6 +351,70 @@ class PhoneLogExporter(
         }
     }
 
+    /** 30-second sleep epochs (capped to 14 days) and staged predictions stored in Phone Room for real-wear ML audit. */
+    private suspend fun writeSleepDiagnostics(zip: ZipOutputStream) {
+        val repo = heart ?: return
+        val epochs = repo.sleepEpochsBetween(now() - SLEEP_EPOCHS_EXPORT_MS, Long.MAX_VALUE)
+        if (epochs.isNotEmpty()) {
+            zip.entry("sleep/sleep_epochs.csv") { out ->
+                val w = out.bufferedWriter()
+                w.write(
+                    "epoch_start_ms,time_local,n_mot,enmo_mean,enmo_std,enmo_p90,enmo_max,vm_std,mad_vm," +
+                        "axis_std_sum,anglez_mean,anglez_std,n_hr,hr_mean,hr_std,hr_min,hr_max,hr_rmssd_proxy\n",
+                )
+                for (e in epochs) {
+                    val values = listOf(
+                        e.epochStartMs.toString(),
+                        TIME.format(Instant.ofEpochMilli(e.epochStartMs)),
+                        e.nMot.toString(),
+                        e.enmoMean.csvFloat(),
+                        e.enmoStd.csvFloat(),
+                        e.enmoP90.csvFloat(),
+                        e.enmoMax.csvFloat(),
+                        e.vmStd.csvFloat(),
+                        e.madVm.csvFloat(),
+                        e.axisStdSum.csvFloat(),
+                        e.anglezMean.csvFloat(),
+                        e.anglezStd.csvFloat(),
+                        e.nHr.toString(),
+                        e.hrMean.csvFloat(),
+                        e.hrStd.csvFloat(),
+                        e.hrMin.csvFloat(),
+                        e.hrMax.csvFloat(),
+                        e.hrRmssdProxy.csvFloat(),
+                    )
+                    w.write(values.joinToString(","))
+                    w.write("\n")
+                }
+                w.flush()
+            }
+        }
+        val stages = repo.allSleepStages()
+        if (stages.isNotEmpty()) {
+            zip.entry("sleep/sleep_stages.csv") { out ->
+                val w = out.bufferedWriter()
+                w.write("sleep_day,epoch_start_ms,time_local,stage,wake_prob,light_prob,deep_prob,rem_prob\n")
+                for ((sleepDay, s) in stages) {
+                    val values = listOf(
+                        sleepDay.toString(),
+                        s.epochStartMs.toString(),
+                        TIME.format(Instant.ofEpochMilli(s.epochStartMs)),
+                        s.stage.name,
+                        s.wakeProb.toString(),
+                        s.lightProb.toString(),
+                        s.deepProb.toString(),
+                        s.remProb.toString(),
+                    )
+                    w.write(values.joinToString(","))
+                    w.write("\n")
+                }
+                w.flush()
+            }
+        }
+    }
+
+    private fun Float?.csvFloat(): String = if (this != null && isFinite()) toString() else ""
+
     private suspend fun ZipOutputStream.entry(name: String, write: suspend (OutputStream) -> Unit) {
         putNextEntry(ZipEntry(name))
         write(this)
@@ -368,6 +437,7 @@ class PhoneLogExporter(
         /** The watch's logcat piece (WatchLogExporter.LOGCAT) and raw session prefix (RAW_PREFIX). */
         const val LOGCAT = "logcat.log.gz"
         const val RAW = "raw/"
+        const val SLEEP_EPOCHS_EXPORT_MS = 14 * 86_400_000L
 
         val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())
         val FILE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneId.systemDefault())

@@ -4,16 +4,20 @@
 package com.heartline.phone.ui.sleep
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -22,7 +26,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -53,6 +59,7 @@ import com.heartline.shared.sleep.SleepInsightKind
 import com.heartline.shared.sleep.SleepNightVitals
 import com.heartline.shared.sleep.SleepSegment
 import com.heartline.shared.sleep.SleepSegmentKind
+import com.heartline.shared.sleep.SleepStage
 import kotlin.math.abs
 
 @Composable
@@ -78,6 +85,11 @@ fun SleepScreen(
             val night = state.selected
             item(key = "selected-night") {
                 SelectedNightCard(night, color = colors.sleep)
+            }
+            night.stages?.let { stages ->
+                item(key = "sleep-stages") {
+                    SleepStagesCard(stages, night.bedtime, night.wakeTime)
+                }
             }
             night.vitals?.takeIf { it.hasAny }?.let { vitals ->
                 item(key = "night-vitals") {
@@ -195,6 +207,95 @@ private fun SleepTimelineBar(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(bedtime, style = MaterialTheme.typography.labelSmall, color = labelColor)
             Text(wakeTime, style = MaterialTheme.typography.labelSmall, color = labelColor)
+        }
+    }
+}
+
+@Composable
+private fun SleepStagesCard(stages: SleepStageSummaryUi, bedtime: String, wakeTime: String) {
+    val colors = HeartlineTheme.colors
+    val wakeColor = colors.statusWarn
+    val remColor = colors.spo2
+    val lightColor = colors.sleep.copy(alpha = 0.55f)
+    val deepColor = colors.sleep
+    val a11y = stringResource(R.string.a11y_sleep_stages_chart, bedtime, wakeTime)
+
+    fun stageBand(stage: SleepStage) = when (stage) {
+        SleepStage.WAKE -> 0
+        SleepStage.REM -> 1
+        SleepStage.LIGHT -> 2
+        SleepStage.DEEP -> 3
+    }
+
+    fun stageColor(stage: SleepStage) = when (stage) {
+        SleepStage.WAKE -> wakeColor
+        SleepStage.REM -> remColor
+        SleepStage.LIGHT -> lightColor
+        SleepStage.DEEP -> deepColor
+    }
+
+    RoundedCard(Modifier.gutter()) {
+        CardTitle(stringResource(R.string.sleep_stages_title))
+        Spacer(Modifier.height(2.dp))
+        Text(
+            stringResource(R.string.sleep_stages_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(12.dp))
+        Column(Modifier.semantics { contentDescription = a11y }) {
+            Canvas(Modifier.fillMaxWidth().height(96.dp)) {
+                val n = stages.epochs.size.coerceAtLeast(1)
+                val bandH = size.height / 4f
+                val radius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                for (row in 1..3) {
+                    val py = row * bandH
+                    drawLine(colors.divider, Offset(0f, py), Offset(size.width, py), strokeWidth = 1f)
+                }
+                var runStart = 0
+                while (runStart < stages.epochs.size) {
+                    val stage = stages.epochs[runStart].stage
+                    var runEnd = runStart + 1
+                    while (runEnd < stages.epochs.size && stages.epochs[runEnd].stage == stage) {
+                        runEnd++
+                    }
+                    val left = (runStart.toFloat() / n) * size.width
+                    val right = (runEnd.toFloat() / n) * size.width
+                    val top = stageBand(stage) * bandH + 2.dp.toPx()
+                    val height = (bandH - 4.dp.toPx()).coerceAtLeast(4.dp.toPx())
+                    drawRoundRect(
+                        color = stageColor(stage),
+                        topLeft = Offset(left, top),
+                        size = Size((right - left).coerceAtLeast(2.dp.toPx()), height),
+                        cornerRadius = radius,
+                    )
+                    runStart = runEnd
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(bedtime, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                Text(wakeTime, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val summary = listOf(
+                Triple(stringResource(R.string.sleep_stage_wake), wakeColor, stages.wakeMinutes to stages.wakePercent),
+                Triple(stringResource(R.string.sleep_stage_rem), remColor, stages.remMinutes to stages.remPercent),
+                Triple(stringResource(R.string.sleep_stage_light), lightColor, stages.lightMinutes to stages.lightPercent),
+                Triple(stringResource(R.string.sleep_stage_deep), deepColor, stages.deepMinutes to stages.deepPercent),
+            )
+            summary.forEach { (label, dotColor, stats) ->
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+                        Text(label, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                    }
+                    Text(SleepFormat.durationMinutes(stats.first), style = MaterialTheme.typography.titleSmall, color = colors.onBackground)
+                    Text("${stats.second}%", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                }
+            }
         }
     }
 }

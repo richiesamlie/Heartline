@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Selin and Heartline contributors
+
+package com.heartline.wear.monitor
+
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.heartline.shared.hr.ActivityChange
+import com.heartline.shared.hr.HrBatch
+import com.heartline.shared.hr.HrSample
+import com.heartline.shared.hr.MonitorSettings
+import com.heartline.shared.hr.WatchActivity
+import com.heartline.shared.sleep.SleepEpochAccumulator
+import com.heartline.shared.sync.Protocol
+import com.heartline.wear.data.WatchDatabase
+import com.heartline.wear.data.WatchRecordStore
+import com.heartline.wear.sensor.SyncScheduler
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class SleepEpochCollectorTest {
+    private fun utcMs(hour: Int, minute: Int = 0, day: Int = 3): Long =
+        LocalDateTime.of(2026, 12, day, hour, minute).toInstant(ZoneOffset.UTC).toEpochMilli()
+
+    @Test
+    fun collects20HzAccelAndPassiveHrIntoCompletedEpochsAndAttachesToBatch() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        var fakeNowMs = 1_800_000_045_000L
+        val collector = SleepEpochCollector(clockMs = { fakeNowMs })
+
+        // Robolectric has no physical accel by default, so sync(active) must be no-throw and track flags.
+        collector.sync(context, active = true)
+        assertTrue(collector.isCollectingWindow)
+        collector.sync(context, active = false)
+        assertFalse(collector.isCollectingWindow)
+        assertFalse(collector.isArmed)
+        collector.sync(context, active = true)
+        assertTrue(collector.isCollectingWindow)
+
+        val base = 1_800_000_000_000L // exact multiple of 30_000 ms
+        for (i in 0 until 600) {
+            collector.recordAccelMs2(
+                base + i * 50L,
+                0.0f,
+                0.0f,
+                SleepEpochAccumulator.STANDARD_GRAVITY.toFloat(),
+            )
+        }
+        collector.recordAccelMs2(base + 32_000L, 0.2f, 0.0f, SleepEpochAccumulator.STANDARD_GRAVITY.toFloat())
+        collector.recordHrSamples(
+            listOf(
+                HrSample(base + 1_000L, bpm = 58, ibiMs = emptyList()),
+                HrSample(base + 15_000L, bpm = 60, ibiMs = emptyList()),
+                HrSample(base + 35_000L, bpm = 62, ibiMs = emptyList()),
+            ),
+        )
+
+        val db = WatchDatabase.inMemory(context)
+        try {
+            val store = WatchRecordStore(db.records(), context.filesDir, db.messages())
+            val settings = WatchSettingsStore(context, now = { fakeNowMs })
+            val output = WatchMonitorOutput(
+                store = store,
+                settings = settings,
+                notifier = WatchNotifier(context),
+                sync = SyncScheduler {},
+                backgroundSync = {},
+                drainSleepEpochs = { collector.drainCompleted() },
+            )
+
+            output.enqueueBatch(HrBatch("b-epochs-1", emptyList()))
+            val queued = store.pendingMessages()
+            assertEquals(1, queued.size)
+            val decoded = Protocol.json.decodeFromString<HrBatch>(queued.single().payload.decodeToString())
+            assertEquals(1, decoded.sleepEpochs.size)
+            val ep0 = decoded.sleepEpochs.single()
+            assertEquals(base, ep0.epochStartMs)
+            assertEquals(600, ep0.nMot)
+            assertEquals(2, ep0.nHr)
+            assertNotNull(ep0.hrMean)
+            assertEquals(59.0f, ep0.hrMean!!, 0.01f)
+
+            fakeNowMs = base + 60_000L
+            output.enqueueBatch(HrBatch("b-epochs-2", emptyList()))
+            val decoded2 = Protocol.json.decodeFromString<HrBatch>(store.pendingMessages()[1].payload.decodeToString())
+            assertEquals(1, decoded2.sleepEpochs.size)
+            assertEquals(base + 30_000L, decoded2.sleepEpochs.single().epochStartMs)
+            assertEquals(1, decoded2.sleepEpochs.single().nMot)
+            assertEquals(1, decoded2.sleepEpochs.single().nHr)
+
+            assertTrue(collector.drainCompleted().isEmpty())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun alwaysArmedWhenWornDisarmsOffWristAndDrainsAllDay() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val settings = MonitorSettings(sleepStartMinute = 23 * 60, sleepEndMinute = 7 * 60)
+        val dayNowMs = utcMs(14, 0)
+
+        // Armed at any daytime or irregular sleep hour when worn (including fresh install with null HR).
+        assertTrue(
+            SleepEpochCollector.shouldCollect(
+                hasPermission = true,
+                settings = settings,
+                activityChanges = listOf(ActivityChange(utcMs(9, 0), WatchActivity.PASSIVE)),
+                charging = false,
+                throttled = false,
+                lastPassiveHrMs = null,
+                nowMs = dayNowMs,
+            ),
+        )
+        assertTrue(
+            SleepEpochCollector.shouldCollect(
+                hasPermission = true,
+                settings = settings,
+                activityChanges = listOf(ActivityChange(utcMs(9, 0), WatchActivity.PASSIVE)),
+                charging = false,
+                throttled = false,
+                lastPassiveHrMs = dayNowMs - 10 * 60_000L,
+                nowMs = dayNowMs,
+            ),
+        )
+        // Boundary: exactly NOT_WORN_MS (60 min) still armed; 61 min stale -> off-wrist disarmed.
+        assertTrue(
+            SleepEpochCollector.shouldCollect(
+                hasPermission = true,
+                settings = settings,
+                activityChanges = listOf(ActivityChange(utcMs(9, 0), WatchActivity.PASSIVE)),
+                charging = false,
+                throttled = false,
+                lastPassiveHrMs = dayNowMs - SleepEpochCollector.NOT_WORN_MS,
+                nowMs = dayNowMs,
+            ),
+        )
+        assertFalse(
+            SleepEpochCollector.shouldCollect(
+                hasPermission = true,
+                settings = settings,
+                activityChanges = listOf(ActivityChange(utcMs(9, 0), WatchActivity.PASSIVE)),
+                charging = false,
+                throttled = false,
+                lastPassiveHrMs = dayNowMs - SleepEpochCollector.NOT_WORN_MS - 60_000L,
+                nowMs = dayNowMs,
+            ),
+        )
+        // Fresh passive HR sample immediately re-arms collection.
+        assertTrue(
+            SleepEpochCollector.shouldCollect(
+                hasPermission = true,
+                settings = settings,
+                activityChanges = listOf(ActivityChange(utcMs(9, 0), WatchActivity.PASSIVE)),
+                charging = false,
+                throttled = false,
+                lastPassiveHrMs = dayNowMs,
+                nowMs = dayNowMs,
+            ),
+        )
+        assertFalse(
+            SleepEpochCollector.shouldCollect(
+                hasPermission = true,
+                settings = settings,
+                activityChanges = listOf(ActivityChange(utcMs(2, 0), WatchActivity.ASLEEP)),
+                charging = true,
+                throttled = false,
+                lastPassiveHrMs = utcMs(2, 0),
+                nowMs = utcMs(2, 5),
+            ),
+        )
+        assertFalse(
+            SleepEpochCollector.shouldCollect(
+                hasPermission = true,
+                settings = settings,
+                activityChanges = listOf(ActivityChange(utcMs(2, 0), WatchActivity.ASLEEP)),
+                charging = false,
+                throttled = true,
+                lastPassiveHrMs = utcMs(2, 0),
+                nowMs = utcMs(2, 5),
+            ),
+        )
+        assertFalse(
+            SleepEpochCollector.shouldCollect(
+                hasPermission = true,
+                settings = settings,
+                activityChanges = listOf(ActivityChange(utcMs(23, 30), WatchActivity.EXERCISE)),
+                charging = false,
+                throttled = false,
+                lastPassiveHrMs = utcMs(23, 35),
+                nowMs = utcMs(23, 40),
+            ),
+        )
+        assertFalse(
+            SleepEpochCollector.shouldCollect(
+                hasPermission = false,
+                settings = settings,
+                activityChanges = emptyList(),
+                charging = false,
+                throttled = false,
+                lastPassiveHrMs = dayNowMs,
+                nowMs = dayNowMs,
+            ),
+        )
+        assertFalse(
+            SleepEpochCollector.shouldCollect(
+                hasPermission = true,
+                settings = settings.copy(backgroundHeartRate = false, heartMonitoring = false),
+                activityChanges = emptyList(),
+                charging = false,
+                throttled = false,
+                lastPassiveHrMs = dayNowMs,
+                nowMs = dayNowMs,
+            ),
+        )
+
+        // All-day piggyback sync: completed daytime epochs drain immediately with zero suppression.
+        val base = 1_800_000_000_000L
+        val nowMs = base + 20 * 30_000L
+        val collector = SleepEpochCollector(clockMs = { nowMs })
+        collector.sync(context, active = true)
+        for (i in 0 until 15) {
+            collector.recordHrSamples(listOf(HrSample(base + i * 30_000L + 1_000L, bpm = 68, ibiMs = emptyList())))
+        }
+        val drained = collector.drainCompleted()
+        assertEquals(15, drained.size)
+        assertEquals(base, drained.first().epochStartMs)
+        assertEquals(base + 14 * 30_000L, drained.last().epochStartMs)
+        assertTrue(collector.drainCompleted().isEmpty())
+    }
+
+    @Test
+    fun enqueueBatchChunksLargeSleepEpochDrainsUnderMessageLimit() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val base = 1_800_000_000_000L
+        val fakeNowMs = base + 330 * 30_000L
+        val collector = SleepEpochCollector(clockMs = { fakeNowMs })
+        for (i in 0 until 320) {
+            collector.recordAccelMs2(base + i * 30_000L + 500L, 0.1f, 0.2f, 9.8f)
+            collector.recordHrSamples(listOf(HrSample(base + i * 30_000L + 1_000L, bpm = 60 + (i % 10), ibiMs = emptyList())))
+        }
+
+        val db = WatchDatabase.inMemory(context)
+        try {
+            val store = WatchRecordStore(db.records(), context.filesDir, db.messages())
+            val settings = WatchSettingsStore(context, now = { fakeNowMs })
+            val output = WatchMonitorOutput(
+                store = store,
+                settings = settings,
+                notifier = WatchNotifier(context),
+                sync = SyncScheduler {},
+                backgroundSync = {},
+                drainSleepEpochs = { collector.drainCompleted() },
+            )
+            output.enqueueBatch(HrBatch("b-chunked", emptyList()))
+
+            val queued = store.pendingMessages()
+            assertEquals(3, queued.size)
+            assertTrue(queued.all { it.payload.size < 80_000 })
+            val decoded = queued.map { Protocol.json.decodeFromString<HrBatch>(it.payload.decodeToString()) }
+            assertEquals(listOf(150, 150, 20), decoded.map { it.sleepEpochs.size })
+            val allEpochs = decoded.flatMap { it.sleepEpochs }
+            assertEquals(320, allEpochs.size)
+            assertEquals(base, allEpochs.first().epochStartMs)
+            assertEquals(base + 319 * 30_000L, allEpochs.last().epochStartMs)
+        } finally {
+            db.close()
+        }
+    }
+}

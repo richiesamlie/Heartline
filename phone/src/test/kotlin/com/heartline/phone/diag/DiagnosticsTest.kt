@@ -10,8 +10,14 @@ import com.heartline.logging.HLog
 import com.heartline.phone.data.SettingsRepository
 import com.heartline.phone.diag.DiagnosticsRepository
 import com.heartline.phone.diag.PhoneLogExporter
+import com.heartline.phone.data.HeartRepository
+import com.heartline.phone.data.HeartlineDatabase
 import com.heartline.phone.update.UpdateRepository
 import com.heartline.shared.bp.BpSessionLog
+import com.heartline.shared.hr.HrBatch
+import com.heartline.shared.sleep.SleepEpoch
+import com.heartline.shared.sleep.SleepStage
+import com.heartline.shared.sleep.SleepStageEpoch
 import com.heartline.shared.bp.BpSessionRecorder
 import com.heartline.shared.diag.RawSessions
 import com.heartline.shared.diag.Redactor
@@ -22,6 +28,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.runTest
@@ -325,6 +332,63 @@ class DiagnosticsTest {
             assertTrue(entries.keys.any { it.startsWith("sessions/") && it.endsWith("header.json") })
         } finally {
             root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun exportWritesSleepEpochsAndStagesCsvWhenPresent() = runBlocking {
+        val db = HeartlineDatabase.inMemory(context)
+        try {
+            val heart = HeartRepository(db.heart())
+            val t0 = 1_800_000_000_000L
+            val staleEpoch = t0 - 20L * 86_400_000L
+            heart.storeBatch(
+                HrBatch(
+                    id = "s-diag-stale",
+                    minutes = emptyList(),
+                    sleepEpochs = listOf(SleepEpoch(staleEpoch, nMot = 600, enmoMean = 0.02f, nHr = 30, hrMean = 62f)),
+                ),
+            )
+            heart.storeBatch(
+                HrBatch(
+                    id = "s-diag",
+                    minutes = emptyList(),
+                    sleepEpochs = listOf(SleepEpoch(t0, nMot = 600, enmoMean = 0.01f, nHr = 30, hrMean = 58f)),
+                ),
+            )
+            heart.replaceSleepStagesForDay(
+                20_833L,
+                listOf(SleepStageEpoch(t0, SleepStage.DEEP, 0.05f, 0.1f, 0.8f, 0.05f)),
+            )
+            val exporter = PhoneLogExporter(
+                context,
+                SettingsRepository(context),
+                UpdateRepository(context, "1.0.0"),
+                RemoteLogs(send = { false }),
+                heart = heart,
+                now = { t0 + 60_000L },
+            )
+            val bytes = ByteArrayOutputStream()
+            java.util.zip.ZipOutputStream(bytes).use { zip ->
+                exporter.writeAll(
+                    zip,
+                    PhoneLogExporter.LogParts("phone head\n", emptyList(), null),
+                    PhoneLogExporter.WatchParts(PhoneLogExporter.LogParts("watch head\n", emptyList(), null), emptyList()),
+                )
+            }
+            val entries = linkedMapOf<String, String>()
+            java.util.zip.ZipInputStream(bytes.toByteArray().inputStream()).use { zip ->
+                generateSequence { zip.nextEntry }.forEach { entries[it.name] = zip.readBytes().decodeToString() }
+            }
+            val epCsv = entries.getValue("sleep/sleep_epochs.csv")
+            assertTrue(epCsv.contains("epoch_start_ms,time_local,n_mot"))
+            assertTrue(epCsv.contains("$t0,"))
+            assertFalse(epCsv.contains("$staleEpoch,"))
+            val stCsv = entries.getValue("sleep/sleep_stages.csv")
+            assertTrue(stCsv.contains("sleep_day,epoch_start_ms,time_local,stage"))
+            assertTrue(stCsv.contains("20833,$t0,") && stCsv.contains(",DEEP,"))
+        } finally {
+            db.close()
         }
     }
 }

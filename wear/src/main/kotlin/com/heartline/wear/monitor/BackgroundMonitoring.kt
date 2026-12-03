@@ -58,6 +58,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
+import org.koin.core.context.GlobalContext
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 import com.heartline.wear.diag.RawCapture
@@ -182,8 +183,26 @@ object BackgroundMonitoring {
         }
         // Rises after getting up: the motion sensor that starts a stand probe.
         runCatching { StandTrigger.sync(context, settings.normalized().posturalRiseActive) }.onFailure { HLog.w(TAG, "stand trigger update failed", it) }
+        runCatching { syncSleepCollector(context, settings.normalized()) }.onFailure { HLog.w(TAG, "sleep collector update failed", it) }
         HLog.i(TAG, "sync allowed=$allowed monitoring=${settings.heartMonitoring} rhythm=${settings.rhythmActive} stress=${settings.stressActive} spo2=${settings.spo2Active}/${settings.spo2Interval}min temp=${settings.skinTempActive} sensitivity=${settings.alertSensitivity} stand=${settings.normalized().posturalRiseActive}/${StandTrigger.available(context)} background=${hasBackgroundPermission(context)} battery=${batteryPercent(context)}%")
         }
+    }
+
+    internal fun syncSleepCollector(context: Context, settings: MonitorSettings) {
+        val collector = runCatching { GlobalContext.getOrNull()?.get<SleepEpochCollector>() }.getOrNull() ?: return
+        val store = runCatching { GlobalContext.getOrNull()?.get<WatchSettingsStore>() }.getOrNull()
+        val changes = store?.activity?.changes.orEmpty()
+        val nowMs = System.currentTimeMillis()
+        val active = SleepEpochCollector.shouldCollect(
+            hasPermission = canRun(context),
+            settings = settings,
+            activityChanges = changes,
+            charging = Charging.isCharging(context),
+            throttled = PowerGuard.shouldThrottleActiveMonitoring(context),
+            lastPassiveHrMs = store?.lastPassiveHeartRateMs,
+            nowMs = nowMs,
+        )
+        collector.sync(context, active)
     }
 }
 
@@ -254,6 +273,7 @@ class PassiveHeartRateService :
     private val heart: BackgroundHeart by inject()
     private val store: WatchSettingsStore by inject()
     private val output: WatchMonitorOutput by inject()
+    private val sleepCollector: SleepEpochCollector by inject()
 
     override fun onNewDataPointsReceived(dataPoints: DataPointContainer) {
         val boot = Instant.ofEpochMilli(System.currentTimeMillis() - SystemClock.elapsedRealtime())
@@ -261,17 +281,22 @@ class PassiveHeartRateService :
             StepSpan(it.getStartInstant(boot).toEpochMilli(), it.getEndInstant(boot).toEpochMilli(), it.value)
         }
         if (steps.isNotEmpty()) store.recordSteps(steps)
-        // A new process forgets the motion sensor's trigger: arm it again on every delivery.
-        StandTrigger.sync(this)
-        if (steps.isNotEmpty()) StandTrigger.onSteps(this, System.currentTimeMillis())
         val samples = dataPoints.getData(DataType.HEART_RATE_BPM).mapNotNull { point ->
             val bpm = sanitizePassiveBpm(point.value) ?: return@mapNotNull null
             HrSample(tsMs = point.getTimeInstant(boot).toEpochMilli(), bpm = bpm, ibiMs = emptyList(), onBody = true)
         }
+        if (samples.isNotEmpty()) {
+            val newestSampleMs = samples.maxOf { it.tsMs }
+            store.lastPassiveHeartRateMs = maxOf(store.lastPassiveHeartRateMs ?: Long.MIN_VALUE, newestSampleMs)
+        }
+        // A new process forgets the motion sensor's trigger: arm it again on every delivery.
+        StandTrigger.sync(this)
+        BackgroundMonitoring.syncSleepCollector(this, store.settings.value.normalized())
+        if (steps.isNotEmpty()) StandTrigger.onSteps(this, System.currentTimeMillis())
         HLog.i("Heartline/Monitor", "passive HR: ${samples.size} samples, steps: ${steps.sumOf { it.steps }}")
         RawCapture.values("healthServices.HEART_RATE_BPM", listOf("bpm"), samples.map { it.tsMs to floatArrayOf(it.bpm.toFloat()) })
         if (samples.isNotEmpty()) {
-            store.lastPassiveHeartRateMs = samples.maxOf { it.tsMs }
+            if (sleepCollector.isCollectingWindow) sleepCollector.recordHrSamples(samples)
             runBlocking { heart.onPassive(samples) }
         }
     }
@@ -286,6 +311,7 @@ class PassiveHeartRateService :
         val prev = store.activity.changes.lastOrNull()?.activity
         HLog.i("Heartline/Monitor", "activity: $activity since ${LogLine.at(info.stateChangeTime.toEpochMilli())}")
         store.recordActivity(ActivityChange(info.stateChangeTime.toEpochMilli(), activity))
+        BackgroundMonitoring.syncSleepCollector(this, store.settings.value.normalized())
         if (activity == WatchActivity.ASLEEP || prev == WatchActivity.ASLEEP) {
             runBlocking { output.enqueueActivities(store.activity.changes) }
         }
@@ -317,6 +343,7 @@ class IrnWindowWorker(context: Context, params: WorkerParameters) :
     override suspend fun doWork(): Result {
         if (!BackgroundMonitoring.canRun(applicationContext)) return Result.success()
         val settings = store.settings.value.normalized()
+        BackgroundMonitoring.syncSleepCollector(applicationContext, settings)
         if (!settings.rhythmActive && !settings.stressActive) return Result.success()
         // A measurement on screen (started on the watch or from the phone) has the sensors: a
         // window now would share its heart-rate tracker. The next window comes in 15 minutes.
