@@ -343,7 +343,13 @@ fun SettingsScreen(
                                 heartLimits.learning -> stringResource(R.string.settings_limits_learning, heartLimits.high, heartLimits.low)
                                 else -> stringResource(R.string.settings_limits_summary, heartLimits.restNormal, heartLimits.high, heartLimits.low, heartLimits.sleepLow, heartLimits.exerciseMax)
                             },
-                            vitalsLimits?.takeIf { monitor.spo2Monitoring }?.let { stringResource(R.string.settings_limits_spo2, it.spo2Low, it.spo2NightNormal) },
+                            vitalsLimits?.takeIf { monitor.spo2Monitoring }?.let {
+                                if (it.spo2NightConfidence >= 0.5) {
+                                    stringResource(R.string.settings_limits_spo2, it.spo2Low, it.spo2NightNormal)
+                                } else {
+                                    stringResource(R.string.settings_limits_spo2_learning, it.spo2Low)
+                                }
+                            },
                             vitalsLimits?.takeIf { monitor.skinTempMonitoring }?.let {
                                 val rise = if (monitor.temperatureFahrenheit) it.tempRise * 9.0 / 5.0 else it.tempRise
                                 val res = if (monitor.temperatureFahrenheit) R.string.settings_limits_temp_f else R.string.settings_limits_temp

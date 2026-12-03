@@ -18,7 +18,6 @@ import com.heartline.shared.stress.StressMonitor
 import com.heartline.shared.stress.StressSample
 import com.heartline.shared.vitals.VitalsBaseline
 import com.heartline.shared.vitals.VitalsHistory
-import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
 
@@ -37,25 +36,19 @@ object StressWindows {
     fun measure(samples: List<HrSample>): Pair<Double, Int>? = BackgroundWindow.hrv(samples)?.let { it.rmssdMs to it.bpm }
 
     /**
-     * What the window counts as: exercise (also for the hour after it, while HRV recovers), asleep
-     * (or the usual sleep hours when the watch can't tell), moving, or awake and still.
+     * What the window counts as: exercise (also for the hour after it, while HRV recovers), asleep,
+     * moving, or awake and still (never inferred from clock schedule).
      */
     fun contextAt(
         tsMs: Long,
-        settings: MonitorSettings,
+        @Suppress("UNUSED_PARAMETER") settings: MonitorSettings = MonitorSettings(),
         activityAt: (Long) -> HrContext?,
-        zone: ZoneId = ZoneId.systemDefault(),
-        hasActivity: Boolean = false,
+        @Suppress("UNUSED_PARAMETER") zone: ZoneId = ZoneId.systemDefault(),
+        @Suppress("UNUSED_PARAMETER") hasActivity: Boolean = false,
     ): HrContext {
         val minute = tsMs / MINUTE * MINUTE
         if ((0..60).any { activityAt(minute - it * MINUTE) == HrContext.EXERCISE }) return HrContext.EXERCISE
-        val now = activityAt(minute)
-        val local = Instant.ofEpochMilli(tsMs).atZone(zone)
-        return when {
-            now != null -> now
-            !hasActivity && settings.isUsualSleep(local.hour * 60 + local.minute) -> HrContext.SLEEP
-            else -> HrContext.REST
-        }
+        return activityAt(minute) ?: HrContext.REST
     }
 
     /**

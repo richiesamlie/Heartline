@@ -30,13 +30,11 @@ import com.heartline.wear.quick.WatchProfileStore
 import com.heartline.wear.ui.bp.BpMeasureViewModel
 import com.heartline.wear.ui.ecg.EcgMeasureViewModel
 import com.heartline.wear.ui.quick.QuickMeasureViewModel
-import com.heartline.wear.sensor.FakeQuickSource
 import com.heartline.wear.sensor.StressSource
 import com.heartline.wear.sensor.sdk.SdkBiaSource
 import com.heartline.wear.sensor.sdk.SdkSkinTempSource
 import com.heartline.wear.sensor.sdk.SdkSpo2Source
 import com.heartline.wear.sensor.sdk.readSkinConductance
-import com.heartline.wear.sensor.FakePpgSource
 import com.heartline.wear.sensor.PpgSource
 import com.heartline.wear.sensor.sdk.SdkPpgSource
 import com.heartline.wear.monitor.BackgroundHeart
@@ -44,15 +42,12 @@ import com.heartline.wear.monitor.BackgroundMonitoring
 import com.heartline.wear.monitor.WatchMonitorOutput
 import com.heartline.wear.monitor.WatchNotifier
 import com.heartline.wear.monitor.WatchSettingsStore
-import com.heartline.wear.sensor.FakeHrSource
 import com.heartline.wear.sensor.HrSource
 import com.heartline.wear.sensor.sdk.SdkHrSource
 import com.heartline.wear.ui.heart.HeartRateViewModel
 import com.heartline.wear.ui.remote.RemoteMeasureViewModel
 import com.heartline.wear.ui.settings.WatchSettingsViewModel
 import com.heartline.wear.sensor.EcgSource
-import com.heartline.wear.sensor.FakeEcgSource
-import com.heartline.wear.sensor.FakeSensorGateway
 import com.heartline.wear.sensor.SyncScheduler
 import com.heartline.wear.sensor.sdk.SdkEcgSource
 import com.heartline.wear.sync.SyncWorker
@@ -88,9 +83,7 @@ import org.koin.dsl.module
 
 val APP_SCOPE = named("appScope")
 
-val wearModule = wearModule()
-
-fun wearModule(useFakeSensors: Boolean = BuildConfig.USE_FAKE_SENSORS) = module {
+val wearModule = module {
     single(APP_SCOPE) {
         val handler = CoroutineExceptionHandler { _, e -> HLog.e("Heartline/App", "uncaught coroutine failure", e) }
         CoroutineScope(SupervisorJob() + Dispatchers.Default + handler)
@@ -118,14 +111,7 @@ fun wearModule(useFakeSensors: Boolean = BuildConfig.USE_FAKE_SENSORS) = module 
         val profile = get<WatchProfileStore>()
         BackgroundHeart(
             get<WatchMonitorOutput>(),
-            activity = { minuteStartMs ->
-                store.activityAt(minuteStartMs) ?: if (store.activity.changes.isEmpty()) {
-                    val local = java.time.Instant.ofEpochMilli(minuteStartMs).atZone(java.time.ZoneId.systemDefault())
-                    if (store.settings.value.isUsualSleep(local.hour * 60 + local.minute)) com.heartline.shared.hr.HrContext.SLEEP else null
-                } else {
-                    null
-                }
-            },
+            activity = store::activityAt,
             { profile.profile.value?.age() },
             { profile.profile.value?.calcSex },
             steps = store::stepsAt,
@@ -245,41 +231,27 @@ fun wearModule(useFakeSensors: Boolean = BuildConfig.USE_FAKE_SENSORS) = module 
             log = { HLog.i("Heartline/Link", it) },
         )
     }
-    if (useFakeSensors) {
-        // Debug builds use real sensors when the build flag is off; see BuildConfig.USE_FAKE_SENSORS.
-        single<SensorGateway> { FakeSensorGateway() }
-        single<HrSource> { FakeHrSource() }
-        single<EcgSource> { FakeEcgSource() }
-        single<PpgSource> { FakePpgSource() }
-        single { BpAuxSensors.NONE }
-    } else {
-        single {
-            SdkSensorGateway(
-                androidContext(),
-                heartRateInUse = { get<HrSource>().isActive },
-                measurementsBusy = { get<com.heartline.wear.remote.RemoteMeasureCoordinator>().busy },
-                backgroundBusy = { com.heartline.wear.monitor.BackgroundSensors.lock.isLocked },
-                isForeground = { AppForeground.resumed },
-            )
-        } bind SensorGateway::class
-        single<HrSource> { SdkHrSource(get()) }
-        single<EcgSource> { SdkEcgSource(get()) }
-        single<PpgSource> { SdkPpgSource(get()) }
-        single<BpAuxSensors> { SdkBpAuxSensors(get()) }
-    }
+    single {
+        SdkSensorGateway(
+            androidContext(),
+            heartRateInUse = { get<HrSource>().isActive },
+            measurementsBusy = { get<com.heartline.wear.remote.RemoteMeasureCoordinator>().busy },
+            backgroundBusy = { com.heartline.wear.monitor.BackgroundSensors.lock.isLocked },
+            isForeground = { AppForeground.resumed },
+        )
+    } bind SensorGateway::class
+    single<HrSource> { SdkHrSource(get()) }
+    single<EcgSource> { SdkEcgSource(get()) }
+    single<PpgSource> { SdkPpgSource(get()) }
+    single<BpAuxSensors> { SdkBpAuxSensors(get()) }
     single { SyncScheduler { SyncWorker.enqueue(androidContext()) } }
     single { WatchBpStore(androidContext()) }
     single { WatchProfileStore(androidContext()) }
     single { com.heartline.wear.tile.TileUpdates(androidContext(), get(), get(), get()) }
     single { com.heartline.wear.tile.TileDataLoader(androidContext(), get(), get(), get(), get()) }
     single {
-        val skinConductance: suspend () -> Float? =
-            if (useFakeSensors) {
-                suspend { null }
-            } else {
-                val gateway = get<SdkSensorGateway>()
-                suspend { gateway.readSkinConductance() }
-            }
+        val gateway = get<SdkSensorGateway>()
+        val skinConductance: suspend () -> Float? = suspend { gateway.readSkinConductance() }
         val hr = StressSource(
             get(),
             skinConductance = skinConductance,
@@ -309,12 +281,7 @@ fun wearModule(useFakeSensors: Boolean = BuildConfig.USE_FAKE_SENSORS) = module 
             },
             hrvUnreadable = { get<WatchSettingsStore>().settings.value.normalized().health.hrvUnreadable },
         )
-        if (useFakeSensors) {
-            QuickSources(FakeQuickSource.all() + hr)
-        } else {
-            val gateway = get<SdkSensorGateway>()
-            QuickSources(listOf(SdkSpo2Source(gateway), SdkSkinTempSource(gateway), SdkBiaSource(gateway), hr))
-        }
+        QuickSources(listOf(SdkSpo2Source(gateway), SdkSkinTempSource(gateway), SdkBiaSource(gateway), hr))
     }
     single { com.heartline.wear.data.LauncherPrefs(androidContext()) }
     viewModel { LauncherViewModel(get(), get(), get(), get(), get()) }
@@ -336,7 +303,13 @@ fun wearModule(useFakeSensors: Boolean = BuildConfig.USE_FAKE_SENSORS) = module 
         }
     }
     viewModel { HistoryViewModel(get()) }
-    viewModel { com.heartline.wear.ui.sleep.WatchSleepViewModel(get()) }
+    viewModel {
+        val ctx = androidContext()
+        com.heartline.wear.ui.sleep.WatchSleepViewModel(
+            store = get(),
+            hasActivityPermission = { BackgroundMonitoring.hasActivityPermission(ctx) },
+        )
+    }
     viewModel { HeartRateViewModel(get()) }
     viewModel { com.heartline.wear.ui.heart.HeartRateCheckViewModel(get(), get(), get(), coordinator = get()) }
     viewModel {

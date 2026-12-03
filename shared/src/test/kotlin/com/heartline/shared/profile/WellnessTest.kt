@@ -23,12 +23,12 @@ import org.junit.Test
 class WellnessTest {
     @Test
     fun stressFallsWithHigherHrv() {
-        val tense = StressIndex.score(12.0)
-        val calm = StressIndex.score(90.0)
+        val tense = StressIndex.score(12.0)!!
+        val calm = StressIndex.score(90.0)!!
         assertEquals(100, tense)
         assertEquals(0, calm)
-        assertEquals(StressLevel.MEDIUM, StressIndex.level(StressIndex.score(35.0)))
-        assertTrue(StressIndex.score(35.0, skinConductanceMicroSiemens = 9f) > StressIndex.score(35.0))
+        assertEquals(StressLevel.MEDIUM, StressIndex.level(StressIndex.score(35.0)!!))
+        assertTrue(StressIndex.score(35.0, skinConductanceMicroSiemens = 9f)!! > StressIndex.score(35.0)!!)
     }
 
     @Test

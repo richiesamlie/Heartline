@@ -2,7 +2,7 @@
 
 - **Device / Runtime:** `NVIDIA GeForce RTX 2060` (3389.3 s)
 - **Dataset & Features:** `Sleep-Accel` (31 subj / 31 nights) + `bidsleep-dataset` (47 subj / 253 nights) = **78 subjects, 284 nights** (242,687 4-class 30 s epochs, 96 device-invariant features)
-- **ONNX Ensemble Artifact (`D:\heartline-sleep-work\models\sleep_staging_tcn_bigru.onnx`):** `3.334 MB` (4 members), CPU latency `78.0 ms` (900 epochs / 7.5h night), ORT max diff `2.98e-07`.
+- **ONNX Ensemble Artifact (`sleep_staging_tcn_bigru.onnx`, bundled at `phone/src/main/assets/sleep/sleep_staging_tcn_bigru.onnx`):** `3.334 MB` (4 members), CPU latency `78.0 ms` (900 epochs / 7.5h night), ORT max diff `2.98e-07`.
 
 ## 1. 4-Class & Binary Sleep/Wake EBE Performance
 

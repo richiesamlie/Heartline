@@ -662,6 +662,7 @@
     <string name="settings_part_temp">皮肤温度</string>
     <string name="settings_part_temp_summary">睡眠时和白天都会测量；关注夜间变化</string>
     <string name="settings_limits_spo2">血氧：低于 %1$d%% 时重新检查 · 睡眠时平时为 %2$d%%</string>
+    <string name="settings_limits_spo2_learning">血氧：低于 %1$d%% 时重新检查</string>
     <string name="settings_limits_temp">温度：比平时夜间高 %1$s °C 时通知</string>
     <string name="heart_part_off_title">关闭心脏提醒？</string>
     <string name="heart_part_off_text">Heartline 将不再提醒你心率过高或过低、心律不齐，或静息心率的变化。全天心率仍会继续记录。</string>

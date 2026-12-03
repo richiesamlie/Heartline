@@ -18,7 +18,7 @@ Heartline is an open-source, local-first Android and Wear OS wellness companion 
 2. **Paired identity contract:** Wearable Data Layer discovery requires both APKs to share the same `applicationId` (`io.github.selin2005.heartline`) and the same signing certificate. Both apps advertise capabilities (`heartline_phone` and `heartline_watch` via `res/values/wear.xml`) and communicate exclusively over `/hl/v1/*` paths (`Protocol.VERSION = 1`).
 3. **Pure-Kotlin algorithmic core:** Signal filtering, ECG analysis, blood-pressure estimation, heart-rate/HRV tracking, stress scoring, vitals monitoring, postural-rise detection, and both sync state machines live in `:shared` with zero Android dependencies so they can run identically on phone, watch, and fast JVM unit tests.
 4. **Hard boundary isolation:** Architectural layering (data vs. UI, Samsung SDK containment, dependency injection, logging, and module isolation) is statically enforced in CI by [tools/ci/check-boundaries.py](../../tools/ci/check-boundaries.py).
-5. **Reproducible dev & offline evaluation:** `-Pheartline.fakeSensors=true` swaps `SdkSensorGateway` for `FakeSensorGateway` on the watch, `-Pheartline.demoData=true` seeds sample records on the phone, and `:shared` exposes `:shared:ecgEval` / `:shared:bpEval` CLI replay tasks alongside Python ML pipelines in `tools/ml/`.
+5. **Test-isolated dev & offline evaluation:** Fake sensor doubles (`FakeSensorGateway`, `Fake*Source`), `TestDemoData`, and synthetic waveform generators (`SyntheticEcg`, `SyntheticHr`, `SyntheticPpg`) live strictly in `test` / `testFixtures` and are blocked from `main` / APKs by CI and DEX denylists, while `:shared` exposes `:shared:ecgEval` / `:shared:bpEval` CLI replay tasks alongside Python ML pipelines in `tools/ml/`.
 
 ---
 
@@ -53,13 +53,13 @@ flowchart TB
 
 | Module | Type | Key Dependencies | Responsibilities |
 |---|---|---|---|
-| **`:shared`** | Kotlin/JVM (`Java 17`) | `kotlinx.serialization`, `kotlinx.coroutines` | Domain models (`Metric`, `RecordMeta`, `RecordSummary`), DSP (`Biquad`, `Decimate`, `PpgRepair`, `StreamingEcgFilter`), ECG Algorithm 4 + 4 JSON GBDTs, BP Algorithm 7 + `HybridBpModel`, background heart/IRN/stress/vitals/POTS/sleep monitors (`SleepAnalyzer`), `Protocol` + `WatchSyncEngine` / `PhoneSyncEngine` + `SyncMessageQueue` + `WaveCodec` (`HLW1`), `SegmentedLog`, `LogOffload`, `Redactor`, `Palette`, `Releases`, and `GitHubReleaseClient`. |
+| **`:shared`** | Kotlin/JVM (`Java 17`) | `kotlinx.serialization`, `kotlinx.coroutines` | Domain models (`Metric`, `RecordMeta`, `RecordSummary`), DSP (`Biquad`, `Decimate`, `PpgRepair`, `StreamingEcgFilter`), ECG Algorithm 4 + 4 JSON GBDTs, BP Algorithm 7 + `HybridBpModel`, background heart/IRN/stress/vitals/POTS/sleep monitors (`SleepAnalyzer`, `SleepEpoch`, `SleepMlFeatures`, `SleepMlModels`), `Protocol` + `WatchSyncEngine` / `PhoneSyncEngine` + `SyncMessageQueue` + `WaveCodec` (`HLW1`), `SegmentedLog`, `LogOffload`, `Redactor`, `Palette`, `Releases`, and `GitHubReleaseClient`. |
 | **`:logging`** | Android Library | `:shared` | `HLog` structured ring-buffer logger (20 MB watch / 150 MB phone budgets) with single-thread batched disk writes, logcat mirroring, uncaught-exception flush, and PII redaction (`Redactor`). |
 | **`:datalayer`** | Android Library | `:shared`, `:logging`, Play Services Wearable, `wear-remote-interactions` | `DataLayerTransport` (`SyncTransport` + `PeerDirectory`) wrapping `MessageClient`, `ChannelClient`, `CapabilityClient`, and `NodeClient` with `PeerBackoff`; `RemoteOpener` wrapping `RemoteActivityHelper` for cross-device `heartline://` deep links. |
 | **`:bubbles`** | Android Compose Library | `:shared`, Jetpack Compose | Animated `ParticleGlobe`, `ParticleGlobeOrb`, `ProgressDisplay`, and `Motion` visuals shared across phone and watch measurement/waiting screens. |
-| **`:wear`** | Wear OS Application | `:shared`, `:datalayer`, `:logging`, `:bubbles`, Samsung Health Sensor SDK 1.4.1 (`aar`), Health Services, Room, WorkManager, Koin, Wear Compose M3, Glance Wear | Watch UI (`HeartlineWearApp`), `SdkSensorGateway` / `FakeSensorGateway`, session runners (`EcgSessionRunner`, `BpSessionRunner`, `QuickSources`), `RemoteMeasureCoordinator`, background workers (`PassiveHeartRateService`, `IrnWindowWorker`, `VitalsWorker`, `StandTrigger` / `StandProbeWorker`), `WatchRecordStore` (`WatchDatabase` v3), `LauncherPrefs`, `SyncWorker` / `WatchSyncService`, 9 Wear tiles/cards, `HeartRateComplicationService`, and `WatchUpdater` (backed by `GitHubReleaseClient`). |
-| **`:phone`** | Android Application | `:shared`, `:datalayer`, `:logging`, `:bubbles`, ONNX Runtime (`1.23.2`), Room, DataStore, WorkManager, Koin, Compose M3, Glance AppWidget | Companion UI (`HeartlineApp`), `PhoneSyncService` + ingestion coordinators (`RecordIngestionCoordinator`, `HeartIngestionCoordinator`, `WatchLogInbox`), durable `RecordEnrichmentWorker`, on-device AI enrichment (`EcgSecondOpinion` with ECGFounder, `BpRefiner` with PaPaGei, serialized via `OnnxRuntimeLock` / `OnnxInferenceDispatcher`), `MeasureSessionManager`, `HeartlineDatabase` (v14, 12 tables) + `WaveStore`, PDF/CSV/AI exports (`EcgReportBuilder`, `PosturalReportBuilder`, `DataExporter`), 11 Glance home widgets, 3 Quick Settings tiles, and `Updater` (backed by `GitHubReleaseClient`). |
-| **`tools/`** | Python & Shell Tooling | Python 3.12, PyTorch/ONNX/NumPy (ML), `oxipng` (screenshots) | CI boundary/logging/license/commit/APK checks (`tools/ci/`), ML training/export/eval (`tools/ml/ecg-eval`, `ecg-ml`, `bp-ml`), screenshot synchronization (`tools/screenshots/`), replay (`tools/replay/`), and release automation (`tools/release/`). |
+| **`:wear`** | Wear OS Application | `:shared`, `:datalayer`, `:logging`, `:bubbles`, Samsung Health Sensor SDK 1.4.1 (`aar`), Health Services, Room, WorkManager, Koin, Wear Compose M3, Glance Wear | Watch UI (`HeartlineWearApp`, `WatchSleepScreen`), `SdkSensorGateway`, session runners (`EcgSessionRunner`, `BpSessionRunner`, `QuickSources`), `RemoteMeasureCoordinator`, background workers (`PassiveHeartRateService`, `SleepEpochCollector`, `IrnWindowWorker`, `VitalsWorker`, `StandTrigger` / `StandProbeWorker`), `WatchRecordStore` (`WatchDatabase` v3), `LauncherPrefs`, `SyncWorker` / `WatchSyncService`, 9 Wear tiles/cards, `HeartRateComplicationService`, and `WatchUpdater` (backed by `GitHubReleaseClient`). |
+| **`:phone`** | Android Application | `:shared`, `:datalayer`, `:logging`, `:bubbles`, ONNX Runtime (`1.23.2`), Room, DataStore, WorkManager, Koin, Compose M3, Glance AppWidget | Companion UI (`HeartlineApp`), `PhoneSyncService` + ingestion coordinators (`RecordIngestionCoordinator`, `HeartIngestionCoordinator`, `WatchLogInbox`), durable `RecordEnrichmentWorker`, on-device AI enrichment (`EcgSecondOpinion` with ECGFounder, `BpRefiner` with PaPaGei, `SleepMlEvaluator` + `OnnxSleepStager` with `sleep_staging_tcn_bigru.onnx` and shadow sleep GBDTs, serialized via `OnnxRuntimeLock` / `OnnxInferenceDispatcher`), `MeasureSessionManager`, `HeartlineDatabase` (v16, 15 tables) + `WaveStore`, PDF/CSV/AI exports (`EcgReportBuilder`, `PosturalReportBuilder`, `DataExporter`), 11 Glance home widgets, 3 Quick Settings tiles, and `Updater` (backed by `GitHubReleaseClient`). |
+| **`tools/`** | Python & Shell Tooling | Python 3.12, PyTorch/ONNX/NumPy (ML), `oxipng` (screenshots) | CI boundary/logging/license/commit/APK checks (`tools/ci/`), ML training/export/eval (`tools/ml/ecg-eval`, `ecg-ml`, `bp-ml`, `sleep-ml`), screenshot synchronization (`tools/screenshots/`), replay (`tools/replay/`), and release automation (`tools/release/`). |
 
 ---
 
@@ -101,7 +101,7 @@ sequenceDiagram
   participant SW as SyncWorker + WatchSyncEngine
   participant PE as PhoneSyncService + PhoneSyncEngine
   participant RIC as RecordIngestionCoordinator
-  participant DB as HeartlineDatabase (v14) + WaveStore
+  participant DB as HeartlineDatabase (v16) + WaveStore
   participant AI as RecordEnrichmentWorker (WorkManager)
 
   S->>Out: add(RecordMeta, wave?) → Room records + outbox/<id>.bin (HLW1)
@@ -136,12 +136,13 @@ flowchart LR
 
 ### 4.4 Background Monitoring, Vitals & Postural-Rise Pipeline
 
-All-day tracking combines low-power Android Health Services passive monitoring, scheduled WorkManager sensor windows, and a significant-motion trigger without holding a permanent foreground notification:
+All-day tracking combines low-power Android Health Services passive monitoring, hardware-batched accelerometer epochs, scheduled WorkManager sensor windows, and a significant-motion trigger without holding a permanent foreground notification:
 
 ```mermaid
 flowchart TD
   subgraph WatchBackground["Watch Background Schedulers (BackgroundMonitoring.kt)"]
     Passive["PassiveHeartRateService<br/>(Health Services PassiveListenerService)<br/>HR + Steps + Activity"] -->|"Passive samples"| BGH["BackgroundHeart<br/>(trends + irn HeartMonitor)"]
+    SleepCol["SleepEpochCollector<br/>(20 Hz FIFO accel + passive HR)<br/>30 s SleepEpoch"] --> Outbox
     IRN["IrnWindowWorker<br/>(WorkManager periodic + WindowAlarm)<br/>~75 s HEART_RATE_CONTINUOUS IBIs"] -->|"Rhythm + Stress"| BGH
     IRN -->|"Shared BackgroundSensors.lock"| StressWin["StressWindows.onWindow()"]
     Vitals["VitalsWorker<br/>(Periodic 15–30 min + retry)<br/>SpO₂ + Skin Temp"] --> Outbox["WatchRecordStore<br/>MessageEntity Queue<br/>(7d HR / 30d Alert TTL)"]
@@ -151,8 +152,9 @@ flowchart TD
   end
 
   Outbox -->|"SyncWorker → /hl/v1/hr/batch & /hl/v1/alert"| HIC["Phone HeartIngestionCoordinator"]
-  HIC --> HRRepo["HeartRepository (Room: hr_minutes,<br/>spo2_samples, skin_temp_samples, stress_samples,<br/>spo2_attempts, stand_probes, alerts)"]
+  HIC --> HRRepo["HeartRepository (Room: hr_minutes,<br/>spo2_samples, skin_temp_samples, stress_samples,<br/>spo2_attempts, stand_probes, activity_changes,<br/>sleep_epochs, sleep_stages, alerts)"]
   HIC --> PAE["PosturalAlertEvaluator"] --> Notif["PhoneNotifier"]
+  HIC --> SleepEval["SleepMlEvaluator<br/>(MS-TCN+BiGRU ONNX + shadow GBDTs)"] --> HRRepo
 ```
 
 ---
@@ -167,7 +169,7 @@ flowchart TD
   * `PPG_ON_DEMAND` (100 Hz green / IR / red PPG) + `AndroidImuRecorder` (accelerometer, gyroscope, rotation vector)
   * `HEART_RATE_CONTINUOUS` (1 Hz HR + beat-to-beat IBIs)
   * `SPO2_ON_DEMAND`, `SKIN_TEMPERATURE_ON_DEMAND`, `BIA_ON_DEMAND`, and `EDA_CONTINUOUS`
-* **`FakeSensorGateway` (`FakeSensorGateway.kt`):** Synthetic generator implementation wired by `WearModule` when built with `-Pheartline.fakeSensors=true`.
+* **`SdkSensorGateway` (`SdkSensorGateway.kt`):** Samsung Health Sensor SDK 1.4.1 implementation wired unconditionally by `WearModule` in app builds (`FakeSensorGateway` lives in `test` only).
 
 ### 5.2 ECG Pipeline (Watch Algorithm 4 + Phone Second Opinion)
 
@@ -178,6 +180,11 @@ flowchart TD
 
 1. **On the Watch (`:shared/bp/`):** Optional skin-temperature and 5 s EDA auxiliary check (`BpAuxSensors`) → quick PPG (100 Hz, 20–60 s) or precise ECG+PPG with arm-raise hydrostatic maneuver (500 Hz, 34 s) → motion gating (`ImuStreams`) → `PpgRepair` → `BpWindowSelector` (steadiest 20 s, or 45 s if irregular) → `PpgFeatures` v6 → `HemodynamicStateClassifier` (`STEADY` / `TRANSIENT` / `COMPENSATORY` / `IRREGULAR`) → multi-channel estimation (`BpEstimator` PWA green/IR, `WristBcg` / `PulseArrival` `TransitTimes`, `HydrostaticCalibration`) → GLS correlated-noise `BpFusion` + posture adjustment + `BpSafety`.
 2. **On the Phone (`phone/.../bp/BpRefiner.kt`):** Executed durably by `RecordEnrichmentWorker`; once enough steady cuff-validated readings exist (`BpValidationEntity`), `HybridBpModel` trains/evaluates leave-one-out MAE across `MorphologyEmbedder` and `PapageiEmbedder` (`papagei_s_int8.onnx`, 5.7 MB int8, lazy-loaded under `OnnxRuntimeLock` on `OnnxInferenceDispatcher`), reusing cached embeddings (`CachingEmbedder`) and cached trained models, and updates the stored `RecordSummary.BloodPressure` (recording `watchSystolic` / `watchDiastolic` and `algorithm = maxOf(watchAlgorithm, 4)`) when the personal model improves accuracy.
+
+### 5.4 Sleep Tracking & Track 2 Staging Pipeline
+
+1. **On the Watch (`wear/.../monitor/`):** `PassiveHeartRateService` logs Health Services `ActivityChange` transitions (`ASLEEP` / `PASSIVE` / `EXERCISE`) and flushes sleep boundaries immediately, while `SleepEpochCollector` batches 20 Hz accelerometer and passive HR into 30-second `SleepEpoch` summaries (`SleepEpochAccumulator` in `:shared`) whenever worn, piggybacking completed epochs onto `HrBatch.sleepEpochs` without extra wakeups or Bluetooth sessions.
+2. **On the Phone (`phone/.../sleep/SleepMlEvaluator.kt`):** `SleepAnalyzer` (`:shared`) segments v1 sleep bouts, naps, awakenings, circular bedtime/wake baselines, Sleep Regularity Index (`SRI`), and overnight vitals. After a completed main sleep bout clears a 10-minute grace window with `>= 60` epochs and `>= 50%` motion & HR coverage, `SleepMlEvaluator` extracts 96 causal features (`SleepMlFeatures`) and runs `OnnxSleepStager` (`sleep/sleep_staging_tcn_bigru.onnx`, 3.4 MB ONNX ensemble, serialized under `OnnxRuntimeLock` on `OnnxInferenceDispatcher`) to persist 4-class stage probabilities (`sleep_stages`), while logging shadow sleep/wake GBDT predictions (`overnight_motion_hr_gbdt.json`, `freeliving_motion_gbdt.json`) for real-device validation.
 
 ---
 
@@ -190,7 +197,7 @@ flowchart TD
 | **Watch (`:wear`)** | `WatchDatabase` | Room v3 (`records`, `messages` with indices) | Pending + recent measurement metadata (pruned to newest 300 delivered); outbound `HrBatch` (7-day TTL) & `HealthAlert` (30-day TTL). |
 | **Watch (`:wear`)** | Files (`filesDir`) | Binary `HLW1` (`outbox/`), gzip `HLBP` (`bp-sessions/`), gzip `SegmentedLog` (`logs/`, `raw/`) | Unacknowledged waveforms (deleted on ack); raw BP sessions (64 MB cap); `HLog` (20 MB budget) + `RawCapture` offloaded to phone. |
 | **Watch (`:wear`)** | SharedPreferences / stores | `WatchSettingsStore`, `WatchBpStore`, `WatchProfileStore`, `WatchLinkStore`, `PeerBackoff`, `LauncherPrefs` (`wear/data/`) | Synced `MonitorSettings`, active `BpCalibration`, `UserProfile`, `PhoneStatus`, Data Layer backoff timers, and launcher/tile state. |
-| **Phone (`:phone`)** | `HeartlineDatabase` | Room v15 (**13 tables**) | `records`, `deleted_records` (tombstones), `hr_minutes`, `alerts`, `spo2_samples`, `skin_temp_samples`, `stress_samples`, `bp_calibrations`, `bp_validations`, `spo2_attempts`, `stand_probes`, `rise_symptoms`, `activity_changes`. |
+| **Phone (`:phone`)** | `HeartlineDatabase` | Room v16 (**15 tables**) | `records`, `deleted_records` (tombstones), `hr_minutes`, `alerts`, `spo2_samples`, `skin_temp_samples`, `stress_samples`, `bp_calibrations`, `bp_validations`, `spo2_attempts`, `stand_probes`, `rise_symptoms`, `activity_changes`, `sleep_epochs`, `sleep_stages`. |
 | **Phone (`:phone`)** | Files (`filesDir`) | `WaveStore` (`waves/*.bin`), `bp-sessions/*.hlbp`, `watch-logs/` (300 MB), `logs/` (150 MB), `updates/` | Decoded/raw measurement waveforms (`HLW1`), archived raw BP logs, offloaded watch logs, phone `HLog`, and SHA-256 verified update APKs. |
 | **Phone (`:phone`)** | Preferences DataStore | `SettingsRepository`, `ProfileRepository`, `UpdateRepository`, `QuickTilePrefs` | Monitoring settings (phone is source of truth), user profile, AI share consent, update track (`stable`/`beta`/`dev`), and Quick Tile metric choice. |
 

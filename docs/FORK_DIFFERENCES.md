@@ -15,7 +15,7 @@ In software, a **fork** is an independent copy of a project that starts from the
 This fork (`richiesamlie/Heartline`) is built on top of the original **[Heartline](https://github.com/selin2005/heartline)** created by **Selin** and upstream contributors, to whom all credit goes for creating the app and its core science.
 
 - **Where this fork split from the original:** Version `0.0.2.282-beta.1` (commit `e5dc83b`, October 25, 2026)
-- **What this document covers:** All **34 updates** made in this fork from November 12 through November 25, 2026 (through commit `64cccd2`, automatic development release base `0.0.2.286`, spanning **494 changed files** across watch, phone, shared health math, AI models, and build checks).
+- **What this document covers:** All **68 commits** made in this fork from November 12 through December 3, 2026 (through commit `98e7464`, automatic development release base `0.0.2.290`, spanning **601 changed files** across watch, phone, shared health math, AI models, sleep tracking, and build checks).
 
 You do **not** need to be a programmer or technician to read this guide. Every section starts in plain, everyday language explaining **what changed** and **what you will actually notice** on your watch and phone. Whenever there is deeper math or code detail, it is tucked neatly inside an optional **"Behind the scenes"** dropdown so you can skip it or open it whenever you want.
 
@@ -29,28 +29,30 @@ You do **not** need to be a programmer or technician to read this guide. Every s
 - [3. ECG Recordings & Phone AI "Second Opinion"](#3-ecg-recordings--phone-ai-second-opinion)
 - [4. All-Day Heart Monitoring, Irregular Rhythm & "After Getting Up"](#4-all-day-heart-monitoring-irregular-rhythm--after-getting-up)
 - [5. Stress, Blood Oxygen (SpO₂), Skin Temperature & Body Composition](#5-stress-blood-oxygen-spo-skin-temperature--body-composition)
-- [6. Watch Battery Life & Smoother Performance](#6-watch-battery-life--smoother-performance)
-- [7. Watch ↔ Phone Sync & Remote Measurements](#7-watch--phone-sync--remote-measurements)
-- [8. Privacy, Security & Language Polish](#8-privacy-security--language-polish)
-- [9. Behind the Scenes: Architecture, Quality Checks & Windows Support](#9-behind-the-scenes-architecture-quality-checks--windows-support)
-- [10. What Stayed the Same](#10-what-stayed-the-same)
-- [11. Plain-English Glossary](#11-plain-english-glossary)
+- [6. Automatic Sleep Tracking & On-Device Sleep Stages](#6-automatic-sleep-tracking--on-device-sleep-stages)
+- [7. Watch Battery Life & Smoother Performance](#7-watch-battery-life--smoother-performance)
+- [8. Watch ↔ Phone Sync & Remote Measurements](#8-watch--phone-sync--remote-measurements)
+- [9. Privacy, Security & Language Polish](#9-privacy-security--language-polish)
+- [10. Behind the Scenes: Architecture, Quality Checks & Windows Support](#10-behind-the-scenes-architecture-quality-checks--windows-support)
+- [11. What Stayed the Same](#11-what-stayed-the-same)
+- [12. Plain-English Glossary](#12-plain-english-glossary)
 
 ---
 
 ## At a Glance: Original vs. This Fork
 
-| Area | Original Heartline (`0.0.2.282-beta.1`) | This Fork (`0.0.2.286` dev base) |
+| Area | Original Heartline (`0.0.2.282-beta.1`) | This Fork (`0.0.2.290` dev base) |
 |---|---|---|
 | **Watch App Updates** | Updated via phone / `adb`; no standalone watch self-updater | **Watch can check, download, and install its own updates** directly from GitHub Releases (with Stable / Beta / Dev channels) |
 | **Where Builds Come From** | Points to `selin2005/heartline`; builds Google Play `.aab` bundles too | Points to **`richiesamlie/Heartline`**, distributes via **GitHub Releases only** (Play bundles off by default), and publishes automatic **Dev** builds on every `main` update |
-| **Blood Pressure (BP)** | Algorithm **6.6**; channels fused independently; personal phone model blocked for Alg. 6 watches | Algorithm **7**; calmer wrist wave priors, smarter correlated-sensor math, strict contact timeouts, **fixed & upgraded personal phone AI**, stricter safety confirmations |
+| **Blood Pressure (BP)** | Algorithm **6.6**; channels fused independently; personal phone model blocked for Alg. 6 watches | Algorithm **7**; calmer wrist wave priors, smarter correlated-sensor math, strict contact timeouts, **fixed & upgraded personal phone AI**, stricter safety confirmations, fixed calibration race & post-recording `LOST` timeout |
 | **ECG & Phone AI** | Algorithm 4 watch models + ECGFounder phone second opinion | **All 4 watch models & phone AI retrained** without voltage/length shortcuts, polarity mismatch fixed, no poor-rhythm short-circuit on clean waves, **89%** pooled AFib sensitivity with **0%** false alarms on noise tests |
 | **Background Heart & Irregular Rhythm** | Irregular rhythm **Rule 2**; some overlapping batches or brief wakeups could distort windows | Irregular rhythm **Rule 3** (ignores isolated missed beats & patterned extra-beat clusters), cleaner batch merging, **14-day** baseline window during pregnancy |
 | **After Getting Up (Postural Rise)** | Excluded `≥ 100` steps/min; used fixed window checks | Groups adjacent step bursts, excludes brisk walking (`≥ 85` or sustained `≥ 60` steps/min), requires `≥ 5 min` true rest first, respects quiet hours |
 | **Stress, SpO₂, Temp & Body Comp** | Low-HRV users could get stuck never learning a baseline; failed SpO₂ tries weren't retried | **Fixed stress learning deadlock**, added beta-blocker / rate-lowering medicine weighting, retries noisy SpO₂ tries, fixes Fahrenheit temp deltas, adds strict sensor sanity ranges |
+| **Sleep Tracking & Stages** | No dedicated sleep tracking screen or stage estimation | **Automatic sleep, naps, regularity (SRI), overnight vitals, watch Sleep screen, and on-device phone Wake/Light/Deep/REM estimates** |
 | **Watch Battery Life** | Checked logs every 2 s even when idle; kept live HR running in ambient mode | **On-demand log saving**, pauses live HR in ambient mode, tighter sensor & wake-lock holds, and **PowerGuard** throttles optional work below 15% battery or in Power Saver |
-| **Watch ↔ Phone Sync** | Remote phone measurements could stall at **99%**; service binding had permission friction | **Fixed 99% remote stall**, fixed Play Services binding, handshakes no longer wait behind file uploads, **WorkManager** runs phone AI durably even if you close the app |
+| **Watch ↔ Phone Sync** | Remote phone measurements could stall at **99%**; service binding had permission friction | **Fixed 99% remote stall**, fixed Play Services binding, handshakes & `RemoteOpener` no longer stall, >64 KB transfers use `ChannelClient`, **WorkManager** runs phone AI durably even if you close the app |
 | **Privacy & Security** | Zero cloud servers; basic diagnostic redaction | Explicitly blocks Android 12+ cloud backup & device transfer, enforces HTTPS-only downloads, hides health numbers on lock screen, redacts CJK names in logs |
 | **Code Health & Windows Dev** | Room migration and screenshot tests failed on Windows | Enforced module boundaries in CI, illustrated architecture docs, and fixed Windows test/APK-verification issues |
 
@@ -66,16 +68,17 @@ You do **not** need to be a programmer or technician to read this guide. Every s
 ### Fork-Specific Releases & Automatic Dev Builds
 - **Separate release home:** Update checks, "What's new" links, and issue links inside the app now point to **`richiesamlie/Heartline`** instead of the original repository.
 - **GitHub Releases only:** This fork distributes exclusively through **GitHub Releases**. Building Google Play Store `.aab` bundles is turned off by default (`play_bundles: false`) so releases focus on direct APK installs.
-- **Fresh Development builds:** Whenever improvements land on the `main` branch, an automated GitHub workflow builds fresh phone and watch APKs, generates `SHA256SUMS` checksum files, and publishes a development pre-release (progressing through `0.0.2.283`, `0.0.2.284`, `0.0.2.285`, and `0.0.2.286`). The README's "dev" badge was also fixed so it sorts by date and always points to the newest development tag.
+- **Fresh Development builds:** Whenever improvements land on the `main` branch, an automated GitHub workflow builds fresh phone and watch APKs, generates `SHA256SUMS` checksum files, and publishes a development pre-release (progressing through `0.0.2.283` up to the `0.0.2.290` dev base). The README's "dev" badge was also fixed so it sorts by date and always points to the newest development tag.
 
 ### Safer Download Verification
 - Both phone and watch now share a single hardened download client (`GitHubReleaseClient`) that restricts downloads and redirects strictly to **HTTPS GitHub hosts**, checks file sizes and `SHA-256` hashes, and validates package identity before installing.
+- **Hardened phone installer:** `Updater.download` now moves all file I/O onto `Dispatchers.IO`, and `Updater.install` cleanly abandons failed `PackageInstaller` sessions instead of leaving stale sessions behind.
 
 <details>
 <summary>Behind the scenes: updater & release workflow details</summary>
 
 - Watch self-updater implemented in `wear/src/main/kotlin/com/heartline/wear/update/WatchUpdater.kt` using Android `PackageInstaller`, backed by shared `GitHubReleaseClient` in `:shared`.
-- `.github/workflows/release-main.yml` publishes automatic dev pre-releases with `--min-base` progression (`0.0.2.283` → `0.0.2.286`), falling back to `keystore/debug.keystore` if release signing secrets are unset.
+- `.github/workflows/release-main.yml` publishes automatic dev pre-releases with `--min-base` progression (`0.0.2.283` → `0.0.2.290`), falling back to `keystore/debug.keystore` if release signing secrets are unset.
 - Deprecated Java `URL` constructors in `GitHubReleaseClient` and `UpdateTest` were replaced with `URI` conversions to eliminate Java 21 deprecation warnings.
 - See [Releasing documentation](RELEASING.md) for full channel and signing rules.
 
@@ -242,7 +245,31 @@ Heartline watches for sharp, repeated heart-rate jumps when you stand up from re
 
 ---
 
-## 6. Watch Battery Life & Smoother Performance
+## 6. Automatic Sleep Tracking & On-Device Sleep Stages
+
+Heartline now tracks sleep automatically on both your watch and phone—no nightly manual "start sleep" button required.
+
+### Sleep Duration, Naps, Regularity & Overnight Vitals
+- **Automatic sleep & naps:** Uses the watch's Health Services passive activity transitions (`ASLEEP` / `PASSIVE`) to group consolidated main sleep bouts and shorter daytime naps (`≥ 20 minutes`), counting awakenings (`> 5 minutes`) and Sleep Maintenance Efficiency ("asleep share" `TST / SPT`), with historical fallback to `SLEEP` heart-rate minutes when exact transitions aren't available.
+- **Overnight physiology:** Each night's main sleep pairs with overnight heart rate (plus dipping % compared against your daytime resting median), HRV (`RMSSD`), SpO₂, and skin temperature deltas compared strictly against prior nights (never diluting a fever against itself).
+- **Circular baselines & Sleep Regularity Index (SRI):** Bedtime and wake schedules use circular clock math (handling midnight crossovers and shift schedules cleanly) alongside a 0–100 **SRI** score and 7-night wellness insights, plus CSV, AI-share, and watch summary views.
+
+### On-Device Phone Sleep Stage Estimates (Wake, Light, Deep, REM)
+- **Low-power 24h watch collector:** `SleepEpochCollector` batches 20 Hz accelerometer and passive heart rate into 30-second motion/HR summaries using a 10-minute non-wakeup hardware FIFO (`maxReportLatencyUs = 600 s`), automatically disarming on the charger, during workouts, in Power Saver / low battery, or when off-wrist, and piggybacking onto regular `HrBatch` syncs with zero extra Bluetooth wakeups.
+- **Local ONNX hypnogram on the phone:** After a completed main sleep bout clears a 10-minute grace window with sufficient motion and HR coverage, the phone runs a 4-member MS-TCN + BiGRU ONNX ensemble (`sleep_staging_tcn_bigru.onnx`) to estimate Wake, Light, Deep, and REM stages and display a hypnogram card on the Sleep screen—while shadow sleep/wake GBDT models log diagnostic comparisons for ongoing real-watch validation.
+
+<details>
+<summary>Behind the scenes: Sleep tracking & Track 2 ML files</summary>
+
+- **Shared core:** `shared/.../sleep/Sleep.kt` (`SleepAnalyzer`, circular stats, SRI), `SleepEpoch.kt` (`SleepEpochAccumulator`), `SleepMlFeatures.kt` (96 staging features), `SleepMlModels.kt` (`SleepStage`, `SleepWakeClassifier`), verified against Python fixtures in `SleepMlParityTest`.
+- **Watch & phone:** `wear/.../monitor/SleepEpochCollector.kt`, `WatchSleepScreen.kt`, `phone/.../sleep/OnnxSleepStager.kt`, `SleepMlEvaluator.kt`, `HeartlineDatabase` v16 (`activity_changes`, `sleep_epochs`, `sleep_stages`), and `PhoneLogExporter` (`sleep/sleep_epochs.csv`, `sleep/sleep_stages.csv`).
+- See [Sleep Tracking](algorithms/SLEEP_TRACKING.md) and [`tools/ml/sleep-ml/`](../tools/ml/sleep-ml/README.md).
+
+</details>
+
+---
+
+## 7. Watch Battery Life & Smoother Performance
 
 A major focus of this fork is making the Galaxy Watch last longer between charges without sacrificing monitoring accuracy:
 
@@ -264,32 +291,33 @@ A major focus of this fork is making the Galaxy Watch last longer between charge
 
 ---
 
-## 7. Watch ↔ Phone Sync & Remote Measurements
+## 8. Watch ↔ Phone Sync & Remote Measurements
 
-### Fixed Remote Measurements Getting Stuck at 99%
-If you tapped **"Measure"** on your phone app, a home-screen widget, or a Quick Settings tile to start a measurement on your watch:
-- **Before:** When the measurement finished, the final result could get stuck behind routine background sync retry timers—leaving your phone screen hanging at **99%**.
+### Fixed Remote Measurements Getting Stuck at 99% & Calibration Races
+If you tapped **"Measure"** on your phone app, a home-screen widget, or a Quick Settings tile to start a measurement or BP calibration on your watch:
+- **Before:** When a measurement finished, the final result could get stuck behind routine background sync retry timers—leaving your phone screen hanging at **99%**—or slow `.hlbp` session writes after BP recording could trip the phone's 15-second `LOST` watchdog. Phone-initiated BP calibration could also trigger a dual-launch `BUSY` race, and `RemoteActivityHelper` could stall opening watch screens.
 - **In this fork:**
   - Interactive progress updates, cancels, and final `MeasureResult` messages now use an **immediate priority lane** (`sendImmediate`) that bypasses routine retry backoff (while still saving a backup copy in the watch outbox so nothing can ever be lost).
   - Cancelling an operation (`CancellationException`) no longer tricks the sync engine into thinking the watch disconnected and triggering a backoff wait.
-  - Background `SyncWorker` jobs coalesce cleanly instead of cancelling each other mid-transfer, and wait for the phone's `RECORD_ACK` confirmation before retrying.
-  - Late watch screen launches for already-cancelled sessions are ignored, and the phone runs a stale-session watchdog so stuck screens clean up gracefully.
+  - Background `SyncWorker` jobs coalesce cleanly instead of cancelling each other mid-transfer, deduplicate `measure/result` replays, and wait for the phone's `RECORD_ACK` confirmation before retrying.
+  - Buffered `BpSessionLog` gzip I/O, added a post-recording heartbeat and immediate `sync.schedule()` in `BpSessionRunner`, and suppressed throwaway `RawCapture` duplication during BP sessions so BP saves never trip the `LOST` watchdog.
+  - Coordinated phone-initiated BP calibration via `captureId` and `Features.REMOTE_CALIBRATION`, added an 8-second timeout and `/hl/v1/open` Data Layer fallback to `RemoteOpener`, and guarded `LogOffload` against deleting active log files during exports.
 
 ### Reliable Bluetooth/Data Layer Binding & Faster Handshakes
 - **Fixed Google Play Services binding:** Removed a restrictive `BIND_LISTENER` permission attribute on `PhoneSyncService` and `WatchSyncService` that could prevent Google Play Services from binding and delivering watch–phone messages on some devices.
-- **Handshakes never wait behind large files:** Narrowed internal locks and restored immediate `REPLACE` scheduling where appropriate so `HELLO` status checks and live measurement updates never stall behind large waveform or log file uploads.
+- **Handshakes never wait behind large files:** Narrowed internal locks, reset `PeerBackoff` on `CAPABILITY_CHANGED`, serialized `WatchSyncService` channel handling, and promoted BP calibration and `> 64 KB` outbox messages to `ChannelClient` streams so `HELLO` status checks and live measurement updates never stall behind large waveform or log file uploads.
 - **Clock-jump & restart safe:** Peer retry backoffs are saved across watch restarts and handle device clock changes safely, while queued messages keep strict first-in, first-out (FIFO) order.
 
 ### Durable Background Phone AI & Safer Storage
 - **Phone AI survives closing the app:** Previously, phone-side AI work (refining BP or running ECGFounder second opinion) happened in transient tasks. Now it runs through Android **WorkManager** (`RecordEnrichmentWorker`) with serialized ONNX Runtime access (`OnnxRuntimeLock`), so even if you swipe the app closed right after syncing, the AI finishes reliably.
 - **No memory spikes during sync:** Large waveforms and diagnostic logs stream in chunks instead of loading everything into memory at once.
-- **Upgraded databases with deletion memory:** Both databases were upgraded with performance indices—`WatchDatabase` (`v2 → v3`) and `HeartlineDatabase` (`v13 → v14`), which adds a `deleted_records` table ("tombstones") so records you delete don't accidentally reappear during retries.
+- **Upgraded databases with deletion memory & sleep storage:** Both databases were upgraded with performance indices—`WatchDatabase` (`v2 → v3`) and `HeartlineDatabase` (`v13 → v16`), adding `deleted_records` tombstones plus `activity_changes`, `sleep_epochs`, and `sleep_stages` for automatic sleep tracking.
 
 <details>
 <summary>Behind the scenes: Sync protocol & database changes</summary>
 
-- `datalayer/.../DataLayerTransport.kt`: `sendImmediate`, `CancellationException` propagation, persisted `PeerBackoff`.
-- `shared/.../sync/`: `Protocol.isSafeId`, bounded `WaveCodec` (`HLW1`) and `BpSessionLog` (`HLBP`), `PhoneSyncSender` split from `PhoneSyncEngine`, `SyncMessageQueue` FIFO ordering.
+- `datalayer/.../DataLayerTransport.kt` & `RemoteOpener.kt`: `sendImmediate`, `CancellationException` propagation, persisted `PeerBackoff`, 8 s launch timeout, and `/hl/v1/open` fallback.
+- `shared/.../sync/`: `Protocol.isSafeId`, bounded `WaveCodec` (`HLW1`) and buffered `BpSessionLog` (`HLBP`), `PhoneSyncSender` split from `PhoneSyncEngine`, `SyncMessageQueue` FIFO ordering, and `Features.REMOTE_CALIBRATION`.
 - `phone/.../ml/`: `RecordEnrichmentWorker`, `OnnxSupport` (`OnnxRuntimeLock`, `OnnxInferenceDispatcher`, atomic `extractModelAsset`).
 - See [System Architecture](architecture/ARCHITECTURE.md) and [Sync Protocol](architecture/PROTOCOL.md).
 
@@ -297,18 +325,18 @@ If you tapped **"Measure"** on your phone app, a home-screen widget, or a Quick 
 
 ---
 
-## 8. Privacy, Security & Language Polish
+## 9. Privacy, Security & Language Polish
 
 - **Explicitly blocks Android 12+ cloud backups & device transfers:** Added `data_extraction_rules.xml` on the phone to explicitly exclude all Heartline databases, waveform files, logs, and preferences from Android Auto Backup and cable/wireless phone-to-phone transfers—keeping your health data strictly on the devices you recorded it on.
 - **HTTPS-only network rule:** Added `network_security_config.xml` forbidding any unencrypted HTTP traffic (`cleartextTrafficPermitted="false"`).
 - **Private lock-screen notifications:** Health notifications default to private visibility on the lock screen so sensitive readings aren't displayed publicly before you unlock your phone.
 - **CJK name redaction & safer exports:** Diagnostic log redaction (`Redactor`) now strips Chinese/Japanese/Korean (CJK) names alongside Latin names, diagnostic CSVs keep strict formatting regardless of phone language/locale (`Locale.US` numeric formatting), and strict path-ID validation prevents malformed filenames (`Protocol.isSafeId`).
-- **Release build safety locks:** Simulated sensor (`fakeSensors`) and demo data (`demoData`) developer flags are locked out in release builds so real users can never accidentally see simulated numbers.
+- **No synthetic or demo data in app builds:** Simulated sensor (`fakeSensors`) and demo data (`demoData`) build flags and main-source generators are removed completely, with CI boundary checks and release APK DEX denylists preventing any test/fake/demo/synthetic classes from entering app artifacts.
 - **Language & wording updates:** Improved Simplified Chinese (`zh-rCN`) translations across watch and phone, polished wellness-only copy (no diagnostic phrasing), and enriched "Share with AI" and report summaries.
 
 ---
 
-## 9. Behind the Scenes: Architecture, Quality Checks & Windows Support
+## 10. Behind the Scenes: Architecture, Quality Checks & Windows Support
 
 Even if you never open a single line of code, these structural upgrades matter because they **prevent accidental bugs** when new features are added and make every build safer:
 
@@ -328,7 +356,7 @@ Even if you never open a single line of code, these structural upgrades matter b
 
 ---
 
-## 10. What Stayed the Same
+## 11. What Stayed the Same
 
 Despite all the upgrades under the hood, Heartline's core identity and promises remain unchanged:
 - **Free & Open Source:** Still licensed under **AGPL-3.0** with full attribution to Selin and upstream Heartline contributors (see [README](../README.md) and [CHANGELOG](../CHANGELOG.md)).
@@ -338,7 +366,7 @@ Despite all the upgrades under the hood, Heartline's core identity and promises 
 
 ---
 
-## 11. Plain-English Glossary
+## 12. Plain-English Glossary
 
 | Term | Plain-English Meaning |
 |---|---|
@@ -354,10 +382,11 @@ Despite all the upgrades under the hood, Heartline's core identity and promises 
 | **SpO₂** | An optical estimate of blood oxygen saturation (percentage of oxygen-carrying hemoglobin). |
 | **Calibration & Baseline** | Comparing watch readings against your own upper-arm BP cuff (calibration) or your own multi-week usual resting levels (baseline) so the app adapts to *your* body. |
 | **Prior** | A starting population "best guess" used by the math before you add enough personal measurements of your own. |
-| **Second Opinion AI** | Large neural-network models running locally on your phone (**ECGFounder** for ECG, **PaPaGei-S** for BP) that double-check watch recordings without sending data to the internet. |
+| **Second Opinion AI** | Large neural-network models running locally on your phone (**ECGFounder** for ECG, **PaPaGei-S** for BP, and **MS-TCN + BiGRU** for sleep stages) that double-check watch recordings without sending data to the internet. |
+| **SRI (Sleep Regularity Index)** | A 0–100 score measuring how consistently you are asleep or awake at the same clock times across consecutive 24-hour days. |
 | **Outbox / Sync / Backoff** | The watch's safe local waiting folder (*outbox*) that holds measurements until Bluetooth transfers them (*sync*) to your phone, pausing briefly between retries (*backoff*) if the phone is out of reach. |
 | **CI (Automated Checks)** | Automated tests and safety verifiers that run on GitHub every time code changes, ensuring builds, algorithms, and privacy rules don't break. |
 
 ---
 
-*Related reading: [README](../README.md) · [Full Changelog](../CHANGELOG.md) · [System Architecture](architecture/ARCHITECTURE.md) · [BP Algorithm](algorithms/BP_ALGORITHM.md) · [ECG Algorithm](algorithms/ECG_ALGORITHM.md) · [Heart Monitoring](algorithms/HEART_MONITORING.md) · [Postural Rise](algorithms/POSTURAL_RISE.md) · [Stress Monitoring](algorithms/STRESS_MONITORING.md) · [Vitals Monitoring](algorithms/VITALS_MONITORING.md)*
+*Related reading: [README](../README.md) · [Full Changelog](../CHANGELOG.md) · [System Architecture](architecture/ARCHITECTURE.md) · [BP Algorithm](algorithms/BP_ALGORITHM.md) · [ECG Algorithm](algorithms/ECG_ALGORITHM.md) · [Heart Monitoring](algorithms/HEART_MONITORING.md) · [Postural Rise](algorithms/POSTURAL_RISE.md) · [Sleep Tracking](algorithms/SLEEP_TRACKING.md) · [Stress Monitoring](algorithms/STRESS_MONITORING.md) · [Vitals Monitoring](algorithms/VITALS_MONITORING.md)*

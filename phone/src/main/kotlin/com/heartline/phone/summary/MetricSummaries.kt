@@ -184,9 +184,11 @@ object BackgroundVitals {
         val lastNight = history.days.firstOrNull { it.day == today }?.let { Histogram(it.spo2Night) }?.takeIf { it.count > 0 }
         val computed = VitalsBaseline.limits(history, today, limits?.sensitivity ?: AlertSensitivity.STANDARD, null)
         val l = limits ?: computed
+        val dayConfidence = maxOf(l.spo2DayConfidence, computed.spo2DayConfidence)
+        val nightConfidence = maxOf(l.spo2NightConfidence, computed.spo2NightConfidence)
         return BackgroundVitalsSummary(
-            usualDay = l.spo2DayNormal.toFloat(),
-            usualNight = l.spo2NightNormal.toFloat(),
+            usualDay = l.spo2DayNormal.toFloat().takeIf { dayConfidence >= 0.5 },
+            usualNight = l.spo2NightNormal.toFloat().takeIf { nightConfidence >= 0.5 },
             lastNight = lastNight?.median()?.toFloat(),
             lastNightLow = lastNight?.percentile(0.0)?.toFloat(),
             learning = l.spo2Confidence < 0.8,

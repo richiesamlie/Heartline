@@ -85,6 +85,9 @@ internal interface BpDao {
     @Query("DELETE FROM bp_calibrations WHERE id LIKE 'demo%'")
     suspend fun deleteDemo(): Int
 
+    @Query("DELETE FROM bp_validations WHERE readingId LIKE 'demo-%' OR id LIKE 'demo-%'")
+    suspend fun deleteDemoValidations(): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertValidation(validation: BpValidationEntity)
 
@@ -164,7 +167,10 @@ class BpRepository internal constructor(
 
     val validations: Flow<List<BpValidation>> = dao.validations().map { list -> list.map { it.toModel() } }
 
-    suspend fun deleteDemo(): Int = dao.deleteDemo()
+    suspend fun deleteDemo(): Int {
+        dao.deleteDemoValidations()
+        return dao.deleteDemo()
+    }
 
     /** Cuff readings for sessions that haven't arrived yet (the log follows its round by a few seconds). */
     private val pendingCuff = java.util.concurrent.ConcurrentHashMap<String, Triple<Int, Int, Int?>>()

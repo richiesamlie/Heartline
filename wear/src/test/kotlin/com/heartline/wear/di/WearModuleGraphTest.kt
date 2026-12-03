@@ -87,15 +87,10 @@ class WearModuleGraphTest {
 
     @Test
     fun allSingletonsAndViewModelsResolveCleanly() {
-        verifyGraph(useFakeSensors = false)
-        verifyGraph(useFakeSensors = true)
-    }
-
-    private fun verifyGraph(useFakeSensors: Boolean) {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val koinApp = koinApplication {
             androidContext(app)
-            modules(wearModule(useFakeSensors = useFakeSensors))
+            modules(wearModule)
         }
         val koin = koinApp.koin
         try {

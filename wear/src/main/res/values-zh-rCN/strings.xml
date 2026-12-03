@@ -11,6 +11,7 @@
     <string name="metric_stress">压力</string>
     <string name="history">历史记录</string>
     <string name="settings">设置</string>
+    <string name="sleep_activity_permission_body">请允许“身体活动”权限，以便 Heartline 自动识别入睡和醒来时间。</string>
 
     <string name="action_start">开始</string>
     <string name="action_done">完成</string>

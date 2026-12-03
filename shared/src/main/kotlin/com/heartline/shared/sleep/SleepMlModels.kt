@@ -51,7 +51,9 @@ class SleepWakeClassifier(private val model: RhythmModel, val includeHr: Boolean
         priorNights: List<List<SleepEpoch>> = emptyList(),
         hrNormMode: SleepHrNormMode = SleepHrNormMode.NIGHT
     ): DoubleArray {
-        if (epochs.isEmpty()) return DoubleArray(0)
+        if (epochs.isEmpty() || epochs.none { it.nMot > 0 } || (includeHr && epochs.none { it.nHr > 0 })) {
+            return DoubleArray(0)
+        }
         val matrix = SleepMlFeatures.computeSleepWakeFeatures(
             epochs = epochs,
             priorNights = priorNights,
@@ -76,6 +78,7 @@ class SleepWakeClassifier(private val model: RhythmModel, val includeHr: Boolean
         maxWakeGapEpochs: Int = 120
     ): BooleanArray {
         val probs = predictProbabilities(epochs, priorNights, hrNormMode)
+        if (probs.isEmpty()) return BooleanArray(epochs.size)
         return SleepMlFeatures.postprocessSleepBouts(
             probs = probs,
             threshold = thresholdOverride ?: defaultThreshold,

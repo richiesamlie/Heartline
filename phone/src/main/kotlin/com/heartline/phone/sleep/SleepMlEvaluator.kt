@@ -14,6 +14,7 @@ import com.heartline.shared.sleep.SleepAnalyzer
 import com.heartline.shared.sleep.SleepEpoch
 import com.heartline.shared.sleep.SleepHrNormMode
 import com.heartline.shared.sleep.SleepMlFeatures
+import com.heartline.shared.sleep.SleepPrecision
 import com.heartline.shared.sleep.SleepStage
 import com.heartline.shared.sleep.SleepStageEpoch
 import com.heartline.shared.sleep.SleepTimeMode
@@ -70,6 +71,12 @@ class SleepMlEvaluator internal constructor(
         val fromMs = referenceMs - (LOOKBACK_DAYS + 2) * DAY_MS
         val activities = heart.activitiesSinceOnce(fromMs)
         val actFingerprint = activitiesFingerprint(activities, currentZone)
+        if (activities.isEmpty()) {
+            lastActFingerprint = actFingerprint
+            cachedBoutSpans = emptyList()
+            nextGraceDueMs = Long.MAX_VALUE
+            return@withLock 0
+        }
         val hasOpenSleep = activities.withIndex()
             .maxWithOrNull(compareBy<IndexedValue<ActivityChange>> { it.value.atMs }.thenBy { it.index })
             ?.value?.activity == WatchActivity.ASLEEP
@@ -102,6 +109,7 @@ class SleepMlEvaluator internal constructor(
 
         for (day in days) {
             val main = day.main ?: continue
+            if (main.precision != SleepPrecision.EXACT) continue
             val startEpoch = Math.floorDiv(main.startMs, EPOCH_MS) * EPOCH_MS
             val endExclusive = Math.floorDiv(main.endMs + EPOCH_MS - 1L, EPOCH_MS) * EPOCH_MS
             val nEpochs = ((endExclusive - startEpoch) / EPOCH_MS).toInt()

@@ -477,7 +477,7 @@ private fun RangeBar(range: BodyRange, value: Float, t: Float, colors: Heartline
         val r = size.height / 2
         val mx = (x(value) * t).coerceIn(r, w - r)
         drawCircle(colors.surface, r, Offset(mx, y))
-        drawCircle(range.level(value).color(colors), r - 2.5.dp.toPx(), Offset(mx, y))
+        drawCircle(range.level(value)?.color(colors) ?: colors.onSurfaceVariant, r - 2.5.dp.toPx(), Offset(mx, y))
     }
 }
 

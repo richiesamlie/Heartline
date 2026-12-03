@@ -140,13 +140,13 @@ class Wave2dWearVitalsRegressionTest {
     }
 
     @Test
-    fun asleepSinceBridgesShortWakeGapsStopsOnLongGapsAndFallsBackToScheduleWhenNoActivityChanges() {
+    fun asleepSinceBridgesShortWakeGapsStopsOnLongGapsAndReturnsNullWhenNoActivityChanges() {
         val tBase = LocalDate.ofEpochDay(20_050L).atStartOfDay(zone).toInstant().toEpochMilli()
         val settings = MonitorSettings(sleepStartMinute = 22 * 60, sleepEndMinute = 7 * 60)
         val sleepStore = WatchSettingsStore(context, now = { tBase + 5 * 3_600_000L })
 
-        // No activity changes: falls back to usual sleep schedule.
-        assertEquals(tBase - 2 * 3_600_000L, sleepStore.asleepSince(tBase + 2 * 3_600_000L, settings, zone))
+        // No activity changes: never fabricates a sleep-onset timestamp from the clock schedule.
+        assertNull(sleepStore.asleepSince(tBase + 2 * 3_600_000L, settings, zone))
         assertNull(sleepStore.asleepSince(tBase + 14 * 3_600_000L, settings, zone))
 
         // Short wake gap of 15 min is bridged back to 01:00.

@@ -412,4 +412,18 @@ class BpAlgorithm6Test {
             assertTrue("Expected PAT/ECG_PTT to be rejected when every beat spans a -1 gap: ${ok.estimate.channels}", !usedTransit)
         }
     }
+
+    @Test
+    fun hydrostaticCalibrationReturnsNullWithoutValidHeight() {
+        val maneuver = { t: Double -> if (t in 13.0..22.0) 80.0 else 0.0 }
+        val s = SyntheticSession.generate(base.copy(precise = true, pitchDeg = maneuver, seconds = 32.0, seed = 21))
+        val p = s.input.precise!!
+        val raised = s.spec.startNs + 13_000_000_000L..s.spec.startNs + 22_000_000_000L
+        val times = LongArray(p.ppg.size) { p.startNs + (it * 1e9 / p.fs).toLong() }
+        val accel = s.input.imu.accel!!
+
+        assertNull(HydrostaticCalibration.analyse(p.ppg, times, p.fs, accel, null, raised))
+        assertNull(HydrostaticCalibration.analyse(p.ppg, times, p.fs, accel, 80.0, raised))
+        assertNull(HydrostaticCalibration.analyse(p.ppg, times, p.fs, accel, 260.0, raised))
+    }
 }

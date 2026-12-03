@@ -22,14 +22,10 @@ android {
         // Set by the Build workflow: -Pheartline.versionName=1.2.0 -Pheartline.versionCode=<minutes since 2026>.
         versionCode = (findProperty("heartline.versionCode") ?: "1").toString().toInt()
         versionName = (findProperty("heartline.versionName") ?: "0.1.0").toString()
-        // `./gradlew -Pheartline.fakeSensors=true :wear:assembleDebug` builds a watch app with
-        // synthetic sensors for demos without Developer mode.
-        buildConfigField("boolean", "USE_FAKE_SENSORS", (findProperty("heartline.fakeSensors") ?: "false").toString())
     }
 
     buildTypes {
         release {
-            buildConfigField("boolean", "USE_FAKE_SENSORS", "false")
         }
         // Google Play: the same release build, named like the phone's so both are bundled together.
         create("play") {

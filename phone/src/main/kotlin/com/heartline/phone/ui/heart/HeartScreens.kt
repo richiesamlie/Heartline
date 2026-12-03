@@ -47,6 +47,7 @@ import com.heartline.phone.ui.components.gutter
 import com.heartline.phone.ui.ecg.EmptyCard
 import com.heartline.phone.ui.theme.HeartlineTheme
 import com.heartline.shared.hr.AlertKind
+import com.heartline.shared.hr.HeartBaseline
 import com.heartline.shared.hr.HeartTrend
 import com.heartline.shared.hr.HrContext
 
@@ -173,11 +174,24 @@ fun HeartRateScreen(
                         Row {
                             StatColumn(
                                 stringResource(R.string.hr_awake_still),
-                                limits.restLow?.let { lo -> limits.restHigh?.let { hi -> stringResource(R.string.hr_normal_range, limits.restNormal, lo, hi) } }
-                                    ?: "${limits.restNormal}",
+                                when {
+                                    limits.restConfidence >= HeartBaseline.PERSONAL_FROM ->
+                                        limits.restLow?.let { lo -> limits.restHigh?.let { hi -> stringResource(R.string.hr_normal_range, limits.restNormal, lo, hi) } }
+                                            ?: "${limits.restNormal}"
+                                    limits.restConfidence > 0.0 -> stringResource(R.string.vitals_learning)
+                                    else -> "–"
+                                },
                                 Modifier.weight(1f),
                             )
-                            StatColumn(stringResource(R.string.hr_sleep), "${limits.sleepNormal}", Modifier.weight(1f))
+                            StatColumn(
+                                stringResource(R.string.hr_sleep),
+                                when {
+                                    limits.sleepConfidence >= HeartBaseline.PERSONAL_FROM -> "${limits.sleepNormal}"
+                                    limits.sleepConfidence > 0.0 -> stringResource(R.string.vitals_learning)
+                                    else -> "–"
+                                },
+                                Modifier.weight(1f),
+                            )
                         }
                         Spacer(Modifier.height(12.dp))
                         Text(

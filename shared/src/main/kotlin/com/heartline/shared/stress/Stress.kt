@@ -164,9 +164,9 @@ object StressBaseline {
     }
 
     /** The 0–100 score of a window: personal, blended with the population score while learning. */
-    fun score(rmssdMs: Double, bpm: Int, normal: Normal?, rateLowering: Boolean = false): Int {
-        if (!rmssdMs.isFinite() || rmssdMs <= 0.0) return 0
-        val population = StressIndex.score(rmssdMs).toDouble()
+    fun score(rmssdMs: Double, bpm: Int, normal: Normal?, rateLowering: Boolean = false): Int? {
+        if (!rmssdMs.isFinite() || rmssdMs <= 0.0) return null
+        val population = StressIndex.score(rmssdMs)?.toDouble() ?: return null
         if (normal == null) return population.roundToInt()
         val personal = personalScore(rmssdMs, bpm, normal, rateLowering)
         val c = normal.windows / (normal.windows + PRIOR_WINDOWS)
@@ -258,7 +258,7 @@ class StressMonitor(private val zone: ZoneId = ZoneId.systemDefault(), private v
         if (history.lastExerciseMs?.let { tsMs - it < RECOVERY_MS } == true) return Triple(history, null, null)
         val normal = StressBaseline.normal(history, dayKey)
         val rateLowering = settings.health.rateLowering
-        val score = StressBaseline.score(rmssdMs, bpm, normal, rateLowering)
+        val score = StressBaseline.score(rmssdMs, bpm, normal, rateLowering) ?: return Triple(history, null, null)
         val high = StressIndex.level(score) == StressLevel.HIGH
         val sample = StressSample(tsMs, rmssdMs, bpm, score, context)
         // High windows are not learnt once the initial personal baseline has formed: a stressful spell

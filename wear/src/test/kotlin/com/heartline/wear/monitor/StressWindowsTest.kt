@@ -55,13 +55,13 @@ class StressWindowsTest {
     }
 
     @Test
-    fun exerciseCountsForAnHourAfterAndUsualSleepStandsInWithoutActivity() {
+    fun exerciseCountsForAnHourAfterAndMissingActivityDefaultsToRest() {
         val at = day + 14 * 3_600_000L
         val settings = MonitorSettings()
         assertEquals(HrContext.EXERCISE, StressWindows.contextAt(at, settings, { if (it == at - 40 * 60_000L) HrContext.EXERCISE else HrContext.REST }, zone))
         assertEquals(HrContext.REST, StressWindows.contextAt(at, settings, { if (it == at - 90 * 60_000L) HrContext.EXERCISE else HrContext.REST }, zone))
-        // No activity recognition: the usual sleep hours (23–7) decide.
-        assertEquals(HrContext.SLEEP, StressWindows.contextAt(day + 2 * 3_600_000L, settings, { null }, zone))
+        // Missing activity recognition never infers SLEEP from the clock schedule.
+        assertEquals(HrContext.REST, StressWindows.contextAt(day + 2 * 3_600_000L, settings, { null }, zone))
         assertEquals(HrContext.REST, StressWindows.contextAt(at, settings, { null }, zone))
         assertNotNull(StressWindows.measure(window(swing = 5)))
         assertTrue(StressWindows.measure(window(swing = 5))!!.first < 15.0)

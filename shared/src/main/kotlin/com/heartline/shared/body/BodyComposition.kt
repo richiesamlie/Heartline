@@ -15,8 +15,8 @@ enum class BodyLevel { LOW, STANDARD, HIGH, VERY_HIGH }
  * [veryHigh] (if any) starts the last band.
  */
 data class BodyRange(val min: Float, val low: Float, val high: Float, val max: Float, val veryHigh: Float? = null) {
-    fun level(v: Float): BodyLevel = when {
-        !v.isFinite() -> BodyLevel.STANDARD
+    fun level(v: Float): BodyLevel? = when {
+        !v.isFinite() -> null
         v < low -> BodyLevel.LOW
         veryHigh != null && v >= veryHigh -> BodyLevel.VERY_HIGH
         v > high -> BodyLevel.HIGH
@@ -107,25 +107,29 @@ object BodyComposition {
     fun ranges(sex: Sex?, age: Int?): BodyRanges {
         val bmi = BodyRange(14f, 18.5f, 24.9f, 40f, 30f)
         if (sex == null) return BodyRanges(null, bmi, null, null, null)
-        val a = age ?: 40
+        val a = age?.takeIf { it in 1..150 }
         val male = sex == Sex.MALE
-        val fat = when {
-            male && a < 40 -> BodyRange(0f, 8f, 20f, 40f, 25f)
-            male && a < 60 -> BodyRange(0f, 11f, 22f, 40f, 28f)
-            male -> BodyRange(0f, 13f, 25f, 40f, 30f)
-            a < 40 -> BodyRange(5f, 21f, 33f, 50f, 39f)
-            a < 60 -> BodyRange(5f, 23f, 34f, 50f, 40f)
-            else -> BodyRange(5f, 24f, 36f, 50f, 42f)
+        val fat = a?.let {
+            when {
+                male && it < 40 -> BodyRange(0f, 8f, 20f, 40f, 25f)
+                male && it < 60 -> BodyRange(0f, 11f, 22f, 40f, 28f)
+                male -> BodyRange(0f, 13f, 25f, 40f, 30f)
+                it < 40 -> BodyRange(5f, 21f, 33f, 50f, 39f)
+                it < 60 -> BodyRange(5f, 23f, 34f, 50f, 40f)
+                else -> BodyRange(5f, 24f, 36f, 50f, 42f)
+            }
         }
         val muscle = if (male) BodyRange(25f, 38f, 48f, 60f) else BodyRange(20f, 30f, 38f, 50f)
         val water = if (male) BodyRange(35f, 50f, 65f, 75f) else BodyRange(30f, 45f, 60f, 70f)
-        val phase = when {
-            male && a < 40 -> BodyRange(3f, 6.2f, 8.0f, 10f)
-            male && a < 60 -> BodyRange(3f, 5.8f, 7.6f, 10f)
-            male -> BodyRange(3f, 4.9f, 6.7f, 10f)
-            a < 40 -> BodyRange(3f, 5.3f, 6.9f, 10f)
-            a < 60 -> BodyRange(3f, 5.2f, 6.8f, 10f)
-            else -> BodyRange(3f, 4.5f, 6.0f, 10f)
+        val phase = a?.let {
+            when {
+                male && it < 40 -> BodyRange(3f, 6.2f, 8.0f, 10f)
+                male && it < 60 -> BodyRange(3f, 5.8f, 7.6f, 10f)
+                male -> BodyRange(3f, 4.9f, 6.7f, 10f)
+                it < 40 -> BodyRange(3f, 5.3f, 6.9f, 10f)
+                it < 60 -> BodyRange(3f, 5.2f, 6.8f, 10f)
+                else -> BodyRange(3f, 4.5f, 6.0f, 10f)
+            }
         }
         return BodyRanges(fat, bmi, muscle, water, phase)
     }

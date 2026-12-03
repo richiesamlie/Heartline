@@ -44,8 +44,16 @@ SDK_GATEWAY_CAST_RE = re.compile(r"\bas\??\s+SdkSensorGateway\b")
 KOIN_INJECT_RE = re.compile(r"\bkoinInject\b")
 KOIN_PLATFORM_RE = re.compile(r"\bKoinPlatform\b")
 TEST_DOUBLE_RE = re.compile(
-    r"\b(?:InMemoryTransport|SyntheticSession|BpExportEvaluation|EcgExportEvaluation|WearSample)\b"
+    r"\b(?:InMemoryTransport|SyntheticSession|SyntheticEcg|SyntheticHr|SyntheticPpg|"
+    r"BpExportEvaluation|EcgExportEvaluation|WearSample|SampleData|CardSamples|"
+    r"DemoData|TestDemoData|FakeSensorGateway|FakeEcgSource|FakeHrSource|FakePpgSource|"
+    r"FakeQuickSource|USE_FAKE_SENSORS|DEMO_DATA|useFakeSensors)\b"
 )
+FORBIDDEN_MAIN_FILENAME_RE = re.compile(r"^(?:Fake|Synthetic|Demo|Mock).*\.kt$")
+WIDGET_SAMPLES_RE = re.compile(r"\bWidgetSamples\b")
+COMPLICATIONS_PREVIEW_RE = re.compile(r"\bComplications\s*\.\s*preview\b")
+WIDGET_SAMPLE_OWNER = "phone/src/main/kotlin/com/heartline/phone/widget/HeartlineWidget.kt"
+COMPLICATION_PREVIEW_OWNER = "wear/src/main/kotlin/com/heartline/wear/tile/HeartRateComplicationService.kt"
 UI_IMPORT_RE = re.compile(r"^\s*import\s+com\.heartline\.(?:phone|wear)\.ui\.")
 PHONE_IMPORT_RE = re.compile(r"^\s*import\s+com\.heartline\.phone\.")
 WEAR_IMPORT_RE = re.compile(r"^\s*import\s+com\.heartline\.wear\.")
@@ -125,6 +133,8 @@ def check_file(rel: str, code_lines: list[str]) -> list[str]:
     """Checks all boundary rules applicable to a tracked Kotlin file."""
     errors: list[str] = []
     is_main = rel.startswith(MAIN_ROOTS)
+    if is_main and FORBIDDEN_MAIN_FILENAME_RE.match(pathlib.PurePosixPath(rel).name):
+        errors.append(f"{rel}:1: fake/synthetic/demo/mock file name forbidden in main source")
 
     for lineno, line in enumerate(code_lines, 1):
         if DATALAYER_DIAG_RE.search(line):
@@ -132,6 +142,12 @@ def check_file(rel: str, code_lines: list[str]) -> list[str]:
 
         if not is_main:
             continue
+
+        if rel != WIDGET_SAMPLE_OWNER and WIDGET_SAMPLES_RE.search(line):
+            errors.append(f"{rel}:{lineno}: WidgetSamples allowed only in HeartlineWidget.kt")
+
+        if rel != COMPLICATION_PREVIEW_OWNER and COMPLICATIONS_PREVIEW_RE.search(line):
+            errors.append(f"{rel}:{lineno}: Complications.preview allowed only in HeartRateComplicationService.kt")
 
         if not rel.startswith(DATA_PREFIXES) and (
             ROOM_IMPORT_RE.search(line) or ROOM_ANNO_RE.search(line) or ROOM_SYMBOL_RE.search(line)

@@ -47,6 +47,10 @@ class HeartIngestionCoordinator(
     private val pendingSleep = AtomicReference<PendingSleep?>(null)
 
     override suspend fun saveBatch(batch: HrBatch) {
+        if (batch.id.startsWith("demo-", ignoreCase = true)) {
+            HLog.w("Heartline/Sync", "rejected synthetic heart batch id=${batch.id}")
+            return
+        }
         val newest = heart.storeBatch(batch)
         batch.limits?.let { onLimits(it) }
         batch.vitals?.let { onVitalsLimits(it) }
@@ -165,6 +169,10 @@ class HeartIngestionCoordinator(
     }
 
     override suspend fun saveAlert(alert: HealthAlert) {
+        if (alert.id.startsWith("demo-", ignoreCase = true)) {
+            HLog.w("Heartline/Sync", "rejected synthetic alert id=${alert.id}")
+            return
+        }
         val from = watchVersion()
         val fresh = heart.storeAlert(alert, watchVersion = from)
         HLog.i("Heartline/Alert", "received ${alert.describe()} watch=${from ?: "unknown"} ${if (fresh) "notified" else "duplicate, not notified"}")

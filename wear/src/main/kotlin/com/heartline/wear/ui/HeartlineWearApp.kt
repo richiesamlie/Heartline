@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -208,7 +209,7 @@ fun HeartlineWearApp() {
                         SensorProblem.PERMISSION -> PermissionsScreen(onAllow = { permissions.launch(SetupPermissions.requested) })
                         else -> SensorErrorScreen(g.problem, onAction = { gate.recheckSensors() })
                     }
-                    is GateState.Ready -> AppNavHost(nav, gate, appUi.haptics)
+                    is GateState.Ready -> AppNavHost(nav, gate, appUi.haptics, onApplyMonitoring = app::applyMonitoring)
                 }
             }
         }
@@ -216,7 +217,7 @@ fun HeartlineWearApp() {
 }
 
 @Composable
-private fun AppNavHost(nav: NavHostController, gate: SetupGateViewModel, haptics: Boolean) {
+private fun AppNavHost(nav: NavHostController, gate: SetupGateViewModel, haptics: Boolean, onApplyMonitoring: () -> Unit) {
     val activity = LocalActivity.current
     val exit: () -> Unit = { nav.exit(activity) }
     val launcher: LauncherViewModel = koinViewModel()
@@ -402,7 +403,39 @@ private fun AppNavHost(nav: NavHostController, gate: SetupGateViewModel, haptics
         composable(Routes.SLEEP) {
             val vm: com.heartline.wear.ui.sleep.WatchSleepViewModel = koinViewModel()
             val state by vm.state.collectAsStateWithLifecycle()
-            com.heartline.wear.ui.sleep.WatchSleepScreen(state)
+            val context = LocalContext.current
+            var activityDenials by rememberSaveable { mutableIntStateOf(0) }
+            var hadActivityPerm by remember { mutableStateOf(BackgroundMonitoring.hasActivityPermission(context)) }
+            val activityPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                if (granted) {
+                    hadActivityPerm = true
+                    onApplyMonitoring()
+                } else {
+                    activityDenials++
+                }
+                vm.refreshPermission()
+            }
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                val nowHas = BackgroundMonitoring.hasActivityPermission(context)
+                if (nowHas && !hadActivityPerm) {
+                    hadActivityPerm = true
+                    onApplyMonitoring()
+                }
+                vm.refreshPermission()
+            }
+            com.heartline.wear.ui.sleep.WatchSleepScreen(
+                state,
+                onAllowActivity = {
+                    if (activityDenials >= 1) {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    } else {
+                        activityPermission.launch(android.Manifest.permission.ACTIVITY_RECOGNITION)
+                    }
+                },
+            )
         }
     }
 }

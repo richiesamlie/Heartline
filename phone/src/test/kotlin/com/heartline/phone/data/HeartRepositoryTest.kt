@@ -8,7 +8,6 @@ import com.heartline.shared.vitals.Spo2Attempt
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.heartline.phone.data.AlertRecord
-import com.heartline.phone.data.DemoData
 import com.heartline.phone.data.HeartRepository
 import com.heartline.phone.data.HeartlineDatabase
 import com.heartline.phone.heart.PosturalAlertEvaluator
@@ -69,13 +68,13 @@ class HeartRepositoryTest {
     @Test
     fun batchesAndAlertsAreStoredIdempotently() = runBlocking {
         val now = 1_800_000_000_000L
-        val batch = DemoData.heartBatch(now)
+        val batch = TestDemoData.heartBatch(now)
         coordinator.saveBatch(batch)
         coordinator.saveBatch(batch)
         val stored = repo.minutes(0, Long.MAX_VALUE).first()
         assertEquals(batch.minutes.size, stored.size)
 
-        val alert = DemoData.alert(now)
+        val alert = TestDemoData.alert(now)
         coordinator.saveAlert(alert)
         coordinator.saveAlert(alert)
         assertEquals(1, repo.alerts.first().size)
@@ -498,5 +497,25 @@ class HeartRepositoryTest {
         repo.deleteAll()
         assertTrue(repo.allSleepEpochs().isEmpty())
         assertTrue(repo.allSleepStages().isEmpty())
+    }
+
+    @Test
+    fun heartIngestionCoordinatorRejectsDemoPrefixedBatchesAndAlerts() = runBlocking {
+        val t0 = 1_800_000_000_000L
+        val demoBatch = HrBatch(
+            id = "DEMO-batch-1",
+            minutes = listOf(HrMinute(t0, 62, 60, 64, null, activity = HrContext.REST)),
+        )
+        val demoAlert = HealthAlert(
+            id = "demo-alert-1",
+            kind = AlertKind.HIGH_HEART_RATE,
+            atMs = t0,
+            bpm = 140,
+            threshold = 120,
+        )
+        coordinator.saveBatch(demoBatch)
+        coordinator.saveAlert(demoAlert)
+        assertTrue(repo.minutes(0L, Long.MAX_VALUE).first().isEmpty())
+        assertTrue(repo.alerts.first().isEmpty())
     }
 }

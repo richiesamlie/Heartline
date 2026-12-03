@@ -493,7 +493,7 @@ class PhoneScreenshotTest(private val theme: String) {
             SampleData.sleep,
             onBack = {},
             onShare = {},
-            listState = rememberLazyListState(initialFirstVisibleItemIndex = 2),
+            listState = rememberLazyListState(initialFirstVisibleItemIndex = 3),
         )
     }
 

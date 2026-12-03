@@ -95,6 +95,10 @@ class WearScreenshotTest(private val size: String) {
 
     @Test fun sleepEmpty() = shot("sleep_empty") { com.heartline.wear.ui.sleep.WatchSleepScreen(com.heartline.wear.ui.sleep.WatchSleepUi()) }
 
+    @Test fun sleepPermission() = shot("sleep_permission") {
+        com.heartline.wear.ui.sleep.WatchSleepScreen(com.heartline.wear.ui.sleep.WatchSleepUi(needsActivityPermission = true))
+    }
+
     @Test fun launcherBirthday() = shot("launcher_birthday") {
         LauncherScreen(WearSample.launcher, WearSample.launcherHeader.copy(birthday = true, done = 3, next = null), nowMs = WearSample.NOW_MS, celebrate = true, confettiFrameMs = 420)
     }

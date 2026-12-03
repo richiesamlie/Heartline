@@ -287,7 +287,7 @@ private fun RangeBar(range: BodyRange, value: Float, t: Float, modifier: Modifie
         bands.forEach { (a, b, c) -> if (b > a) drawLine(c.copy(alpha = 0.85f), Offset(a + 1.5f, y), Offset(b - 1.5f, y), strokeWidth = h, cap = StrokeCap.Round) }
         val mx = range.position(value) * size.width * t
         drawCircle(Color.White, radius = size.height / 2, center = Offset(mx.coerceIn(size.height / 2, size.width - size.height / 2), y))
-        drawCircle(range.level(value).color, radius = size.height / 2 - 2.dp.toPx(), center = Offset(mx.coerceIn(size.height / 2, size.width - size.height / 2), y))
+        drawCircle(range.level(value)?.color ?: WearColors.onSurfaceVariant, radius = size.height / 2 - 2.dp.toPx(), center = Offset(mx.coerceIn(size.height / 2, size.width - size.height / 2), y))
     }
 }
 

@@ -17,11 +17,9 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
-import kotlin.random.Random
 
 /** Why a quick measurement is struggling; shown as a hint while measuring. */
 enum class QuickHint {
@@ -87,7 +85,7 @@ class StressSource(
     private val hr: HrSource,
     private val skinConductance: suspend () -> Float? = { null },
     /** The score of an RMSSD and heart rate: personal once the background windows have learnt the wearer. */
-    private val scorer: (rmssdMs: Double, bpm: Int) -> Int = { rmssd, _ -> StressIndex.score(rmssd) },
+    private val scorer: (rmssdMs: Double, bpm: Int) -> Int? = { rmssd, _ -> StressIndex.score(rmssd) },
     override val seconds: Int = 60,
     private val tickMs: Long = 1_000,
     private val noDataSeconds: Int = 15,
@@ -150,10 +148,11 @@ class StressSource(
         val bpm = cleanIbiAvg?.let { (60_000.0 / it).roundToInt() }
             ?: recorded.filter { it.onBody && it.reliable && it.bpm > 0 }.map { it.bpm }.takeIf { it.isNotEmpty() }?.average()?.roundToInt()
         log("done: samples=$samples ibis=${ibis.size} clean=${hrv?.count ?: 0} rmssd=${hrv?.rmssdMs} bpm=$bpm")
-        if (hrv == null || bpm == null || bpm <= 0) {
+        val base = if (hrv != null) scorer(hrv.rmssdMs, bpm ?: 0) else null
+        if (hrv == null || bpm == null || bpm <= 0 || base == null) {
             send(QuickEvent.Failed(null, QuickHint.LOW_SIGNAL))
         } else {
-            val score = (scorer(hrv.rmssdMs, bpm) + StressIndex.edaNudge(skin)).toInt().coerceIn(0, 100)
+            val score = (base + StressIndex.edaNudge(skin)).toInt().coerceIn(0, 100)
             send(QuickEvent.Result(RecordSummary.Stress(score, hrv.rmssdMs, skin)))
         }
     }
@@ -168,52 +167,5 @@ class StressSource(
 
         /** At most this much extra wait for the skin reading once the minute is over. */
         const val EDA_GRACE_MS = 1_500L
-    }
-}
-
-/** Plays a plausible measurement for development without sensors. */
-class FakeQuickSource(
-    override val metric: Metric,
-    override val seconds: Int,
-    private val tickMs: Long = 250,
-    private val result: (UserProfile?) -> RecordSummary,
-) : QuickSource {
-    override val kind = RecordKind.entries.first { it.metric == metric }
-
-    override fun measure(profile: UserProfile?): Flow<QuickEvent> = flow {
-        // Four progress updates per simulated second; [tickMs] sets the real pace (250 ms = real time).
-        val ticks = seconds * 4
-        for (i in 1..ticks) {
-            delay(tickMs)
-            emit(QuickEvent.Progress(i.toFloat() / ticks, if (i in ticks / 3 until ticks / 3 + 2) QuickHint.HOLD_STILL else null))
-            if (i % 4 == 0 && metric != Metric.SKIN_TEMPERATURE) emit(QuickEvent.Live(66 + (i / 4) % 5, if (metric == Metric.STRESS) 38.0 + i % 7 else null))
-        }
-        emit(QuickEvent.Result(result(profile)))
-    }
-
-    companion object {
-        private val random = Random(5)
-
-        fun all(tickMs: Long = 250): List<QuickSource> = listOf(
-            FakeQuickSource(Metric.SPO2, 30, tickMs) { RecordSummary.Spo2(96 + random.nextInt(0, 3), 64, lowConfidence = false) },
-            FakeQuickSource(Metric.SKIN_TEMPERATURE, 10, tickMs) { RecordSummary.SkinTemperature(33.2f + random.nextFloat(), 24.5f) },
-            FakeQuickSource(Metric.BODY_COMPOSITION, 15, tickMs) { profile ->
-                val weight = profile?.weightKg?.takeIf { it > 0 } ?: 70f
-                RecordSummary.BodyComposition(
-                    bodyFatPercent = 21.4f,
-                    skeletalMuscleKg = weight * 0.42f,
-                    bodyWaterKg = weight * 0.55f,
-                    bmrKcal = 1520,
-                    weightKg = weight,
-                    heightCm = profile?.heightCm?.takeIf { it > 0 },
-                    bodyFatMassKg = weight * 0.214f,
-                    skeletalMusclePercent = 42f,
-                    fatFreeMassKg = weight * 0.786f,
-                    fatFreePercent = 78.6f,
-                    impedanceOhm = 486f,
-                    phaseAngleDeg = -6.4f,
-                )
-            },
-        )
     }
 }

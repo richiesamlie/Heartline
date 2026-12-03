@@ -39,6 +39,8 @@ class Wave2dVitalsStressBodyRegressionTest {
         }
         val dayOnlyLimits = VitalsBaseline.limits(h, day0, AlertSensitivity.STANDARD, 35)
         assertEquals(day0, dayOnlyLimits.asOfDay)
+        assertTrue(dayOnlyLimits.spo2DayConfidence > 0.0)
+        assertEquals(0.0, dayOnlyLimits.spo2NightConfidence, 1e-9)
 
         val withOneNight = monitor.onSpo2(h, Spo2Sample(at(day0, 2), 96, HrContext.SLEEP), emptyList(), MonitorSettings()).first
         val bothLimits = VitalsBaseline.limits(withOneNight, day0, AlertSensitivity.STANDARD, 35)
@@ -46,6 +48,7 @@ class Wave2dVitalsStressBodyRegressionTest {
             "Adding a night reading must increase or preserve spo2Confidence: day=${dayOnlyLimits.spo2Confidence} both=${bothLimits.spo2Confidence}",
             bothLimits.spo2Confidence > dayOnlyLimits.spo2Confidence
         )
+        assertTrue(bothLimits.spo2NightConfidence > 0.0)
 
         // Pregnancy suppresses temperature / combined alerts even with warm skin + raised night HR.
         var tempHist = VitalsHistory()
@@ -110,9 +113,9 @@ class Wave2dVitalsStressBodyRegressionTest {
         assertTrue(rmssdDropBeta > rmssdDropStandard)
 
         // StressIndex non-finite & out-of-range EDA guards.
-        assertEquals(0, StressIndex.score(Double.NaN))
-        assertEquals(0, StressIndex.score(-5.0))
-        assertEquals(0, StressIndex.score(Double.POSITIVE_INFINITY))
+        assertNull(StressIndex.score(Double.NaN))
+        assertNull(StressIndex.score(-5.0))
+        assertNull(StressIndex.score(Double.POSITIVE_INFINITY))
         assertEquals(0f, StressIndex.edaNudge(Float.NaN), 1e-6f)
         assertEquals(0f, StressIndex.edaNudge(-1f), 1e-6f)
         assertEquals(0f, StressIndex.edaNudge(150f), 1e-6f)
@@ -139,8 +142,15 @@ class Wave2dVitalsStressBodyRegressionTest {
         assertEquals(22.86f, report.bmi!!, 0.05f)
 
         val br = BodyRange(0f, 10f, 20f, 40f, veryHigh = 30f)
-        assertEquals(BodyLevel.STANDARD, br.level(Float.NaN))
-        assertEquals(BodyLevel.STANDARD, br.level(Float.POSITIVE_INFINITY))
-        assertEquals(BodyLevel.STANDARD, br.level(Float.NEGATIVE_INFINITY))
+        assertNull(br.level(Float.NaN))
+        assertNull(br.level(Float.POSITIVE_INFINITY))
+        assertNull(br.level(Float.NEGATIVE_INFINITY))
+
+        val noAge = BodyComposition.ranges(sex = com.heartline.shared.profile.Sex.MALE, age = null)
+        assertNull(noAge.bodyFat)
+        assertNull(noAge.phaseAngle)
+        assertEquals(BodyLevel.STANDARD, noAge.muscle!!.level(42f))
+        assertEquals(BodyLevel.STANDARD, noAge.water!!.level(55f))
+        assertEquals(BodyLevel.STANDARD, noAge.bmi.level(22f))
     }
 }

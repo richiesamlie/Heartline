@@ -157,4 +157,30 @@ class BackgroundReadingsTest {
         assertEquals(88f, summary.lastNight!!, 0.01f)
         assertEquals(87f, summary.lastNightLow!!, 0.01f)
     }
+
+    @Test
+    fun backgroundVitalsHidesUsualLinesWithoutMeasuredConfidence() {
+        val samples = listOf(
+            Spo2Sample(day + 2 * 3_600_000L, 95, HrContext.SLEEP, false),
+            Spo2Sample(day + 12 * 3_600_000L, 97, HrContext.REST, false),
+        )
+        val today = java.time.Instant.ofEpochMilli(day).atZone(zone).toLocalDate().toEpochDay()
+        val dayOnlyLimits = com.heartline.shared.vitals.VitalsLimits(
+            spo2Low = 90,
+            spo2DayNormal = 97,
+            spo2NightNormal = 95,
+            spo2NightDrop = 3,
+            tempRise = 1.0f,
+            spo2DayConfidence = 0.8,
+            spo2NightConfidence = 0.0,
+        )
+        val dayOnlySummary = com.heartline.phone.summary.BackgroundVitals.spo2(samples, dayOnlyLimits, today, formatter, zone)!!
+        assertEquals(97f, dayOnlySummary.usualDay!!, 0.01f)
+        assertNull(dayOnlySummary.usualNight)
+
+        val nightOnlyLimits = dayOnlyLimits.copy(spo2DayConfidence = 0.0, spo2NightConfidence = 0.8)
+        val nightOnlySummary = com.heartline.phone.summary.BackgroundVitals.spo2(samples, nightOnlyLimits, today, formatter, zone)!!
+        assertNull(nightOnlySummary.usualDay)
+        assertEquals(95f, nightOnlySummary.usualNight!!, 0.01f)
+    }
 }

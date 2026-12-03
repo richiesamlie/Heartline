@@ -224,11 +224,16 @@ object BpPipeline {
         // in bed (forearm −58°, the wrist nowhere near 47 cm below the heart) it took 37 mmHg off.
         // The model is calibrated to a cuff on the upper arm at heart level, which the hand's
         // height doesn't change. A posture far from the calibration's is flagged instead.
-        val armCm = (input.heightCm?.takeIf { it > 100 } ?: 170.0) * HydrostaticCalibration.ARM_SHARE_OF_HEIGHT
+        val height = input.heightCm?.takeIf { it.isFinite() && it in 100.0..250.0 }
+        val armCm = height?.times(HydrostaticCalibration.ARM_SHARE_OF_HEIGHT)
         val pitch = gravity?.let { ImuStreams.pitchDeg(it, calibration.armSign) }
         val refPitch = calibration.referencePitchDeg()
-        val handCm = if (pitch != null && refPitch != null) armCm * (sin(Math.toRadians(pitch)) - sin(Math.toRadians(refPitch))) else 0.0
-        val hydrostatic = -HydrostaticCalibration.MMHG_PER_CM * handCm
+        val handCm = if (armCm != null && pitch != null && refPitch != null) {
+            armCm * (sin(Math.toRadians(pitch)) - sin(Math.toRadians(refPitch)))
+        } else {
+            null
+        }
+        val hydrostatic = handCm?.let { -HydrostaticCalibration.MMHG_PER_CM * it }
         val armAngle = gravity?.let { calibration.armAngleDeg(it) }
         val postureDiffers = (pitch != null && refPitch != null && abs(pitch - refPitch) > POSTURE_PITCH_DEG) ||
             (armAngle != null && armAngle > POSTURE_ANGLE_DEG)
@@ -236,11 +241,11 @@ object BpPipeline {
         log?.value("arm.referencePitchDeg", refPitch)
         log?.value("arm.handHeightCm", handCm)
         log?.value("arm.angleFromCalibrationDeg", armAngle)
-        log?.value("arm.appliedMmHg", hydrostatic * tuning.hydrostaticFactor)
+        log?.value("arm.appliedMmHg", hydrostatic?.times(tuning.hydrostaticFactor))
         log?.value("posture.differs", if (postureDiffers) 1.0 else 0.0)
 
         val channels = mutableListOf<ChannelEstimate>()
-        val applied = hydrostatic * tuning.hydrostaticFactor
+        val applied = (hydrostatic ?: 0.0) * tuning.hydrostaticFactor
         val green = BpEstimator.estimate(calibration, features, nowMs, history, context, BpChannel.PWA_GREEN, state, applied, fs, tuning)
         if (green !is BpOutcome.Ok) {
             if (green == BpOutcome.NeedsCalibration) log?.note("needsCalibration", needsCalibrationReason(calibration, nowMs))
@@ -341,7 +346,7 @@ object BpPipeline {
                 it,
                 nowMs,
                 null,
-                hydrostatic * tuning.transitHydrostaticFactor
+                (hydrostatic ?: 0.0) * tuning.transitHydrostaticFactor
             )?.let { c -> channels += c }
         }
 

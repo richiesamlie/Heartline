@@ -32,6 +32,10 @@ class RecordIngestionCoordinator(
     override suspend fun contains(id: String) = records.contains(id)
 
     override suspend fun save(meta: RecordMeta, wave: FloatArray?) {
+        if (meta.id.startsWith("demo-", ignoreCase = true)) {
+            HLog.w("Heartline/Sync", "rejected synthetic record id=${meta.id}")
+            return
+        }
         records.save(meta, wave)
         val watchBp = meta.summary as? RecordSummary.BloodPressure
         val immediateSafety = watchBp?.takeIf { it.confirmed && it.safety != BpSafety.NONE }?.let {

@@ -12,6 +12,7 @@
     <string name="settings">Settings</string>
     <string name="sleep">Sleep</string>
     <string name="sleep_empty_body">Wear your watch overnight to track sleep automatically.</string>
+    <string name="sleep_activity_permission_body">Allow Physical Activity so Heartline can detect when you fall asleep and wake up.</string>
     <string name="sleep_no_wakeups">No wakeups</string>
     <string name="sleep_awake_only">%1$dm awake</string>
     <plurals name="sleep_awake_wakeups">

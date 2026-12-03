@@ -165,7 +165,9 @@ object SleepAnalyzer {
 
     /**
      * Extracts merged [SleepBout]s from exact [ActivityChange] transitions, falling back to
-     * [HrMinute] (`HrContext.SLEEP`) for historical windows outside the recorded transitions.
+     * [HrMinute] (`HrContext.SLEEP`) only for historical pre-transition nights strictly prior to
+     * the earliest [ActivityChange] so denying or revoking `ACTIVITY_RECOGNITION` never manufactures
+     * clock-schedule (`23:00–07:00`) sleep bouts.
      */
     fun extractBouts(changes: List<ActivityChange>, hrMinutes: List<HrMinute> = emptyList(), nowMs: Long): List<SleepBout> {
         val sortedMinutes = hrMinutes.sortedBy { it.minuteStartMs }
@@ -211,15 +213,11 @@ object SleepAnalyzer {
     }
 
     private fun extractApproximateBouts(changes: List<ActivityChange>, sortedMinutes: List<HrMinute>): List<SleepBout> {
+        if (changes.isEmpty()) return emptyList()
         val sleepMinutes = sortedMinutes.filter { it.activity == HrContext.SLEEP }
         if (sleepMinutes.isEmpty()) return emptyList()
-        val coverageMin = changes.minOfOrNull { it.atMs }?.minus(HOUR_MS)
-        val coverageMax = changes.maxOfOrNull { it.atMs }?.plus(HOUR_MS)
-        val uncovered = if (coverageMin != null && coverageMax != null) {
-            sleepMinutes.filter { it.minuteStartMs < coverageMin || it.minuteStartMs > coverageMax }
-        } else {
-            sleepMinutes
-        }
+        val coverageMin = changes.minOf { it.atMs } - HOUR_MS
+        val uncovered = sleepMinutes.filter { it.minuteStartMs < coverageMin }
         if (uncovered.isEmpty()) return emptyList()
 
         // Group sparse HR sleep minutes (polls every 5–10 min) into raw asleep intervals.

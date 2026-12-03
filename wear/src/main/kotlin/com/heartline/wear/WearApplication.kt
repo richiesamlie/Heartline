@@ -40,7 +40,7 @@ class WearApplication : Application() {
         }
         HLog.i(
             "Heartline/App",
-            "watch app ${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_TYPE}, fakeSensors=${BuildConfig.USE_FAKE_SENSORS}) " +
+            "watch app ${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_TYPE}) " +
                 "on ${android.os.Build.MODEL}, API ${android.os.Build.VERSION.SDK_INT}",
         )
         // Deliver anything left over from a previous session without waking WorkManager when idle.

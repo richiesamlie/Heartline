@@ -41,9 +41,7 @@ version. You can also install watch APKs manually using the steps above.
 ### CI builds
 Every run of the **Build** workflow (GitHub → Actions → Build) keeps its APKs as downloadable
 artifacts, even when no release is published. Dev, beta and stable builds are the same app
-(only the version differs), so a dev build installs over a beta and the other way round. A local
-phone build made with `-Pheartline.demoData=true` fills the app with sample data on first launch, so the UI can be
-explored without a watch. Remove it with Settings → Delete all data.
+(only the version differs), so a dev build installs over a beta and the other way round. Real-device testing requires a paired watch with real sensor readings; sample data and fake sensors are restricted to unit and screenshot tests. Remove all app data at any time with Settings → Delete all data.
 
 ## 3. Collect logs
 **From the app (everyone):** Settings → Help & diagnostics → **Export logs**. Pick a folder and
@@ -242,10 +240,12 @@ attach them to a bug report.
       oxygen and skin temperature tiles show last night's time with *Measured by your watch*,
       and each metric's history has a *by your watch* row for each stretch of readings (a night
       and a nap are two rows, with their times; tap one for the readings). The CSV export has them as `source=background`.
-    - **Sleep (multi-night, [SLEEP_TRACKING.md](algorithms/SLEEP_TRACKING.md)):** wear the watch for at least 5–6 nights while capturing `adb logcat -v time -s Heartline/Monitor Heartline/Sync`:
+    - **Sleep (multi-night, [SLEEP_TRACKING.md](algorithms/SLEEP_TRACKING.md)):** wear the watch for at least 5–6 nights while capturing `adb logcat -v time -s Heartline/Monitor Heartline/Sync Heartline/Sleep`:
       - Confirm `activity: ASLEEP` at sleep onset, `activity: PASSIVE` on waking, and immediate batch enqueue/sync in the morning without keeping extra sensors active;
       - Check bedtime, wake time, awakenings (`> 5 min`), naps (`>= 20 min`), overnight HR/dip % vs. daytime rest, skin temperature delta (after 3+ prior nights), and Sleep Regularity Index (`SRI`) against your actual sleep log;
-      - Note 24 h battery drain and confirm no extra drain relative to monitoring without Sleep UI.
+      - **Track 2 sleep ML & 20 Hz collector:** inspect `Heartline/Sleep` logs for `sleep epoch accel armed` / `disarmed` (verifying disarm on charger, workout, Power Saver, and >60 min off-wrist), `staged sleep day=…`, and `shadow sleep day=…` summaries;
+      - Export `heartline-logs-*.zip` (Settings → Help & diagnostics → **Export logs**) and verify `sleep/sleep_epochs.csv` and `sleep/sleep_stages.csv` populate cleanly;
+      - Note 24 h battery drain with 20 Hz FIFO batching enabled and compare against baseline monitoring.
 16. **Blood pressure sensors (algorithm 6).** Every session writes a raw log. Capture
     `adb logcat -v time -s Heartline/BP Heartline/BpRaw Heartline/Sensor` and export
     Phone → Blood pressure → Share → **BP raw sessions (zip)**, or use Settings → Help & diagnostics →

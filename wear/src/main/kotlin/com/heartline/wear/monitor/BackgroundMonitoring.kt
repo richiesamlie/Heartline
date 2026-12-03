@@ -94,7 +94,7 @@ object BackgroundMonitoring {
             Manifest.permission.BODY_SENSORS_BACKGROUND
         }
 
-    private fun hasActivityPermission(context: Context) =
+    fun hasActivityPermission(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
 
     /** One extra rhythm check soon after an irregular one, instead of waiting for the next interval. */
@@ -184,7 +184,7 @@ object BackgroundMonitoring {
         // Rises after getting up: the motion sensor that starts a stand probe.
         runCatching { StandTrigger.sync(context, settings.normalized().posturalRiseActive) }.onFailure { HLog.w(TAG, "stand trigger update failed", it) }
         runCatching { syncSleepCollector(context, settings.normalized()) }.onFailure { HLog.w(TAG, "sleep collector update failed", it) }
-        HLog.i(TAG, "sync allowed=$allowed monitoring=${settings.heartMonitoring} rhythm=${settings.rhythmActive} stress=${settings.stressActive} spo2=${settings.spo2Active}/${settings.spo2Interval}min temp=${settings.skinTempActive} sensitivity=${settings.alertSensitivity} stand=${settings.normalized().posturalRiseActive}/${StandTrigger.available(context)} background=${hasBackgroundPermission(context)} battery=${batteryPercent(context)}%")
+        HLog.i(TAG, "sync allowed=$allowed monitoring=${settings.heartMonitoring} rhythm=${settings.rhythmActive} stress=${settings.stressActive} spo2=${settings.spo2Active}/${settings.spo2Interval}min temp=${settings.skinTempActive} sensitivity=${settings.alertSensitivity} stand=${settings.normalized().posturalRiseActive}/${StandTrigger.available(context)} activity=${hasActivityPermission(context)} background=${hasBackgroundPermission(context)} battery=${batteryPercent(context)}%")
         }
     }
 
@@ -194,7 +194,7 @@ object BackgroundMonitoring {
         val changes = store?.activity?.changes.orEmpty()
         val nowMs = System.currentTimeMillis()
         val active = SleepEpochCollector.shouldCollect(
-            hasPermission = canRun(context),
+            hasPermission = canRun(context) && hasActivityPermission(context),
             settings = settings,
             activityChanges = changes,
             charging = Charging.isCharging(context),
