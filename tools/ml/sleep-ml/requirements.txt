@@ -1,0 +1,11 @@
+numpy
+scipy
+pandas
+scikit-learn
+requests
+tqdm
+onnxruntime
+# Optional for neural sequence training / ONNX export:
+# torch
+# onnx
+# onnxscript
