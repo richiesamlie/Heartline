@@ -15,8 +15,7 @@ HealthTrackingService ── bind ──► Health Sensor Service (system app on
                                         ▼
                                BioActive sensors (ECG, PPG, BIA, EDA …)
 ```
-- Works on **Galaxy Watch4 and newer** only, not on phones or emulators. Heartline's fake sensor
-  build (`-Pheartline.fakeSensors=true`) replaces the SDK for UI work.
+- Works on **Galaxy Watch4 and newer** only, not on phones or emulators. For UI screenshot tests without hardware, Paparazzi tests run against `test` / `testFixtures` doubles.
 - The data is for **wellness only**, not for diagnosis. Samsung's license requires this, and so
   does Heartline.
 - Newer watches list the service as **Health Platform** in Settings → Apps (Galaxy Watch8

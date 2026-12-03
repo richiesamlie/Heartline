@@ -158,12 +158,14 @@ class HeartRateViewModel(
         fun dayRange(day: LocalDate) = day.atStartOfDay(zone).toInstant().toEpochMilli() until day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         // The watch's own limits when it sent them; otherwise the same calculation on this phone's data.
         val history = HeartSummaries.history(month, zone)
-        val limits = sent ?: HeartBaseline.limits(history, todayKey, monitor.alertSensitivity, years, sex, monitor.health)
-        val maxHr = limits.exerciseMax
+        val limits = sent ?: if (month.isEmpty()) null else HeartBaseline.limits(history, todayKey, monitor.alertSensitivity, years, sex, monitor.health)
+        val maxHr = limits?.exerciseMax ?: 190
         val sleep = HeartSummaries.sleep(todays)
         // Zones start from the resting rate (the lowest you settle to awake, as the weekly chart),
         // not from the usual awake-and-still rate the limits use: that put zone 1 at 136 bpm.
-        val zoneRest = HeartSummaries.resting(week) ?: limits.restNormal
+        val zoneRest = HeartSummaries.resting(week) ?: limits?.takeIf { it.restConfidence >= HeartBaseline.PERSONAL_FROM }?.restNormal
+        val zoneBounds = if (limits != null && zoneRest != null) HeartBaseline.zones(maxHr, zoneRest) else emptyList()
+        val zoneMinutes = if (zoneBounds.isNotEmpty()) HeartSummaries.zones(todays, zoneBounds) else emptyList()
         val exercise = todays.filter { it.activity == HrContext.EXERCISE }
         HeartRateUi(
             latestBpm = latest?.avgBpm,
@@ -185,8 +187,8 @@ class HeartRateViewModel(
             exerciseMinutes = exercise.size,
             exercisePeakBpm = exercise.maxOfOrNull { it.maxBpm },
             maxHr = maxHr,
-            zoneBounds = HeartBaseline.zones(maxHr, zoneRest),
-            zoneMinutes = HeartSummaries.zones(todays, HeartBaseline.zones(maxHr, zoneRest)),
+            zoneBounds = zoneBounds,
+            zoneMinutes = zoneMinutes,
             limits = limits,
             nights = (0 until 28).map { i -> HeartSummaries.night(history, todayKey - 27 + i)?.toFloat() },
             restingWeek = days.map { day -> HeartSummaries.resting(week.filter { it.minuteStartMs in dayRange(day) })?.toFloat() },

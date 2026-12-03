@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -26,6 +27,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.MaterialTheme
@@ -37,9 +40,10 @@ import com.heartline.shared.sleep.SleepSegmentKind
 import com.heartline.wear.R
 import com.heartline.wear.monitor.WatchSettingsStore
 import com.heartline.wear.ui.theme.WearColors
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import java.time.Instant
 import java.time.ZoneId
@@ -59,6 +63,7 @@ data class WatchSleepUi(
     val wakeups: Int = 0,
     val segments: List<SleepSegment> = emptyList(),
     val naps: List<WatchSleepNapUi> = emptyList(),
+    val needsActivityPermission: Boolean = false,
 )
 
 /** Lightweight read-only ViewModel for the watch Sleep screen. */
@@ -66,10 +71,17 @@ class WatchSleepViewModel(
     store: WatchSettingsStore,
     private val now: () -> Long = System::currentTimeMillis,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
+    private val hasActivityPermission: () -> Boolean = { true },
 ) : ViewModel() {
-    val state: StateFlow<WatchSleepUi> = store.activityFlow
-        .map { timeline -> format(timeline.changes, now(), zone()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WatchSleepUi())
+    private val permissionTick = MutableStateFlow(0)
+
+    val state: StateFlow<WatchSleepUi> = combine(store.activityFlow, permissionTick) { timeline, _ ->
+        format(timeline.changes, now(), zone(), needsActivityPermission = !hasActivityPermission())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WatchSleepUi())
+
+    fun refreshPermission() {
+        permissionTick.value++
+    }
 
     companion object {
         private const val RECENT_WINDOW_MS = 48 * 3_600_000L
@@ -90,12 +102,13 @@ class WatchSleepViewModel(
             nowMs: Long,
             zone: ZoneId,
             locale: Locale = Locale.getDefault(),
+            needsActivityPermission: Boolean = false,
         ): WatchSleepUi {
             val bouts = SleepAnalyzer.extractBouts(changes, nowMs = nowMs)
             val days = SleepAnalyzer.groupByDay(bouts, zone)
             val latest = days.lastOrNull { it.main != null && it.main!!.endMs >= nowMs - RECENT_WINDOW_MS }
-                ?: return WatchSleepUi()
-            val main = latest.main ?: return WatchSleepUi()
+                ?: return WatchSleepUi(needsActivityPermission = needsActivityPermission)
+            val main = latest.main ?: return WatchSleepUi(needsActivityPermission = needsActivityPermission)
             val timeFmt = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)
             fun t(ms: Long) = timeFmt.format(Instant.ofEpochMilli(ms).atZone(zone))
             return WatchSleepUi(
@@ -107,6 +120,7 @@ class WatchSleepViewModel(
                 naps = latest.naps.map { nap ->
                     WatchSleepNapUi("${t(nap.startMs)}–${t(nap.endMs)}", formatDuration(nap.asleepMs))
                 },
+                needsActivityPermission = needsActivityPermission,
             )
         }
     }
@@ -114,7 +128,7 @@ class WatchSleepViewModel(
 
 /** Lightweight read-only sleep summary on the watch. */
 @Composable
-fun WatchSleepScreen(state: WatchSleepUi) {
+fun WatchSleepScreen(state: WatchSleepUi, onAllowActivity: () -> Unit = {}) {
     val listState = rememberTransformingLazyColumnState()
     ScreenScaffold(scrollState = listState) { contentPadding ->
         TransformingLazyColumn(state = listState, contentPadding = contentPadding) {
@@ -127,7 +141,34 @@ fun WatchSleepScreen(state: WatchSleepUi) {
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 2.dp),
                 )
             }
-            if (state.duration == null) {
+            if (state.needsActivityPermission) {
+                item {
+                    Card(onClick = {}, enabled = false, colors = CardDefaults.cardColors(containerColor = WearColors.surface)) {
+                        Text(
+                            stringResource(R.string.sleep_activity_permission_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WearColors.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        )
+                    }
+                }
+                item {
+                    Button(
+                        onClick = onAllowActivity,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = WearColors.primary, contentColor = Color.Black),
+                        label = {
+                            Text(
+                                stringResource(R.string.action_allow),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        },
+                    )
+                }
+            }
+            if (state.duration == null && !state.needsActivityPermission) {
                 item {
                     Card(onClick = {}, enabled = false, colors = CardDefaults.cardColors(containerColor = WearColors.surface)) {
                         Text(
@@ -139,7 +180,7 @@ fun WatchSleepScreen(state: WatchSleepUi) {
                         )
                     }
                 }
-            } else {
+            } else if (state.duration != null) {
                 item {
                     Card(onClick = {}, enabled = false, colors = CardDefaults.cardColors(containerColor = WearColors.surface)) {
                         Column(

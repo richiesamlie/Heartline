@@ -36,9 +36,7 @@ python3 tools/screenshots/sync.py                 # copy screenshots into docs/s
 python3 tools/ci/license-headers.py --fix         # add license headers to new files
 ```
 
-To try the watch UI without the Samsung sensors, build it with fake sensors:
-`./gradlew -Pheartline.fakeSensors=true :wear:assembleDebug`. Device testing is described in
-[docs/DEVICE_TESTING.md](docs/DEVICE_TESTING.md).
+Device testing is described in [docs/DEVICE_TESTING.md](docs/DEVICE_TESTING.md). Synthetic sensor generators and fixture data live solely under `test` / `testFixtures` source sets and are blocked from app builds by CI and APK checks.
 
 ## Pull requests
 1. Fork the repository and create a branch from `main`.

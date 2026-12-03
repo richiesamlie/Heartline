@@ -1,6 +1,6 @@
 # Phone · Sleep
 
-Automatic sleep duration, bedtime and wake schedule, wakeups, naps and overnight vitals.
+Automatic sleep duration, estimated sleep stages, bedtime and wake schedule, wakeups, naps and overnight vitals.
 
 [← All screenshots](../../README.md)
 

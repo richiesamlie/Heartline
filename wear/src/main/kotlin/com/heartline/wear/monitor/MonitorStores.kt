@@ -260,26 +260,14 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
         return next
     }
 
-    /** Since when the wearer has been asleep (null when not asleep). */
+    /** Since when the wearer has been asleep (null when not asleep or no activity transitions exist). */
     fun asleepSince(
         nowMs: Long,
-        settings: MonitorSettings? = null,
-        zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+        @Suppress("UNUSED_PARAMETER") settings: MonitorSettings? = null,
+        @Suppress("UNUSED_PARAMETER") zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
     ): Long? {
         val changes = activity.changes.filter { it.atMs <= nowMs }
-        if (changes.isEmpty()) {
-            val s = settings ?: return null
-            val local = java.time.Instant.ofEpochMilli(nowMs).atZone(zone)
-            val minOfDay = local.hour * 60 + local.minute
-            if (!s.isUsualSleep(minOfDay)) return null
-            val sleepDate = if (s.sleepStartMinute > s.sleepEndMinute && minOfDay < s.sleepEndMinute) {
-                local.toLocalDate().minusDays(1)
-            } else {
-                local.toLocalDate()
-            }
-            val startMin = s.sleepStartMinute.coerceIn(0, 23 * 60 + 59)
-            return sleepDate.atTime(startMin / 60, startMin % 60).atZone(zone).toInstant().toEpochMilli()
-        }
+        if (changes.isEmpty()) return null
         if (changes.last().activity != WatchActivity.ASLEEP) return null
         var since = changes.last().atMs
         var i = changes.lastIndex - 1
@@ -575,22 +563,33 @@ class WatchMonitorOutput(
 /** Title and text of a heart alert, naming the limit, the wearer's normal and what they were doing (watch strings). */
 object AlertText {
     fun of(alert: HealthAlert, string: (Int) -> String): Pair<String, String> {
-        val bpm = alert.bpm ?: 0
+        val bpm = alert.bpm
         val limit = alert.threshold
         val normal = alert.normal
         val change = alert.value?.let { "%.1f".format(it) } ?: ""
         return when {
-            alert.vital == VitalAlert.SPO2_LOW -> string(R.string.alert_spo2_low_title) to string(R.string.alert_spo2_low_text).format(bpm, limit ?: 90)
+            alert.vital == VitalAlert.SPO2_LOW -> string(R.string.alert_spo2_low_title) to if (bpm != null && limit != null) {
+                string(R.string.alert_spo2_low_text).format(bpm, limit)
+            } else {
+                string(R.string.alert_spo2_low_title)
+            }
             alert.vital == VitalAlert.STRESS -> string(R.string.alert_stress_title) to string(R.string.alert_stress_text)
             alert.vital == VitalAlert.SPO2_NIGHTS -> string(R.string.alert_spo2_nights_title) to string(R.string.alert_spo2_nights_text)
             alert.vital == VitalAlert.TEMPERATURE -> string(R.string.alert_temp_title) to string(R.string.alert_temp_text).format(change)
             alert.vital == VitalAlert.COMBINED -> string(R.string.alert_combined_title) to string(R.string.alert_combined_text).format(change)
-            alert.trend == HeartTrend.ELEVATED_RESTING ->
-                string(R.string.alert_trend_title) to string(R.string.alert_trend_text).format(bpm, normal ?: 0)
-            alert.trend == HeartTrend.HIGH_NORMAL ->
-                string(R.string.alert_high_normal_title) to string(R.string.alert_high_normal_text).format(bpm)
+            alert.trend == HeartTrend.ELEVATED_RESTING -> string(R.string.alert_trend_title) to if (bpm != null && normal != null) {
+                string(R.string.alert_trend_text).format(bpm, normal)
+            } else {
+                string(R.string.alert_trend_title)
+            }
+            alert.trend == HeartTrend.HIGH_NORMAL -> string(R.string.alert_high_normal_title) to if (bpm != null) {
+                string(R.string.alert_high_normal_text).format(bpm)
+            } else {
+                string(R.string.alert_high_normal_title)
+            }
             alert.kind == AlertKind.IRREGULAR_RHYTHM -> string(R.string.alert_irn_title) to string(R.string.alert_irn_text)
             alert.kind == AlertKind.HIGH_HEART_RATE -> string(R.string.alert_high_title) to when {
+                bpm == null -> string(R.string.alert_high_title)
                 limit == null -> string(R.string.alert_high_text).format(bpm)
                 alert.context == HrContext.EXERCISE || alert.context == HrContext.ACTIVE -> string(R.string.alert_high_exercise_text).format(limit, bpm)
                 normal != null -> string(if (alert.context == HrContext.SLEEP) R.string.alert_high_sleep_normal_text else R.string.alert_high_rest_normal_text)
@@ -599,6 +598,7 @@ object AlertText {
                 else -> string(R.string.alert_high_rest_text).format(limit, bpm)
             }
             else -> string(R.string.alert_low_title) to when {
+                bpm == null -> string(R.string.alert_low_title)
                 limit == null -> string(R.string.alert_low_text).format(bpm)
                 normal != null -> string(if (alert.context == HrContext.SLEEP) R.string.alert_low_sleep_normal_text else R.string.alert_low_rest_normal_text)
                     .format(bpm, percentFrom(bpm, normal), normal)

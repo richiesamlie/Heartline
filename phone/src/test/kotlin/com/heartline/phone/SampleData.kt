@@ -28,6 +28,7 @@ import com.heartline.phone.ui.home.HomeState
 import com.heartline.phone.ui.sleep.SleepChartBar
 import com.heartline.phone.ui.sleep.SleepNapUi
 import com.heartline.phone.ui.sleep.SleepNightUi
+import com.heartline.phone.ui.sleep.SleepStageSummaryUi
 import com.heartline.phone.ui.sleep.SleepUi
 import com.heartline.shared.model.EcgResult
 import com.heartline.shared.model.Metric
@@ -38,6 +39,9 @@ import com.heartline.shared.sleep.SleepInsightKind
 import com.heartline.shared.sleep.SleepNightVitals
 import com.heartline.shared.sleep.SleepSegment
 import com.heartline.shared.sleep.SleepSegmentKind
+import com.heartline.shared.sleep.SleepStage
+import com.heartline.shared.sleep.SleepStageEpoch
+import kotlin.math.roundToInt
 
 /** Deterministic UI state for screenshots (fixed strings, fixed seeds, no clock). */
 object SampleData {
@@ -236,6 +240,8 @@ object SampleData {
         spo2DayNormal = 97,
         spo2NightNormal = 96,
         spo2Confidence = 1.0,
+        spo2DayConfidence = 1.0,
+        spo2NightConfidence = 1.0,
         spo2NightDrop = 3,
         tempBaseline = 34.1f,
         tempSd = 0.2f,
@@ -249,7 +255,7 @@ object SampleData {
         val day = 86_400_000L
         val now = 1_790_000_000_000L
         val entries = listOf(0, 9, 18, 30, 44, 58, 72, 88).mapIndexed { i, daysAgo ->
-            val report = BodyComposition.report(com.heartline.phone.data.DemoData.demoBody(daysAgo), Sex.MALE, 34)
+            val report = BodyComposition.report(com.heartline.phone.data.TestDemoData.demoBody(daysAgo), Sex.MALE, 34)
             BodyEntryUi("b$i", now - daysAgo * day, if (i == 0) "Today" else "Sep ${24 - i}", "7:1$i AM", report)
         }
         BodyDetailUi(entries, 76.4f)
@@ -332,6 +338,60 @@ object SampleData {
             SleepSegment(base + 190 * min, base + 206 * min, SleepSegmentKind.AWAKE),
             SleepSegment(base + 206 * min, base + 460 * min, SleepSegmentKind.ASLEEP),
         )
+        val epochMs = 30_000L
+        val stageBlocks = listOf(
+            30 to SleepStage.LIGHT,
+            120 to SleepStage.DEEP,
+            40 to SleepStage.LIGHT,
+            30 to SleepStage.REM,
+            50 to SleepStage.LIGHT,
+            70 to SleepStage.DEEP,
+            40 to SleepStage.LIGHT,
+            32 to SleepStage.WAKE,
+            58 to SleepStage.LIGHT,
+            60 to SleepStage.REM,
+            90 to SleepStage.LIGHT,
+            45 to SleepStage.DEEP,
+            65 to SleepStage.LIGHT,
+            70 to SleepStage.REM,
+            50 to SleepStage.LIGHT,
+            60 to SleepStage.REM,
+            10 to SleepStage.LIGHT,
+        )
+        val stageEpochs = buildList(920) {
+            var cursor = base
+            for ((count, stage) in stageBlocks) {
+                repeat(count) {
+                    add(
+                        SleepStageEpoch(
+                            epochStartMs = cursor,
+                            stage = stage,
+                            wakeProb = if (stage == SleepStage.WAKE) 0.85f else 0.05f,
+                            lightProb = if (stage == SleepStage.LIGHT) 0.85f else 0.05f,
+                            deepProb = if (stage == SleepStage.DEEP) 0.85f else 0.05f,
+                            remProb = if (stage == SleepStage.REM) 0.85f else 0.05f,
+                        ),
+                    )
+                    cursor += epochMs
+                }
+            }
+        }
+        val totalEpochs = stageEpochs.size.toDouble()
+        val wakeCount = stageEpochs.count { it.stage == SleepStage.WAKE }
+        val lightCount = stageEpochs.count { it.stage == SleepStage.LIGHT }
+        val deepCount = stageEpochs.count { it.stage == SleepStage.DEEP }
+        val remCount = stageEpochs.count { it.stage == SleepStage.REM }
+        val stageSummary = SleepStageSummaryUi(
+            epochs = stageEpochs,
+            wakeMinutes = (wakeCount * 0.5).roundToInt(),
+            lightMinutes = (lightCount * 0.5).roundToInt(),
+            deepMinutes = (deepCount * 0.5).roundToInt(),
+            remMinutes = (remCount * 0.5).roundToInt(),
+            wakePercent = ((wakeCount * 100.0) / totalEpochs).roundToInt(),
+            lightPercent = ((lightCount * 100.0) / totalEpochs).roundToInt(),
+            deepPercent = ((deepCount * 100.0) / totalEpochs).roundToInt(),
+            remPercent = ((remCount * 100.0) / totalEpochs).roundToInt(),
+        )
         val weekDays = listOf("Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed")
         val weekMins = listOf(425, 450, 495, 470, 410, 460, 444)
         val weekBars = weekDays.mapIndexed { i, lbl ->
@@ -368,6 +428,7 @@ object SampleData {
                     spo2Min = 93,
                     skinTempDeltaC = 0.2f,
                 ),
+                stages = stageSummary,
             ),
             goalMinutes = 480,
             weekBars = weekBars,

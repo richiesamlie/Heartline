@@ -348,7 +348,10 @@ data class MonitorSettings(
     /** Whether [minuteOfDay] (0–1439) is in the quiet hours. */
     fun isQuiet(minuteOfDay: Int) = inRange(minuteOfDay, quietStartMinute, quietEndMinute)
 
-    /** Whether [minuteOfDay] is in the usual sleep hours. */
+    /**
+     * Whether [minuteOfDay] is in the usual sleep hours (used solely for quiet-hours probe
+     * suppression, never to infer sleep data).
+     */
     fun isUsualSleep(minuteOfDay: Int) = inRange(minuteOfDay, sleepStartMinute, sleepEndMinute)
 
     private fun inRange(m: Int, start: Int, end: Int) = if (start ==

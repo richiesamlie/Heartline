@@ -248,13 +248,17 @@ class PhoneNotifier(
     companion object {
         /** The alert's text, naming the limit crossed and what the wearer was doing when known. */
         fun alertText(context: Context, alert: HealthAlert): String {
-            val bpm = alert.bpm ?: 0
+            val bpm = alert.bpm
             val limit = alert.threshold
             val normal = alert.normal
-            fun percent(n: Int) = if (n <= 0) 0 else kotlin.math.abs(bpm - n) * 100 / n
+            fun percent(b: Int, n: Int) = if (n <= 0) 0 else kotlin.math.abs(b - n) * 100 / n
             val change = alert.value?.let { "%.1f".format(it) } ?: ""
             when (alert.vital) {
-                VitalAlert.SPO2_LOW -> return context.getString(R.string.alert_spo2_low_text, bpm, limit ?: 90)
+                VitalAlert.SPO2_LOW -> return if (bpm != null && limit != null) {
+                    context.getString(R.string.alert_spo2_low_text, bpm, limit)
+                } else {
+                    context.getString(R.string.alert_spo2_low_title)
+                }
                 VitalAlert.STRESS -> return context.getString(R.string.alert_stress_text)
                 VitalAlert.SPO2_NIGHTS -> return context.getString(R.string.alert_spo2_nights_text)
                 VitalAlert.TEMPERATURE -> return context.getString(R.string.alert_temp_text, change)
@@ -262,25 +266,42 @@ class PhoneNotifier(
                 null -> Unit
             }
             when (alert.trend) {
-                HeartTrend.ELEVATED_RESTING -> return context.getString(R.string.alert_trend_text, bpm, normal ?: 0)
-                HeartTrend.HIGH_NORMAL -> return context.getString(R.string.alert_high_normal_text, bpm)
-                HeartTrend.POSTURAL_RISE -> return context.getString(R.string.alert_postural_text, alert.value?.toInt() ?: 0, normal ?: 0, bpm)
+                HeartTrend.ELEVATED_RESTING -> return if (bpm != null && normal != null) {
+                    context.getString(R.string.alert_trend_text, bpm, normal)
+                } else {
+                    context.getString(R.string.alert_trend_title)
+                }
+                HeartTrend.HIGH_NORMAL -> return if (bpm != null) {
+                    context.getString(R.string.alert_high_normal_text, bpm)
+                } else {
+                    context.getString(R.string.alert_high_normal_title)
+                }
+                HeartTrend.POSTURAL_RISE -> {
+                    val rise = alert.value?.toInt()
+                    return if (rise != null && normal != null && bpm != null) {
+                        context.getString(R.string.alert_postural_text, rise, normal, bpm)
+                    } else {
+                        context.getString(R.string.alert_postural_title)
+                    }
+                }
                 null -> Unit
             }
             return when (alert.kind) {
                 AlertKind.IRREGULAR_RHYTHM -> context.getString(R.string.alert_irn_text)
                 AlertKind.HIGH_HEART_RATE -> when {
+                    bpm == null -> context.getString(R.string.alert_high_title)
                     limit == null -> context.getString(R.string.alert_high_text, bpm)
                     alert.context == HrContext.EXERCISE || alert.context == HrContext.ACTIVE -> context.getString(R.string.alert_high_exercise_text, limit, bpm)
-                    normal != null && alert.context == HrContext.SLEEP -> context.getString(R.string.alert_high_sleep_normal_text, bpm, percent(normal), normal)
-                    normal != null -> context.getString(R.string.alert_high_rest_normal_text, bpm, percent(normal), normal)
+                    normal != null && alert.context == HrContext.SLEEP -> context.getString(R.string.alert_high_sleep_normal_text, bpm, percent(bpm, normal), normal)
+                    normal != null -> context.getString(R.string.alert_high_rest_normal_text, bpm, percent(bpm, normal), normal)
                     alert.context == HrContext.SLEEP -> context.getString(R.string.alert_high_sleep_text, limit, bpm)
                     else -> context.getString(R.string.alert_high_rest_text, limit, bpm)
                 }
                 AlertKind.LOW_HEART_RATE -> when {
+                    bpm == null -> context.getString(R.string.alert_low_title)
                     limit == null -> context.getString(R.string.alert_low_text, bpm)
-                    normal != null && alert.context == HrContext.SLEEP -> context.getString(R.string.alert_low_sleep_normal_text, bpm, percent(normal), normal)
-                    normal != null -> context.getString(R.string.alert_low_rest_normal_text, bpm, percent(normal), normal)
+                    normal != null && alert.context == HrContext.SLEEP -> context.getString(R.string.alert_low_sleep_normal_text, bpm, percent(bpm, normal), normal)
+                    normal != null -> context.getString(R.string.alert_low_rest_normal_text, bpm, percent(bpm, normal), normal)
                     alert.context == HrContext.SLEEP -> context.getString(R.string.alert_low_sleep_text, limit, bpm)
                     else -> context.getString(R.string.alert_low_rest_text, limit, bpm)
                 }

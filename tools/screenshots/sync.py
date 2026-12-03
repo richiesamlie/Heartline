@@ -115,7 +115,7 @@ PHONE = [
         ("skin_temperature", "Skin temperature"),
         ("stress", "Stress"),
     ]),
-    ("sleep", "Sleep", "Automatic sleep duration, bedtime and wake schedule, wakeups, naps and overnight vitals.", [
+    ("sleep", "Sleep", "Automatic sleep duration, estimated sleep stages, bedtime and wake schedule, wakeups, naps and overnight vitals.", [
         ("sleep", "Sleep"),
         ("sleep_trends", "Sleep trends and bedtime consistency"),
         ("sleep_empty", "Sleep, no data yet"),
@@ -224,6 +224,7 @@ WEAR = [
     ("sleep", "Sleep", "Last night's sleep summary on the watch.", [
         ("sleep", "Sleep"),
         ("sleep_empty", "Sleep, no data yet"),
+        ("sleep_permission", "Sleep, physical activity permission needed"),
     ]),
     ("body-composition", "Body composition", "Bioelectrical impedance with the two keys.", [
         ("body_weight", "Today's weight, set with the bezel"),

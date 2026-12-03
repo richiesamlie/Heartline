@@ -329,4 +329,17 @@ class BpSessionRunnerTest {
         assertEquals(1, records.pending().size)
         assertEquals(1, records.pendingSessions().size)
     }
+
+    @Test
+    fun watchBpStoreDeletesLegacyDemoCalibrationOnStartup() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = context.getSharedPreferences("bp", 0)
+        val features = PpgFeatures.extract(SyntheticPpg.generate(20.0, 68.0, 0.5), 100)!!
+        val cal = BpCalibration("DEMO-cal-1", 1234L, List(3) { CalibrationPoint(features, 122, 80, 68) })
+        prefs.edit().putString("calibration", com.heartline.shared.sync.Protocol.json.encodeToString(BpCalibration.serializer(), cal)).commit()
+
+        val reloaded = WatchBpStore(context)
+        assertNull(reloaded.calibration.value)
+        assertNull(prefs.getString("calibration", null))
+    }
 }

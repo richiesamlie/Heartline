@@ -61,7 +61,6 @@ import com.heartline.phone.widget.WidgetDataSource
 import com.heartline.phone.widget.WidgetKind
 import com.heartline.phone.widget.WidgetModel
 import com.heartline.phone.widget.WidgetPrefs
-import com.heartline.phone.widget.WidgetSamples
 import com.heartline.phone.widget.WidgetSnapshot
 import com.heartline.phone.widget.WidgetStyle
 import com.heartline.phone.widget.WidgetTheme
@@ -100,7 +99,7 @@ class WidgetConfigActivity : ComponentActivity() {
         lifecycleScope.launch {
             val saved = WidgetPrefs.load(this@WidgetConfigActivity, appWidgetId)
             val initial = saved.copy(metric = saved.metric ?: kind.pick?.let { if (it == WidgetKind.MetricPick.MEASURE) Metric.ECG else Metric.HEART_RATE })
-            val snapshot = runCatching { get<WidgetDataSource>().load() }.getOrNull()?.takeIf { it != WidgetSnapshot() } ?: WidgetSamples.snapshot
+            val snapshot = runCatching { get<WidgetDataSource>().load() }.getOrNull() ?: WidgetSnapshot()
             setContent {
                 HeartlineTheme {
                     val scope = rememberCoroutineScope()

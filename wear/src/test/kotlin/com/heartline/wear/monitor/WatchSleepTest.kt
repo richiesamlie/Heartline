@@ -14,10 +14,17 @@ import com.heartline.wear.data.WatchDatabase
 import com.heartline.wear.data.WatchRecordStore
 import com.heartline.wear.sensor.SyncScheduler
 import com.heartline.wear.ui.sleep.WatchSleepViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDateTime
@@ -75,5 +82,32 @@ class WatchSleepTest {
 
         val empty = WatchSleepViewModel.format(emptyList(), now, zone, Locale.US)
         assertNull(empty.duration)
+        assertFalse(empty.needsActivityPermission)
+
+        val missingPerm = WatchSleepViewModel.format(emptyList(), now, zone, Locale.US, needsActivityPermission = true)
+        assertNull(missingPerm.duration)
+        assertTrue(missingPerm.needsActivityPermission)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun watchSleepViewModelRefreshPermissionUpdatesState() = runBlocking {
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        try {
+            val settings = WatchSettingsStore(context, now = { 1_800_000_000_000L })
+            var granted = false
+            val vm = WatchSleepViewModel(
+                store = settings,
+                now = { 1_800_000_000_000L },
+                zone = { ZoneOffset.UTC },
+                hasActivityPermission = { granted },
+            )
+            assertTrue(vm.state.first().needsActivityPermission)
+            granted = true
+            vm.refreshPermission()
+            assertFalse(vm.state.first { !it.needsActivityPermission }.needsActivityPermission)
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 }

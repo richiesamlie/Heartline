@@ -84,8 +84,8 @@ class RobustnessTest {
 
     @Test
     fun `signal and stress helpers guard non finite and invalid inputs`() {
-        org.junit.Assert.assertEquals(0, StressBaseline.score(Double.NaN, 70, null))
-        org.junit.Assert.assertEquals(0, StressBaseline.score(-5.0, 70, null))
+        org.junit.Assert.assertNull(StressBaseline.score(Double.NaN, 70, null))
+        org.junit.Assert.assertNull(StressBaseline.score(-5.0, 70, null))
         org.junit.Assert.assertNull(PpgFeatures.rhythm(floatArrayOf(0f, 0f, 0f), fs = 0))
     }
 

@@ -63,7 +63,16 @@ data class LastBpReading(
  */
 class WatchBpStore(context: Context) {
     private val prefs = context.getSharedPreferences("bp", Context.MODE_PRIVATE)
-    private val calibrationState = MutableStateFlow(read<BpCalibration>(KEY_CAL)?.takeUnless { it.isDemo })
+    private val calibrationState = MutableStateFlow(
+        read<BpCalibration>(KEY_CAL)?.let { cal ->
+            if (cal.isDemo) {
+                prefs.edit().remove(KEY_CAL).apply()
+                null
+            } else {
+                cal
+            }
+        },
+    )
     private val captureState = MutableStateFlow(read<CaptureRequest>(KEY_CAPTURE))
     private var captureAtMs = prefs.getLong(KEY_CAPTURE_AT, 0L)
 
@@ -133,7 +142,7 @@ class WatchBpStore(context: Context) {
         return null
     }
 
-    private val BpCalibration.isDemo get() = id.startsWith("demo")
+    private val BpCalibration.isDemo get() = id.startsWith("demo", ignoreCase = true)
 
     private companion object {
         const val TAG = "Heartline/BP"

@@ -22,8 +22,6 @@ android {
         // Set by the Build workflow: -Pheartline.versionName=1.2.0 -Pheartline.versionCode=<minutes since 2026>.
         versionCode = (findProperty("heartline.versionCode") ?: "1").toString().toInt()
         versionName = (findProperty("heartline.versionName") ?: "0.1.0").toString()
-        // `-Pheartline.demoData=true` seeds sample records on first launch (UI exploration without a watch).
-        buildConfigField("boolean", "DEMO_DATA", (findProperty("heartline.demoData") ?: "false").toString())
     }
 
     // ECGFounder is opened with AssetManager.openFd (size check), which needs the file stored uncompressed.
@@ -33,7 +31,6 @@ android {
 
     buildTypes {
         release {
-            buildConfigField("boolean", "DEMO_DATA", "false")
             // Phones paired with a Galaxy Watch are ARM; ONNX Runtime's x86 libraries (≈ 46 MB) are for emulators only.
             ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         }

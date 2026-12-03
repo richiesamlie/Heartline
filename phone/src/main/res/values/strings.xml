@@ -661,6 +661,7 @@
     <string name="settings_part_temp">Skin temperature</string>
     <string name="settings_part_temp_summary">Measured in sleep and by day; nightly changes</string>
     <string name="settings_limits_spo2">Oxygen: checks again below %1$d%% · usual in sleep %2$d%%</string>
+    <string name="settings_limits_spo2_learning">Oxygen: checks again below %1$d%%</string>
     <string name="settings_limits_temp">Temperature: notifies at +%1$s °C over your usual night</string>
     <string name="heart_part_off_title">Turn off heart notifications?</string>
     <string name="heart_part_off_text">Heartline will no longer tell you about a high or low heart rate, an irregular rhythm, or changes in your resting heart rate. All-day heart rate keeps recording.</string>

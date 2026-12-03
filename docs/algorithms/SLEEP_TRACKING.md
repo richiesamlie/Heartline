@@ -1,13 +1,17 @@
 # Automatic sleep tracking
 
-Heartline tracks sleep automatically with **no extra battery** by reusing the watch's Health Services passive activity recognition (`USER_ACTIVITY_ASLEEP` / `PASSIVE` / `EXERCISE`) alongside overnight background heart rate, HRV, blood oxygen, skin temperature, and stress.
+Heartline tracks sleep automatically in two complementary layers:
 
-Heartline is a wellness app, not a medical device. Sleep metrics, regularity indices, and insights never diagnose sleep disorders or clinical insomnia.
+1. **v1 bout & baseline tracking (no extra sensors):** Reuses the watch's Health Services passive activity recognition (`USER_ACTIVITY_ASLEEP` / `PASSIVE` / `EXERCISE`) alongside overnight background heart rate, HRV, blood oxygen, skin temperature, and stress.
+2. **Track 2 on-device sleep stage estimation:** Collects low-power hardware-batched 20 Hz accelerometer + passive heart rate 30-second epoch summaries on the watch (`SleepEpochCollector`) and runs an on-device 4-class MS-TCN + BiGRU ONNX ensemble (`OnnxSleepStager` / `SleepMlEvaluator`) on the phone inside completed v1 main sleep bouts.
+
+Heartline is a wellness app, not a medical device. Sleep metrics, stage estimates, regularity indices, and insights never diagnose sleep disorders or clinical insomnia.
 
 Code:
 - `shared/.../sleep/Sleep.kt`: bout segmentation, awakening criteria, `18:00–18:00` day attribution, overnight vitals alignment, circular bedtime/wake baseline, Sleep Regularity Index (`SRI`), and 7-night wellness insights (`SleepAnalyzer`).
-- `wear/.../monitor/`: `PassiveHeartRateService` records `ActivityChange` transitions in `WatchSettingsStore` and flushes sleep-boundary transitions promptly to the phone via `HrBatch.activities`; `WatchSleepScreen` renders a lightweight read-only summary on the watch.
-- `phone/.../data/HeartData.kt` (`activity_changes`, Room v15), `phone/.../ui/sleep/` (`SleepViewModel`, `SleepScreen`), `DataExporter`, `ResultSummary`, and `Reminders`.
+- `shared/.../sleep/` (`SleepEpoch.kt`, `SleepMlFeatures.kt`, `SleepMlModels.kt`): 30-second `SleepEpoch` streaming accumulator, 96-feature staging + sleep/wake feature extraction aligned with `tools/ml/sleep-ml/`, and pure-Kotlin GBDT wrappers (`SleepWakeClassifier`).
+- `wear/.../monitor/`: `PassiveHeartRateService` records `ActivityChange` transitions in `WatchSettingsStore` and flushes sleep-boundary transitions promptly to the phone via `HrBatch.activities`; `SleepEpochCollector` records 20 Hz FIFO-batched 30-second epochs onto `HrBatch.sleepEpochs`; `WatchSleepScreen` renders a lightweight read-only summary on the watch.
+- `phone/.../data/HeartData.kt` (`activity_changes`, `sleep_epochs`, `sleep_stages`, Room v16), `phone/.../sleep/` (`OnnxSleepStager`, `SleepMlEvaluator`), `phone/.../sync/HeartIngestionCoordinator.kt`, `phone/.../diag/PhoneLogExporter.kt`, `phone/.../ui/sleep/` (`SleepViewModel`, `SleepScreen`), `DataExporter`, `ResultSummary`, and `Reminders`.
 
 Settings and the monitoring setup are described in [HEART_MONITORING.md section 7](HEART_MONITORING.md#7-settings-a-recording-switch-a-monitoring-switch-and-its-parts-monitorsettings).
 
@@ -30,7 +34,7 @@ Settings and the monitoring setup are described in [HEART_MONITORING.md section 
 
 1. **Exact transitions (`ActivityChange`).** When `PassiveHeartRateService` receives `UserActivityInfo` from Health Services Passive Monitoring, it stores `(atMs, WatchActivity)` in `ActivityTimeline` (48 h rolling retention on the watch). Every `HrBatch` carries recent `activities`, and transitions into or out of `ASLEEP` immediately enqueue a lightweight `HrBatch` so bedtime and wake-up sync promptly without keeping a dedicated sleep sensor running.
 2. **Phone persistence (`activity_changes`).** Room v15 (`MIGRATION_14_15`) stores `ActivityChangeEntity(atMs PK, activity)` idempotently.
-3. **Historical fallback (`HrMinute`).** For nights recorded before watch/phone v15 (outside the `[minAtMs − 1 h, maxAtMs + 1 h]` exact transition coverage window), `SleepAnalyzer.extractBouts` falls back to `HrContext.SLEEP` minutes in `hr_minutes`, bridging 5–10 minute passive polling intervals up to `HR_MINUTE_CONTIGUOUS_GAP_MS = 20 min` and tagging those bouts `SleepPrecision.APPROXIMATE`.
+3. **Historical fallback (`HrMinute`).** For pre-v15 nights strictly *prior* to the earliest recorded `ActivityChange` (`minuteStartMs < minAtMs − 1 h`), `SleepAnalyzer.extractBouts` falls back to `HrContext.SLEEP` minutes in `hr_minutes`, bridging 5–10 minute passive polling intervals up to `HR_MINUTE_CONTIGUOUS_GAP_MS = 20 min` and tagging those bouts `SleepPrecision.APPROXIMATE`. When `activity_changes` is empty or after exact transitions stop, `HrMinute` clock-schedule (`23:00–07:00`) fallbacks never manufacture sleep bouts.
 
 ## 3. Bout segmentation, awakenings, and day attribution
 
@@ -83,7 +87,16 @@ Requiring `≥ 4` recorded nights in the trailing 7 days (comparing against prio
 - **`IRREGULAR_SCHEDULE`:** Trailing 7-day `SRI < 72` (`SRI_LOW_THRESHOLD`) OR circular bedtime spread `> 60 min`.
 - **`CONSISTENT_WEEK`:** Within `±30 min` of target, circular bedtime spread `<= 45 min`, and 7-day `SRI >= 75` (when `≥ 5` pairs exist).
 
-## 6. Simulation (`SleepSimulationTest`)
+## 6. Track 2 on-device sleep stage estimation
+
+While v1 `SleepAnalyzer` bout boundaries remain authoritative for sleep onset, final wake, naps, and SRI, Track 2 adds 4-class sleep stage estimation (**Wake**, **Light**, **Deep**, **REM**) and shadow sleep/wake validation:
+
+1. **Watch 24h motion + HR collector (`SleepEpochCollector`):** Uses non-wakeup 10-minute hardware FIFO batching (`samplingPeriodUs = 50_000` / 20 Hz, `maxReportLatencyUs = 600_000_000`) to aggregate 30-second `SleepEpoch` summaries (ENMO, VM std/MAD, axis std sum, arm-angle Z, and passive HR stats) via `SleepEpochAccumulator` without storing raw accelerometer streams. Requires both heart-rate and `ACTIVITY_RECOGNITION` permissions, disarms automatically during charging, `WatchActivity.EXERCISE`, `PowerGuard` low-battery/Power Saver throttling, when all-day HR is off, or after `> 60 min` without passive HR, and piggybacks completed epochs onto `HrBatch.sleepEpochs`.
+2. **Phone staging pipeline (`HeartIngestionCoordinator` → `SleepMlEvaluator`):** Short-circuits when `activity_changes` is empty or daytime batches have unchanged activity transitions and no overlapping sleep bout; stages `SleepPrecision.EXACT` main sleep bouts once completed plus a `10 min` grace window (`COMPLETED_GRACE_MS`), checks `>= 60` epochs (`>= 30 min`) and `>= 50%` motion & HR epoch coverage, computes 96 device-invariant features with strictly causal prior-night HR/motion normalization (`SleepHrNormMode.CAUSAL_PRIOR`, `SleepTimeMode.BOTH`), and runs `OnnxSleepStager` (`phone/src/main/assets/sleep/sleep_staging_tcn_bigru.onnx`, 4-member MS-TCN + BiGRU ONNX ensemble `[1, T, 96]` → `[1, T, 4]`) serialized via `OnnxRuntimeLock` on `OnnxInferenceDispatcher`. Results persist in Room (`sleep_stages`, `HeartlineDatabase` v16) and render as the hypnogram and stage breakdown card on `SleepScreen`.
+3. **Shadow sleep/wake GBDTs & diagnostic export:** `SleepMlEvaluator` also runs `overnight_motion_hr_gbdt.json` and `freeliving_motion_gbdt.json` in shadow mode (logged under `Heartline/Sleep` without overriding v1 bouts), and `PhoneLogExporter` includes `sleep/sleep_epochs.csv` (14-day window) and `sleep/sleep_stages.csv` in `heartline-logs-*.zip`.
+4. **Offline cross-validation & parity:** In subject-grouped CV across `Sleep-Accel` + `bidsleep-dataset` (`78` subjects, `284` nights; [staging-cv.md](../../tools/ml/sleep-ml/results/staging-cv.md)), the 4-class ensemble achieved `70.3%` accuracy (`kappa = 0.563`, `macro-F1 = 0.695`) and `93.6%` marginalized sleep/wake accuracy (`56.7%` wake specificity, `98.0%` sleep sensitivity), while the free-living motion GBDT cut `CAPTURE-24` (`151` adults) quiet-sitting false positives from `32.01%` (HDCZA) to `0.76%` ([sleep-wake-cv.md](../../tools/ml/sleep-ml/results/sleep-wake-cv.md)). Python↔Kotlin feature extraction parity is verified by `SleepMlParityTest`.
+
+## 7. Simulation (`SleepSimulationTest`)
 
 **Method.** 60 days per sleeper through the full `SleepAnalyzer` pipeline (`extractBouts` -> `groupByDay` -> `attachVitals` -> `baseline` / `sri` / `insight`), including skewed daytime `REST` heart rate distributions, overnight skin temperature readings with a `+1.3 °C` febrile spell on days `45–47`, historical `HrMinute`-only fallback with unworn dropouts, micro-arousals (`<= 5 min`), > 5 min awakenings, and 12-min daytime sedentary blips.
 
@@ -108,22 +121,23 @@ Key invariants verified across all seeds:
 
 The report is written to `shared/build/reports/sleep-simulation.md`.
 
-## 7. Tests
+## 8. Tests
 
 - `SleepTest` (`shared`): exact bout segmentation, `< 20 min` blip drop, `<= 60 min` merge, `> 5 min` awakening count vs. WASO, unclosed `ASLEEP` capping, `HrMinute` fallback without duplicating exact windows, `hrDipPercent` median-REST denominator, strictly prior skin temperature baseline, shift-worker circular statistics, minute-level `SRI` calculation (`100` steady vs. erratic schedules, `>= 5` pairs), and SRI-grounded insights.
-- `SleepSimulationTest` (`shared`): section 6 (8 profiles × 60 days × multiple seeds).
-- `WatchSleepTest` (`wear`): `HrBatch.activities` sync attachment and watch Sleep summary formatting.
-- `HeartRepositoryTest`, `MigrationTest`, `CsvExportTest`, `SharingTest`, `PhoneModuleGraphTest`, `WearModuleGraphTest`, and Paparazzi light/dark screenshots (`sleep`, `sleep_trends`, `sleep_empty`, and watch Sleep tile).
+- `SleepSimulationTest` (`shared`): section 7 (8 profiles × 60 days × multiple seeds).
+- `SleepMlParityTest` (`shared`): 1-for-1 feature extraction and GBDT probability parity against `tools/ml/sleep-ml/` fixtures.
+- `SleepEpochCollectorTest` & `WatchSleepTest` (`wear`): 20 Hz FIFO collector arming/disarming, `HrBatch.sleepEpochs` / `HrBatch.activities` sync attachment, and watch Sleep summary formatting.
+- `SleepMlEvaluatorTest` (`phone`), `HeartRepositoryTest`, `MigrationTest` (v14 → v15 → v16), `DiagnosticsTest` (`sleep/sleep_epochs.csv`, `sleep/sleep_stages.csv`), `CsvExportTest`, `SharingTest`, `PhoneModuleGraphTest`, `WearModuleGraphTest`, and Paparazzi light/dark screenshots (`sleep`, `sleep_trends`, `sleep_empty`, and watch Sleep tile).
 
-## 8. Known limits
+## 9. Known limits
 
-- **Proprietary Health Services classifier (`USER_ACTIVITY_ASLEEP`):** Samsung/Wear OS Health Services does not expose raw confidence or sleep stages; accuracy inherits the underlying OS motion/HR classifier.
-- **Low wake specificity & WASO underestimation:** Consumer wrist classifiers typically achieve high sleep sensitivity (`>= 93%`) but low wake specificity (`18–54%`), meaning quiet wakefulness in bed is often scored as asleep, underestimating WASO and fragmenting severely disrupted nights less cleanly than PSG (Chinoy et al. 2021; de Zambotti et al. 2019).
+- **Proprietary Health Services classifier (`USER_ACTIVITY_ASLEEP`):** Samsung/Wear OS Health Services does not expose raw confidence or sleep stages; v1 bout boundaries inherit the underlying OS motion/HR classifier.
+- **Low wake specificity & WASO underestimation (v1 bouts):** Consumer wrist classifiers typically achieve high sleep sensitivity (`>= 93%`) but low wake specificity (`18–54%`), meaning quiet wakefulness in bed is often scored as asleep, underestimating WASO and fragmenting severely disrupted nights less cleanly than PSG (Chinoy et al. 2021; de Zambotti et al. 2019).
 - **Sleep Maintenance Efficiency (`TST / SPT`), not clinical Sleep Efficiency (`TST / TIB`):** Passive wrist detection starts at sleep onset rather than "lights out / got into bed", so pre-sleep latency is excluded.
-- **No sleep stages in v1:** Samsung Health Sensor SDK 1.4.1 does not expose Light/Deep/REM sleep stages, and NSF consensus (Ohayon et al. 2017) cautions against relying on unvalidated consumer stage percentages. Any future v2 ML model using continuous IBI + accelerometer data must pass subject-grouped cross-validation, epoch-by-epoch Cohen's kappa and wake specificity checks, Bland-Altman macro agreement (TST, WASO, Efficiency), free-living quiet-sitting false-positive tests, and multi-night Galaxy Watch battery/replay validation (de Zambotti et al. 2019, 2024).
+- **Track 2 cross-hardware domain shift & pending Galaxy Watch soak:** Track 2 models were trained and validated on non-Samsung open datasets (`Sleep-Accel` Apple Watch, `bidsleep`, `CAPTURE-24` Axivity, `Newcastle` GENEActiv) rather than Galaxy Watch hardware, and cross-dataset transfer already shows domain shift (`Sleep-Accel` → `bidsleep` 4-class kappa `0.388`; zero-shot `Newcastle` TST SD `115.2 min`, WASO bias `-67.9 min`). While v1 bout tracking passed a 45 h / 2-night Galaxy Watch 4 Classic check, multi-night Galaxy Watch device logs ([DEVICE_TESTING.md](../DEVICE_TESTING.md)) are still needed to measure real-world Track 2 staging agreement, shadow GBDT agreement, and 24 h battery impact of 20 Hz FIFO batching.
+- **Stage estimates are informational wellness cues:** Per NSF consensus (Ohayon et al. 2017), estimated Wake/Light/Deep/REM percentages are less reliable than duration and regularity and are never clinical sleep-study results.
 - **18:00 day boundary for late-afternoon sleepers:** A bout ending around `18:00` attributes to the day it ends; shift workers whose main sleep consistently ends right across `18:00` can have adjacent wakes fall on different sides of `18:00` if they drift earlier than `18:00`. `SleepBaseline` circular statistics remain immune to `18:00` wrapping.
-- **All-day HR & permission dependency:** Nights with *All-day heart rate* disabled or without `ACTIVITY_RECOGNITION` permission on the watch produce no `ASLEEP` events.
-- **Multi-night Galaxy Watch validation pending:** Unit and 60-day synthetic simulation checks pass; multi-night real Galaxy Watch device logs (`docs/DEVICE_TESTING.md`) remain required before releasing `feat/sleep-tracking`.
+- **All-day HR & permission dependency:** Nights with *All-day heart rate* disabled or without `ACTIVITY_RECOGNITION` permission on the watch produce no `ASLEEP` transitions or sleep epochs (`SleepEpochCollector` requires `ACTIVITY_RECOGNITION` alongside heart-rate access). The `23:00–07:00` clock-schedule fallback used for HR/vitals baselines is excluded from sleep bouts and Track 2 staging, and the watch Sleep screen displays an **Allow** prompt when `ACTIVITY_RECOGNITION` is missing.
 
 ## References
 

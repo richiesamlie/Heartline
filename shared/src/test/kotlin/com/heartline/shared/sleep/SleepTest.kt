@@ -362,6 +362,29 @@ class SleepTest {
     }
 
     @Test
+    fun ignoresClockScheduleSleepMinutesWithoutOrAfterActivityChanges() {
+        val histMinutes = (0..60 step 10).map { offset ->
+            HrMinute(ts(2026, 9, 24, 1, 0) + offset * min, 54, 52, 56, activity = HrContext.SLEEP)
+        }
+        val futureMinutes = (0..60 step 10).map { offset ->
+            HrMinute(ts(2026, 9, 28, 1, 0) + offset * min, 55, 53, 57, activity = HrContext.SLEEP)
+        }
+        // Empty activity_changes (e.g. ACTIVITY_RECOGNITION denied) must never fabricate sleep bouts.
+        assertTrue(SleepAnalyzer.extractBouts(emptyList(), histMinutes + futureMinutes, ts(2026, 9, 28, 12, 0)).isEmpty())
+
+        // With exact transitions present, only minutes strictly before coverageMin fall back to APPROXIMATE;
+        // minutes after the latest ActivityChange (e.g. permission revoked later) do not.
+        val changes = listOf(
+            ActivityChange(ts(2026, 9, 25, 23, 0), WatchActivity.ASLEEP),
+            ActivityChange(ts(2026, 9, 26, 6, 30), WatchActivity.PASSIVE)
+        )
+        val bouts = SleepAnalyzer.extractBouts(changes, histMinutes + futureMinutes, ts(2026, 9, 28, 12, 0))
+        assertEquals(2, bouts.size)
+        assertEquals(SleepPrecision.APPROXIMATE, bouts[0].precision)
+        assertEquals(SleepPrecision.EXACT, bouts[1].precision)
+    }
+
+    @Test
     fun olderJsonWithoutActivitiesOrSleepGoalDecodesWithDefaults() {
         val oldBatch = Protocol.json.decodeFromString<HrBatch>("""{"id":"b1","minutes":[]}""")
         assertTrue(oldBatch.activities.isEmpty())

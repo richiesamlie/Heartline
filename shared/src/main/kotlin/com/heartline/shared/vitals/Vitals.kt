@@ -98,6 +98,8 @@ data class VitalsLimits(
     val spo2DayNormal: Int,
     val spo2NightNormal: Int,
     val spo2Confidence: Double = 0.0,
+    val spo2DayConfidence: Double = 0.0,
+    val spo2NightConfidence: Double = 0.0,
     /** Drop in the nightly median, below the usual night, that counts as lower than usual. */
     val spo2NightDrop: Int,
     /** Usual (median) and spread of the nightly skin temperature (null until enough nights). */
@@ -277,6 +279,8 @@ object VitalsBaseline {
             spo2DayNormal = blend(day.median(), PRIOR_DAY - ageShift(age), dayC).roundToInt(),
             spo2NightNormal = blend(night.median(), PRIOR_NIGHT - ageShift(age), nightC).roundToInt(),
             spo2Confidence = totalSpo2 / (totalSpo2 + PRIOR_READINGS),
+            spo2DayConfidence = dayC,
+            spo2NightConfidence = nightC,
             spo2NightDrop = nightDrop(sensitivity),
             tempBaseline = temp?.first?.toFloat(),
             tempSd = temp?.second?.toFloat(),

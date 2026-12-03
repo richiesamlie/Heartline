@@ -331,4 +331,14 @@ class BpLearningTest {
         val samples = refiner.trainingSamples()
         assertEquals(12, samples.size)
     }
+
+    @Test
+    fun deleteDemoRemovesDemoPrefixedBpValidations() = runBlocking {
+        bp.addValidation(BpValidation("demo-val-1", "demo-bp-1", now, 120, 78, 124, 80))
+        bp.addValidation(BpValidation("real-val-by-id", "demo-bp-2", now, 120, 78, 124, 80))
+        bp.addValidation(BpValidation("real-val-1", "real-bp-1", now, 120, 78, 124, 80))
+        bp.deleteDemo()
+        val remaining = bp.validations.first().map { it.id }
+        assertEquals(listOf("real-val-1"), remaining)
+    }
 }

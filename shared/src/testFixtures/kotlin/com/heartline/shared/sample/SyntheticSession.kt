@@ -144,7 +144,8 @@ object SyntheticSession {
                 greenTimesNs = times,
                 ir = ir,
                 imu = imu,
-                precise = precise
+                precise = precise,
+                heightCm = spec.armCm / com.heartline.shared.bp.HydrostaticCalibration.ARM_SHARE_OF_HEIGHT
             ),
             LongArray(ejections.size) { spec.startNs + (ejections[it] * 1e9).toLong() },
             spec

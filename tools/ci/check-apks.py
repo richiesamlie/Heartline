@@ -253,6 +253,12 @@ def check(role: str, apk: str) -> dict:
         fail(f"{role}: {len(missing_res)} resources are missing: {', '.join(missing_res[:15])}")
 
     classes = dex_classes(apk)
+    forbidden_re = re.compile(
+        r"(?:^|\.)(?:DemoData|TestDemoData|Fake[A-Z]\w*|Synthetic[A-Z]\w*|InMemory[A-Z]\w*|SampleData|WearSample|CardSamples)(?:\$|$)"
+    )
+    forbidden = sorted(c for c in classes if c.startswith("com.heartline.") and forbidden_re.search(c))
+    if forbidden:
+        fail(f"{role}: forbidden test/fake/demo/synthetic classes shipped in APK: {', '.join(forbidden[:15])}")
     missing_components = [c for c in manifest_components(apk) if c not in classes]
     if missing_components:
         fail(f"{role}: manifest components without their class: {', '.join(missing_components)}")

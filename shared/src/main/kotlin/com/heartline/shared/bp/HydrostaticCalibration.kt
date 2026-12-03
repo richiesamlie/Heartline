@@ -72,7 +72,8 @@ object HydrostaticCalibration {
     ): Result? {
         val pulses = PpgFeatures.pulses(ppg, fs) ?: return null
         if (pulses.size < 12 || ppgTimesNs.size != ppg.size) return null
-        val armCm = (heightCm?.takeIf { it > 100 } ?: 170.0) * ARM_SHARE_OF_HEIGHT
+        val height = heightCm?.takeIf { it.isFinite() && it in 100.0..250.0 } ?: return null
+        val armCm = height * ARM_SHARE_OF_HEIGHT
         val imu = ImuStreams(accel, null, null)
         fun pitchAt(from: Long, to: Long) = imu.meanGravity(from, to)?.let { ImuStreams.pitchDeg(it) }
         val rawPitch = pulses.map { p -> pitchAt(ppgTimesNs[p.foot], ppgTimesNs[p.nextFoot]) }

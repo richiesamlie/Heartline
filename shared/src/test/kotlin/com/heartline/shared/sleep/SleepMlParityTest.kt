@@ -308,4 +308,16 @@ class SleepMlParityTest {
         assertEquals(25, merged.nHr)
         assertEquals(57f, merged.hrMean)
     }
+
+    @Test
+    fun sleepWakeClassifierReturnsEmptyOnUnmeasuredEpochs() {
+        val classifier = SleepWakeClassifier.parse(json.encodeToString(JsonElement.serializer(), fixture.syntheticGbdt), includeHr = true)!!
+        val emptyMotionOnly = listOf(SleepEpoch(epochStartMs = 1_000_000_000L, nMot = 0, nHr = 0))
+        assertEquals(0, classifier.predictProbabilities(emptyMotionOnly).size)
+        assertTrue(classifier.predictSleepMask(emptyMotionOnly).all { !it })
+
+        val noHr = listOf(SleepEpoch(epochStartMs = 1_000_000_000L, nMot = 600, enmoMean = 0.01f, nHr = 0))
+        assertEquals(0, classifier.predictProbabilities(noHr).size)
+        assertTrue(classifier.predictSleepMask(noHr).all { !it })
+    }
 }

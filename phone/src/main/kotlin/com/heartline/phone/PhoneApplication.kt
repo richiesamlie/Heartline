@@ -18,7 +18,6 @@ import com.heartline.shared.ecg.RhythmModel
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import com.heartline.phone.widget.WidgetUpdater
-import com.heartline.phone.data.DemoData
 import com.heartline.phone.data.HeartRepository
 import com.heartline.phone.data.RecordRepository
 import com.heartline.phone.data.SettingsRepository
@@ -55,10 +54,6 @@ class PhoneApplication : Application() {
         scope.launch {
             val settings = get<SettingsRepository>()
             if (settings.claimDemoPurge()) purgeDemoData()
-            // Only builds made with -Pheartline.demoData=true start with sample records.
-            if (BuildConfig.DEMO_DATA && settings.claimDemoSeed()) {
-                DemoData.seedIfEmpty(get<RecordRepository>(), get<HeartRepository>())
-            }
         }
         get<PhoneStatusPublisher>().start(scope)
         get<WidgetUpdater>().start(scope)

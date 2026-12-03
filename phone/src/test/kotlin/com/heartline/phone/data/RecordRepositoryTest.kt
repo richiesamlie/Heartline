@@ -5,11 +5,11 @@ package com.heartline.phone.data
 
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.heartline.phone.data.DemoData
 import com.heartline.phone.data.HeartlineDatabase
 import com.heartline.phone.data.RecordRepository
 import com.heartline.phone.data.WaveStore
 import com.heartline.phone.format.RecordFormatter
+import com.heartline.phone.sync.RecordIngestionCoordinator
 import com.heartline.phone.ui.ecg.ecg
 import com.heartline.shared.model.EcgResult
 import com.heartline.shared.model.RecordKind
@@ -59,7 +59,7 @@ class RecordRepositoryTest {
 
     @Test
     fun saveStoresMetaAndWaveformFile() = runBlocking {
-        val (meta, wave) = DemoData.ecgRecords(now = 1_000_000L).first()
+        val (meta, wave) = TestDemoData.ecgRecords(now = 1_000_000L).first()
         repo.save(meta, wave)
 
         val stored = repo.observe(RecordKind.ECG).first().single()
@@ -71,7 +71,7 @@ class RecordRepositoryTest {
 
     @Test
     fun deleteRemovesWaveformFile() = runBlocking {
-        val (meta, wave) = DemoData.ecgRecords(now = 1_000_000L).first()
+        val (meta, wave) = TestDemoData.ecgRecords(now = 1_000_000L).first()
         repo.save(meta, wave)
         repo.delete(meta.id)
         assertTrue(repo.isEmpty())
@@ -80,7 +80,7 @@ class RecordRepositoryTest {
 
     @Test
     fun updateSymptomsRewritesSummary() = runBlocking {
-        val (meta, wave) = DemoData.ecgRecords(now = 1_000_000L).first()
+        val (meta, wave) = TestDemoData.ecgRecords(now = 1_000_000L).first()
         repo.save(meta, wave)
         repo.updateEcgSymptoms(meta.id, listOf(Symptom.FATIGUE), null)
         val summary = repo.observe(meta.id).first()!!.summary as RecordSummary.Ecg
@@ -90,7 +90,7 @@ class RecordRepositoryTest {
     @Test
     fun watchToPhoneSyncLandsInRoom() = runBlocking {
         val (watchSide, phoneSide) = InMemoryTransport.pair()
-        val (meta, wave) = DemoData.ecgRecords(now = 1_000_000L)[1]
+        val (meta, wave) = TestDemoData.ecgRecords(now = 1_000_000L)[1]
         val queue = mutableListOf(OutboxItem(meta, wave))
         val outbox = object : Outbox {
             override suspend fun pending() = queue.toList()
@@ -129,7 +129,7 @@ class RecordRepositoryTest {
         assertEquals("Sep 21", formatter.date(earlier))
         assertEquals("September 2026", formatter.month(earlier))
 
-        val (meta, wave) = DemoData.ecgRecords(now = today).first()
+        val (meta, wave) = TestDemoData.ecgRecords(now = today).first()
         repo.save(meta, wave)
         val ui = formatter.ecg(repo.observe(meta.id).first()!!)
         assertEquals(EcgResult.SINUS_RHYTHM, ui.result)
@@ -149,8 +149,8 @@ class RecordRepositoryTest {
     @Test
     fun deletedRecordTombstoneBlocksResurrectionAndIndexedQueriesWork() = runBlocking {
         val (watchSide, phoneSide) = InMemoryTransport.pair()
-        val older = DemoData.ecgRecords(now = 1_000_000L).first()
-        val newer = DemoData.ecgRecords(now = 2_000_000L).first().let { (m, w) ->
+        val older = TestDemoData.ecgRecords(now = 1_000_000L).first()
+        val newer = TestDemoData.ecgRecords(now = 2_000_000L).first().let { (m, w) ->
             m.copy(id = "ecg-newer", startedAtMs = 2_500_000L) to w
         }
         repo.save(older.first, older.second)
@@ -186,11 +186,32 @@ class RecordRepositoryTest {
 
     @Test
     fun deleteDemoAlsoRemovesWaveFiles() = runBlocking {
-        val (baseMeta, wave) = DemoData.ecgRecords(now = 1_000_000L).first()
+        val (baseMeta, wave) = TestDemoData.ecgRecords(now = 1_000_000L).first()
         val demo = baseMeta.copy(id = "demo-ecg-1")
         repo.save(demo, wave)
         assertTrue(File(dir, "waves/demo-ecg-1.bin").exists())
         assertEquals(1, repo.deleteDemo())
         assertTrue(!File(dir, "waves/demo-ecg-1.bin").exists())
+    }
+
+    @Test
+    fun ingestionCoordinatorRejectsDemoPrefixedRecords() = runBlocking {
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)
+        try {
+            val bpRepo = BpRepository(
+                db.bp(),
+                repo,
+                sender = com.heartline.shared.sync.PhoneSyncSender(InMemoryTransport.pair().first, repo),
+            )
+            val coordinator = RecordIngestionCoordinator(repo, com.heartline.phone.bp.BpRefiner(bpRepo, repo), scope = scope)
+            val (baseMeta, wave) = TestDemoData.ecgRecords(now = 1_000_000L).first()
+            coordinator.save(baseMeta.copy(id = "demo-ecg-blocked"), wave)
+            coordinator.save(baseMeta.copy(id = "DEMO-ecg-blocked"), wave)
+            assertNull(repo.get("demo-ecg-blocked"))
+            assertNull(repo.get("DEMO-ecg-blocked"))
+            assertTrue(repo.all().isEmpty())
+        } finally {
+            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        }
     }
 }

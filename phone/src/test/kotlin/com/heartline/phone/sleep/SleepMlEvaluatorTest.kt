@@ -11,6 +11,8 @@ import com.heartline.phone.data.HeartlineDatabase
 import com.heartline.phone.sync.HeartIngestionCoordinator
 import com.heartline.shared.hr.ActivityChange
 import com.heartline.shared.hr.HrBatch
+import com.heartline.shared.hr.HrContext
+import com.heartline.shared.hr.HrMinute
 import com.heartline.shared.hr.WatchActivity
 import com.heartline.shared.sleep.SleepAnalyzer
 import com.heartline.shared.sleep.SleepEpoch
@@ -286,5 +288,60 @@ class SleepMlEvaluatorTest {
             ),
         )
         assertEquals(5, eval.fullEvalCount)
+    }
+
+    @Test
+    fun skipsApproximateAndClockOnlyNightsAndStagesOnlyExactBouts() = runBlocking {
+        val zone = ZoneOffset.UTC
+        val approxStart = java.time.LocalDateTime.of(2026, 12, 1, 23, 0).toInstant(zone).toEpochMilli()
+        val exactStart = java.time.LocalDateTime.of(2026, 12, 2, 23, 0).toInstant(zone).toEpochMilli()
+        val exactEnd = exactStart + 60 * 30_000L
+        val evalNowMs = exactEnd + 20 * 60_000L
+
+        val approxMinutes = (0 until 24).map { i ->
+            HrMinute(approxStart + i * 5 * 60_000L, 54, 52, 56, activity = HrContext.SLEEP)
+        }
+        repo.storeBatch(
+            HrBatch(
+                id = "approx-only",
+                minutes = approxMinutes,
+                sleepEpochs = makeEpochs(approxStart, 70),
+            ),
+        )
+
+        var stagerCalls = 0
+        val eval = SleepMlEvaluator(
+            heart = repo,
+            stager = {
+                SleepStager { features ->
+                    stagerCalls++
+                    Array(features.size) { floatArrayOf(0.05f, 0.75f, 0.15f, 0.05f) }
+                }
+            },
+            zone = { zone },
+            now = { evalNowMs },
+        )
+
+        // Empty activity_changes (e.g. ACTIVITY_RECOGNITION denied) -> 0 nights staged, stager never called.
+        assertEquals(0, eval.evaluateRecentIfNeeded(referenceMs = approxStart + 10 * 3_600_000L))
+        assertEquals(0, stagerCalls)
+
+        // With an EXACT night after the historical APPROXIMATE night, only the EXACT night is staged.
+        repo.storeBatch(
+            HrBatch(
+                id = "exact-night",
+                minutes = emptyList(),
+                activities = listOf(
+                    ActivityChange(exactStart, WatchActivity.ASLEEP),
+                    ActivityChange(exactEnd, WatchActivity.PASSIVE),
+                ),
+                sleepEpochs = makeEpochs(exactStart, 60),
+            ),
+        )
+        assertEquals(1, eval.evaluateRecentIfNeeded(referenceMs = evalNowMs))
+        assertEquals(1, stagerCalls)
+        val stages = repo.sleepStagesSinceDay(SleepAnalyzer.dayOf(approxStart, zone)).first()
+        assertTrue(stages.containsKey(SleepAnalyzer.dayOf(exactEnd, zone)))
+        assertEquals(null, stages[SleepAnalyzer.dayOf(approxStart + 8 * 3_600_000L, zone)])
     }
 }

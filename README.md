@@ -85,7 +85,6 @@ Requires **JDK 21** and the **Android SDK (compile SDK 37)**.
 ./gradlew :phone:assembleDebug :wear:assembleDebug          # debug APKs
 ./gradlew test verifyPaparazziDebug                         # unit and screenshot tests
 ./gradlew ktlintCheck                                       # lint
-./gradlew -Pheartline.fakeSensors=true :wear:assembleDebug  # watch app with simulated sensors
 ```
 
 Architecture, algorithms, sync protocol, and release docs live in [docs/](docs/README.md).

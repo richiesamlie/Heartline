@@ -206,13 +206,7 @@ class VitalsWorker(context: Context, params: WorkerParameters) :
             return Result.success()
         }
         val minute = now / MINUTE * MINUTE
-        // Without activity recognition, the usual sleep hours (from the monitoring setup) stand in.
-        val context = store.activityAt(minute) ?: if (store.activity.changes.isEmpty()) {
-            java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault())
-                .let { if (settings.isUsualSleep(it.hour * 60 + it.minute)) HrContext.SLEEP else HrContext.REST }
-        } else {
-            HrContext.REST
-        }
+        val context = store.activityAt(minute) ?: HrContext.REST
         if (context == HrContext.EXERCISE) {
             flushAfterNight(monitor, settings, now)
             return Result.success()
@@ -271,7 +265,7 @@ class VitalsWorker(context: Context, params: WorkerParameters) :
                                     HLog.i(TAG, "temperature ${r.skinCelsius} rejected (air ${r.ambientCelsius}, before ${store.lastAmbientC})")
                                 }
                                 if (r != null && VitalsQuality.temperature(r.skinCelsius, r.ambientCelsius, store.lastAmbientC)) {
-                                    val since = store.asleepSince(now, settings)
+                                    val since = store.asleepSince(now)
                                     val counted = asleep && since != null && now - since >= HOUR
                                     val sample = TempSample(now, r.skinCelsius, r.ambientCelsius, context, counted)
                                     temps += sample

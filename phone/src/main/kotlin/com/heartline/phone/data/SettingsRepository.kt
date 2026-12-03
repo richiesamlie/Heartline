@@ -59,16 +59,6 @@ class SettingsRepository(private val context: Context, private val now: () -> Lo
         return purge
     }
 
-    /** Debug builds seed demo data once; after "Delete all data" it must not come back. */
-    suspend fun claimDemoSeed(): Boolean {
-        var first = false
-        context.settingsStore.edit {
-            first = it[Keys.DEMO_SEEDED] != true
-            it[Keys.DEMO_SEEDED] = true
-        }
-        return first
-    }
-
     /** Phone-only sharing preferences: "Share with AI", and the name printed on exports (nickname by default). */
     data class SharingPrefs(
         val consent: Boolean = false,

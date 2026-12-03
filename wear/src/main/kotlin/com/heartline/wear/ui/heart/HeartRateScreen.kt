@@ -5,20 +5,12 @@ package com.heartline.wear.ui.heart
 
 import com.heartline.wear.ui.components.CenteredValue
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import com.heartline.wear.R
@@ -26,12 +18,11 @@ import com.heartline.wear.ui.components.MeasureFace
 import com.heartline.wear.ui.components.onBubble
 import com.heartline.bubbles.BubblePhase
 import androidx.compose.foundation.clickable
-import com.heartline.wear.ui.components.HeartMonitor
 import com.heartline.wear.ui.theme.WearColors
 
 /**
- * Live heart rate: a globe beating at the measured rate with the number inside, over a
- * bedside-monitor style sweep. Grey while the watch is off the wrist.
+ * Live heart rate: a globe beating at the measured rate with the number inside. Grey while the
+ * watch is off the wrist.
  */
 @Composable
 fun HeartRateScreen(bpm: Int?, onBody: Boolean, animate: Boolean = true) {
@@ -51,11 +42,6 @@ fun HeartRateScreen(bpm: Int?, onBody: Boolean, animate: Boolean = true) {
             animate = animate,
             ring = false,
             bottom = if (onBody) null else stringResource(R.string.hr_off_body),
-            below = if (onBody) {
-                { HeartMonitor(bpm, color, Modifier.width(84.dp).height(18.dp), animate) }
-            } else {
-                null
-            },
         ) {
             when {
                 !onBody -> Unit

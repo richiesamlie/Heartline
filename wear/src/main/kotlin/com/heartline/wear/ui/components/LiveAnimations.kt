@@ -38,13 +38,13 @@ import kotlin.math.PI
  * Measuring animations. Where a live heart rate is known, the motion beats at that rate, so the
  * animation itself shows live data; [animate] = false freezes a representative frame (screenshots).
  */
-private fun beatMs(bpm: Int?) = (60_000 / (bpm ?: 70).coerceIn(35, 200))
+private fun beatMs(bpm: Int) = (60_000 / bpm.coerceIn(35, 200))
 
 /** A heart that contracts on every beat (quick squeeze, slower release). */
 @Composable
 fun BeatingHeart(bpm: Int?, color: Color, size: Dp = 30.dp, animate: Boolean = true, modifier: Modifier = Modifier) {
-    val period = beatMs(bpm)
     val scale = if (animate && bpm != null) {
+        val period = beatMs(bpm)
         val t = rememberInfiniteTransition(label = "heart")
         val v by t.animateFloat(
             initialValue = 1f,
@@ -70,7 +70,7 @@ fun BeatingHeart(bpm: Int?, color: Color, size: Dp = 30.dp, animate: Boolean = t
 /** Rings that leave the centre on every beat, like a pulse travelling out (SpO2, pulse). */
 @Composable
 fun PulseRipple(bpm: Int?, color: Color, modifier: Modifier = Modifier, animate: Boolean = true, content: @Composable () -> Unit = {}) {
-    val phase = if (animate) {
+    val phase = if (animate && bpm != null) {
         val t = rememberInfiniteTransition(label = "ripple")
         val v by t.animateFloat(0f, 1f, infiniteRepeatable(tween(beatMs(bpm), easing = LinearEasing)), label = "phase")
         v
