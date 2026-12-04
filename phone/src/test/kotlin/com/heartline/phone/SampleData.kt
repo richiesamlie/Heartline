@@ -18,24 +18,40 @@ import com.heartline.phone.summary.MetricReading
 import com.heartline.phone.summary.PosturalBanner
 import com.heartline.phone.summary.PosturalReportSummary
 import com.heartline.phone.summary.RiseSummary
+import com.heartline.phone.summary.Spo2NightBarUi
+import com.heartline.phone.summary.Spo2PointUi
 import com.heartline.phone.summary.Spo2TodaySummary
+import com.heartline.phone.summary.StressSlotUi
+import com.heartline.phone.summary.StressWeekBarUi
+import com.heartline.phone.summary.TempNightBarUi
+import com.heartline.phone.summary.TempPointUi
 import com.heartline.phone.summary.TileValue
+import com.heartline.phone.ui.bp.BpCategoryShare
 import com.heartline.phone.ui.bp.BpHomeUi
-import com.heartline.phone.ui.metric.MetricDetailUi
 import com.heartline.phone.ui.bp.BpReadingUi
 import com.heartline.phone.ui.ecg.EcgListState
-import com.heartline.phone.ui.heart.HeartRateUi
-import com.heartline.shared.hr.AlertKind
 import com.heartline.phone.ui.ecg.EcgRecordUi
+import com.heartline.phone.ui.heart.HeartRateUi
+import com.heartline.phone.ui.home.HomeBodyMeta
+import com.heartline.phone.ui.home.HomeBpMeta
+import com.heartline.phone.ui.home.HomeHrMeta
+import com.heartline.phone.ui.home.HomeSleepMeta
+import com.heartline.phone.ui.home.HomeSpo2Meta
 import com.heartline.phone.ui.home.HomeState
+import com.heartline.phone.ui.home.HomeStressMeta
+import com.heartline.phone.ui.home.HomeTempMeta
+import com.heartline.phone.ui.metric.MetricDetailUi
 import com.heartline.phone.ui.sleep.SleepChartBar
 import com.heartline.phone.ui.sleep.SleepFormat
 import com.heartline.phone.ui.sleep.SleepNapUi
 import com.heartline.phone.ui.sleep.SleepNightUi
 import com.heartline.phone.ui.sleep.SleepUi
+import com.heartline.shared.bp.BpCategory
+import com.heartline.shared.hr.AlertKind
 import com.heartline.shared.model.EcgResult
 import com.heartline.shared.model.Metric
 import com.heartline.shared.model.Symptom
+import com.heartline.shared.profile.StressLevel
 import com.heartline.shared.sample.SyntheticEcg
 import com.heartline.shared.sleep.SleepInsight
 import com.heartline.shared.sleep.SleepInsightKind
@@ -137,9 +153,19 @@ object SampleData {
     }
 
     val bpHome: BpHomeUi by lazy {
+        val anchor = 1_790_242_800_000L
         val values = listOf(118 to 76, 121 to 79, 116 to 74, 124 to 81, 119 to 77, 131 to 84, 117 to 75, 122 to 78, 120 to 77, 126 to 80)
         val readings = values.mapIndexed { i, (s, d) ->
-            BpReadingUi("bp$i", if (i == 0) "Today" else "Sep ${24 - i}", "8:0$i AM", s, d, 64 + i % 4, uncertainty = 6 + i % 3)
+            BpReadingUi(
+                id = "bp$i",
+                date = if (i == 0) "Today" else "Sep ${24 - i}",
+                time = "8:0$i AM",
+                systolic = s,
+                diastolic = d,
+                pulse = 64 + i % 4,
+                uncertainty = 6 + i % 3,
+                atMs = anchor - i * 86_400_000L,
+            )
         }
         BpHomeUi(
             calibrated = true,
@@ -150,6 +176,9 @@ object SampleData {
             average30 = 120 to 77,
             accuracy = com.heartline.shared.bp.BpAccuracy(5, 2.4, 6.1, 1.2, 4.3, 80),
             canValidateLatest = true,
+            morningAverage = 119 to 77,
+            eveningAverage = 123 to 79,
+            categoryShare30 = BpCategoryShare(normal = 5, elevated = 4, stage1 = 1),
         )
     }
 
@@ -179,6 +208,8 @@ object SampleData {
                 else -> MetricReading("x$i", date, "7:1$i AM", "${32 + i * 4}", null, 32f + i * 4, listOf(R.string.detail_level to "Low", R.string.detail_hrv to "38 ms"))
             }
         }
+        val anchor = 1_790_220_000_000L
+        val hourMs = 3_600_000L
         val background = when (metric) {
             Metric.SPO2 -> BackgroundVitalsSummary(
                 usualDay = 97f,
@@ -188,6 +219,33 @@ object SampleData {
                 learning = false,
                 nights = (0 until 28).map { if (it == 9) null else (95 + it * 7 % 3).toFloat() },
                 recent = listOf("2:05 PM" to "97 %", "1:04 PM" to "98 %", "12:05 PM" to "96 %"),
+                spo2Timeline = listOf(96, 95, 92, 95, 96, 96, 97, 98, 97, 96, 98, 97).mapIndexed { i, pct ->
+                    Spo2PointUi(
+                        tsMs = anchor + i * hourMs,
+                        time = "%02d:05".format((1 + i * 2) % 24),
+                        percent = pct,
+                        asleep = i < 6,
+                        confirmation = i == 2,
+                    )
+                },
+                spo2NightBars = (0 until 28).mapNotNull { i ->
+                    if (i == 9) {
+                        null
+                    } else {
+                        val med = 95 + i * 7 % 3
+                        Spo2NightBarUi(
+                            dayLabel = if (i == 27) "Last night" else "Night ${i + 1}",
+                            median = med,
+                            min = med - 3 + i % 2,
+                            max = minOf(100, med + 2),
+                            count = 6,
+                            dayIndex = i,
+                        )
+                    }
+                },
+                spo2Below95Count = 1,
+                spo2Below90Count = 0,
+                spo2LowLimit = 90,
             )
             Metric.SKIN_TEMPERATURE -> BackgroundVitalsSummary(
                 usualNight = 34.1f,
@@ -195,6 +253,26 @@ object SampleData {
                 learning = false,
                 nights = (0 until 28).map { 34.1f + listOf(-0.2f, 0f, 0.1f, 0.2f, -0.1f, 0.3f, 0f)[it % 7] },
                 recent = listOf("6:30 AM" to "34.4 °C", "6:00 AM" to "34.3 °C", "5:30 AM" to "34.4 °C"),
+                tempNightBars = (0 until 28).map { i ->
+                    val dev = listOf(-0.2f, 0.0f, 0.1f, 0.2f, -0.1f, 0.3f, 0.0f)[i % 7]
+                    TempNightBarUi(
+                        dayLabel = if (i == 27) "Last night" else "Night ${i + 1}",
+                        deviation = dev,
+                        absolute = 34.1f + dev,
+                        dayIndex = i,
+                    )
+                },
+                tempTypicalBand = 0.2f,
+                tempRiseLimit = 1.0f,
+                tempTimeline = (0 until 10).map { i ->
+                    val skin = 33.4f + listOf(0.2f, 0.5f, 0.8f, 1.0f, 0.9f, 1.0f, 0.7f, 0.3f, 0.1f, 0.0f)[i]
+                    TempPointUi(
+                        tsMs = anchor + i * hourMs,
+                        time = "%02d:30".format(i),
+                        skin = skin,
+                        ambient = 23.5f + (i % 3) * 0.2f,
+                    )
+                },
             )
             else -> null
         }
@@ -214,23 +292,53 @@ object SampleData {
             null
         }
         val stress = if (metric == Metric.STRESS) {
+            val todayScores = (0 until 64).map { i ->
+                when {
+                    i >= 34 -> null
+                    i % 4 == 2 -> null
+                    i in 26..30 -> 70 + i % 3 * 6
+                    else -> 22 + (i * 7) % 25
+                }
+            }
+            val slotDetails = todayScores.mapIndexedNotNull { idx, score ->
+                score?.let {
+                    idx to StressSlotUi(
+                        slot = idx,
+                        time = "%02d:%02d".format(7 + idx / 4, (idx % 4) * 15),
+                        score = it,
+                        rmssdMs = (65 - it / 2).coerceAtLeast(14),
+                        bpm = 60 + it / 3,
+                    )
+                }
+            }.toMap()
+            val days = listOf("Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "Mon")
+            val weekVals = listOf(31, 28, 35, 42, 30, 33, 38)
             BackgroundStressSummary(
-                weekDays = listOf("Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "Mon"),
-                today = (0 until 64).map { i ->
-                    when {
-                        i >= 34 -> null
-                        i % 4 == 2 -> null
-                        i in 26..30 -> 70 + i % 3 * 6
-                        else -> 22 + (i * 7) % 25
-                    }
-                },
+                weekDays = days,
+                today = todayScores,
                 todayAverage = 38,
                 highMinutes = 45,
                 latest = "3:30 PM" to 74,
                 usualNightRmssd = 52,
                 lastNightRmssd = 47,
-                week = listOf(31, 28, 35, 42, 30, 33, 38),
+                week = weekVals,
                 learning = false,
+                todaySlots = slotDetails,
+                lowMinutes = 195,
+                mediumMinutes = 105,
+                weekBars = weekVals.mapIndexed { idx, avg ->
+                    StressWeekBarUi(
+                        dayLabel = days[idx],
+                        fullDate = days[idx],
+                        avgScore = avg,
+                        peakScore = avg + 32,
+                        highMinutes = if (avg >= 38) 45 else 15,
+                        dayIndex = idx,
+                    )
+                },
+                sleepHrvTrend = (0 until 28).map { i ->
+                    if (i == 9) "Night ${i + 1}" to null else "Night ${i + 1}" to (46 + (i * 5) % 11)
+                },
             )
         } else {
             null
@@ -328,9 +436,16 @@ object SampleData {
             Metric.SPO2 to TileValue("97", "%", "Yesterday", "Average while measuring"),
             Metric.SKIN_TEMPERATURE to TileValue("+0.3", "°C", "Last night", "vs. your 7-day baseline"),
             Metric.BODY_COMPOSITION to TileValue("21.4", "%", "Sep 20", "Body fat"),
-            Metric.STRESS to TileValue("Low", null, "Now"),
+            Metric.STRESS to TileValue("28", null, "Now"),
         ),
         sleepTile = TileValue("7h 24m", null, "Today", "11:10 PM–6:50 AM"),
+        bpMeta = HomeBpMeta(BpCategory.NORMAL, pulse = 64, uncertainty = 6),
+        hrMeta = HomeHrMeta(restingBpm = 58, minBpm = 48, maxBpm = 81, unreadAlerts = 1),
+        spo2Meta = HomeSpo2Meta(lastNightLow = 92, asleep = true),
+        tempMeta = HomeTempMeta(vsUsual = true),
+        bodyMeta = HomeBodyMeta(weightKg = 76.4f, muscleKg = 33.8f),
+        stressMeta = HomeStressMeta(StressLevel.LOW, rmssdMs = 54),
+        sleepMeta = HomeSleepMeta(deepMinutes = 108, lightMinutes = 210, remMinutes = 126, wakeMinutes = 16),
     )
 
     val sleep: SleepUi by lazy {

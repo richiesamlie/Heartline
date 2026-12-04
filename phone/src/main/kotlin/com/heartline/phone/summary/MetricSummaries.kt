@@ -52,6 +52,55 @@ data class MetricReading(
     val entries: List<Pair<String, String>> = emptyList(),
 )
 
+data class Spo2PointUi(
+    val tsMs: Long,
+    val time: String,
+    val percent: Int,
+    val asleep: Boolean,
+    val confirmation: Boolean = false,
+    val lowConfidence: Boolean = false,
+)
+
+data class Spo2NightBarUi(
+    val dayLabel: String,
+    val median: Int,
+    val min: Int,
+    val max: Int,
+    val count: Int,
+    val dayIndex: Int = 0,
+)
+
+data class TempPointUi(
+    val tsMs: Long,
+    val time: String,
+    val skin: Float,
+    val ambient: Float? = null,
+)
+
+data class TempNightBarUi(
+    val dayLabel: String,
+    val deviation: Float?,
+    val absolute: Float,
+    val dayIndex: Int = 0,
+)
+
+data class StressSlotUi(
+    val slot: Int,
+    val time: String,
+    val score: Int,
+    val rmssdMs: Int,
+    val bpm: Int,
+)
+
+data class StressWeekBarUi(
+    val dayLabel: String,
+    val fullDate: String,
+    val avgScore: Int,
+    val peakScore: Int,
+    val highMinutes: Int,
+    val dayIndex: Int = 0,
+)
+
 /**
  * Readings the watch takes by itself (blood oxygen hourly, skin temperature in sleep and by day):
  * the usual values, last night, the last 28 nights (oldest first) and today's latest readings.
@@ -67,6 +116,15 @@ data class BackgroundVitalsSummary(
     val nights: List<Float?> = emptyList(),
     val recent: List<Pair<String, String>> = emptyList(),
     val fahrenheit: Boolean = false,
+    val spo2Timeline: List<Spo2PointUi> = emptyList(),
+    val spo2NightBars: List<Spo2NightBarUi> = emptyList(),
+    val spo2Below95Count: Int = 0,
+    val spo2Below90Count: Int = 0,
+    val spo2LowLimit: Int = 90,
+    val tempNightBars: List<TempNightBarUi> = emptyList(),
+    val tempTypicalBand: Float? = null,
+    val tempRiseLimit: Float? = null,
+    val tempTimeline: List<TempPointUi> = emptyList(),
 )
 
 /**
@@ -86,6 +144,11 @@ data class BackgroundStressSummary(
     val weekDays: List<String> = emptyList(),
     val weekAboveUsual: Int? = null,
     val learning: Boolean = true,
+    val todaySlots: Map<Int, StressSlotUi> = emptyMap(),
+    val lowMinutes: Int = 0,
+    val mediumMinutes: Int = 0,
+    val weekBars: List<StressWeekBarUi> = emptyList(),
+    val sleepHrvTrend: List<Pair<String, Int?>> = emptyList(),
 )
 
 /**
@@ -118,14 +181,51 @@ object BackgroundStress {
         fun dateOf(ms: Long) = Instant.ofEpochMilli(ms).atZone(zone)
         val todays = scored.filter { dateOf(it.tsMs).toLocalDate() == today }
         val slots = arrayOfNulls<Int>(SLOTS)
+        val slotDetails = mutableMapOf<Int, StressSlotUi>()
         todays.forEach { s ->
             val t = dateOf(s.tsMs)
             val slot = (t.hour - FIRST_SLOT_HOUR) * 4 + t.minute / 15
-            if (slot in 0 until SLOTS) slots[slot] = maxOf(slots[slot] ?: 0, s.score!!)
+            if (slot in 0 until SLOTS) {
+                val score = s.score!!
+                if (score >= (slots[slot] ?: -1)) {
+                    slots[slot] = score
+                    slotDetails[slot] = StressSlotUi(
+                        slot = slot,
+                        time = "%02d:%02d".format(FIRST_SLOT_HOUR + slot / 4, (slot % 4) * 15),
+                        score = score,
+                        rmssdMs = s.rmssdMs.roundToInt(),
+                        bpm = s.bpm,
+                    )
+                }
+            }
         }
         val week = (6 downTo 0).map { back ->
             scored.filter { dateOf(it.tsMs).toLocalDate() == today.minusDays(back.toLong()) }
                 .takeIf { it.isNotEmpty() }?.map { it.score!! }?.average()?.roundToInt()
+        }
+        val weekBars = (6 downTo 0).mapNotNull { back ->
+            val d = today.minusDays(back.toLong())
+            val dayScored = scored.filter { dateOf(it.tsMs).toLocalDate() == d }
+            if (dayScored.isEmpty()) return@mapNotNull null
+            val dayMs = d.atStartOfDay(zone).toInstant().toEpochMilli()
+            StressWeekBarUi(
+                dayLabel = formatter.weekday(d),
+                fullDate = formatter.date(dayMs),
+                avgScore = dayScored.map { it.score!! }.average().roundToInt(),
+                peakScore = dayScored.maxOf { it.score!! },
+                highMinutes = dayScored.count { StressIndex.level(it.score!!) == StressLevel.HIGH } * 15,
+                dayIndex = 6 - back,
+            )
+        }
+        val sleepByDay = samples.filter { it.context == HrContext.SLEEP && it.rmssdMs > 0.0 }
+            .groupBy { VitalsBaseline.dayOf(it.tsMs, HrContext.SLEEP, zone) }
+        val todayEpoch = today.toEpochDay()
+        val sleepHrvTrend = (27 downTo 0).map { back ->
+            val dayEpoch = todayEpoch - back
+            val dayMs = LocalDate.ofEpochDay(dayEpoch).atStartOfDay(zone).toInstant().toEpochMilli()
+            val rmssds = sleepByDay[dayEpoch].orEmpty().map { it.rmssdMs }.sorted()
+            val median = if (rmssds.isEmpty()) null else rmssds[rmssds.size / 2].roundToInt()
+            formatter.date(dayMs) to median
         }
         return BackgroundStressSummary(
             today = slots.toList(),
@@ -138,6 +238,11 @@ object BackgroundStress {
             weekDays = (6 downTo 0).map { formatter.weekday(today.minusDays(it.toLong())) },
             weekAboveUsual = limits?.weekAboveUsual,
             learning = (limits?.confidence ?: 0.0) < 0.8,
+            todaySlots = slotDetails,
+            lowMinutes = todays.count { StressIndex.level(it.score!!) == StressLevel.LOW } * 15,
+            mediumMinutes = todays.count { StressIndex.level(it.score!!) == StressLevel.MEDIUM } * 15,
+            weekBars = weekBars,
+            sleepHrvTrend = sleepHrvTrend,
         )
     }
 }
@@ -186,6 +291,34 @@ object BackgroundVitals {
         val l = limits ?: computed
         val dayConfidence = maxOf(l.spo2DayConfidence, computed.spo2DayConfidence)
         val nightConfidence = maxOf(l.spo2NightConfidence, computed.spo2NightConfidence)
+        val latestTs = samples.maxOf { it.tsMs }
+        val timelineCutoff = latestTs - 24 * 3_600_000L
+        val spo2Timeline = samples.filter { it.tsMs >= timelineCutoff }
+            .sortedBy { it.tsMs }
+            .map { s ->
+                Spo2PointUi(
+                    tsMs = s.tsMs,
+                    time = formatter.time(s.tsMs),
+                    percent = s.percent,
+                    asleep = s.context == HrContext.SLEEP,
+                    confirmation = s.confirmation,
+                    lowConfidence = s.lowConfidence,
+                )
+            }
+        val spo2NightBars = (0 until 28).mapNotNull { i ->
+            val dayKey = today - 27 + i
+            val hist = history.days.firstOrNull { it.day == dayKey }?.let { Histogram(it.spo2Night) }
+                ?.takeIf { it.count >= VitalsBaseline.MIN_NIGHT_SPO2 } ?: return@mapNotNull null
+            val dayMs = LocalDate.ofEpochDay(dayKey).atStartOfDay(zoneId).toInstant().toEpochMilli()
+            Spo2NightBarUi(
+                dayLabel = formatter.date(dayMs),
+                median = hist.median()!!.roundToInt(),
+                min = hist.percentile(0.0).roundToInt(),
+                max = hist.percentile(1.0).roundToInt(),
+                count = hist.count,
+                dayIndex = i,
+            )
+        }
         return BackgroundVitalsSummary(
             usualDay = l.spo2DayNormal.toFloat().takeIf { dayConfidence >= 0.5 },
             usualNight = l.spo2NightNormal.toFloat().takeIf { nightConfidence >= 0.5 },
@@ -194,6 +327,11 @@ object BackgroundVitals {
             learning = l.spo2Confidence < 0.8,
             nights = (0 until 28).map { i -> VitalsBaseline.nightSpo2(history, today - 27 + i)?.toFloat() },
             recent = samples.takeLast(6).reversed().map { formatter.time(it.tsMs) to "${it.percent} %" },
+            spo2Timeline = spo2Timeline,
+            spo2NightBars = spo2NightBars,
+            spo2Below95Count = spo2Timeline.count { it.percent < 95 },
+            spo2Below90Count = spo2Timeline.count { it.percent < 90 },
+            spo2LowLimit = l.spo2Low,
         )
     }
 
@@ -212,17 +350,48 @@ object BackgroundVitals {
         fun tempValue(c: Float) = if (fahrenheit) c * 9f / 5f + 32f else c
         fun tempDelta(c: Float) = if (fahrenheit) c * 9f / 5f else c
         val unit = if (fahrenheit) "°F" else "°C"
+        val baselineC = freshLimits?.tempBaseline ?: base?.first?.toFloat()
         val nightDelta = freshLimits?.lastNightDeviation
             ?: VitalsBaseline.nightTemp(history, today)?.let { t -> base?.let { (t - it.first).toFloat() } }
+        val learning = (freshLimits?.tempNights ?: base?.third ?: 0) < VitalsBaseline.TEMP_SHOW_NIGHTS
+        val tempNightBars = (0 until 28).mapNotNull { i ->
+            val dayKey = today - 27 + i
+            val nightC = VitalsBaseline.nightTemp(history, dayKey)?.toFloat() ?: return@mapNotNull null
+            val dayMs = LocalDate.ofEpochDay(dayKey).atStartOfDay(zoneId).toInstant().toEpochMilli()
+            val dev = if (!learning && baselineC != null) tempDelta(nightC - baselineC) else null
+            TempNightBarUi(
+                dayLabel = formatter.date(dayMs),
+                deviation = dev,
+                absolute = tempValue(nightC),
+                dayIndex = i,
+            )
+        }
+        val latestTempTs = samples.maxOf { it.tsMs }
+        val tempTimeline = samples.filter { it.tsMs >= latestTempTs - 24 * 3_600_000L }
+            .sortedBy { it.tsMs }
+            .map { s ->
+                TempPointUi(
+                    tsMs = s.tsMs,
+                    time = formatter.time(s.tsMs),
+                    skin = tempValue(s.skinC),
+                    ambient = s.ambientC?.let(::tempValue),
+                )
+            }
+        val sdC = freshLimits?.tempSd ?: base?.second?.toFloat()
+        val riseC = freshLimits?.tempRise ?: limits?.tempRise ?: VitalsBaseline.rise(limits?.sensitivity ?: AlertSensitivity.STANDARD).celsius
         return BackgroundVitalsSummary(
-            usualNight = (freshLimits?.tempBaseline ?: base?.first?.toFloat())?.let(::tempValue),
+            usualNight = baselineC?.let(::tempValue),
             lastNight = nightDelta?.let(::tempDelta),
-            learning = (freshLimits?.tempNights ?: base?.third ?: 0) < VitalsBaseline.TEMP_SHOW_NIGHTS,
+            learning = learning,
             nights = (0 until 28).map { i -> VitalsBaseline.nightTemp(history, today - 27 + i)?.toFloat()?.let(::tempValue) },
             recent = samples.takeLast(6).reversed().map {
                 formatter.time(it.tsMs) to String.format(Locale.US, "%.1f $unit", tempValue(it.skinC))
             },
             fahrenheit = fahrenheit,
+            tempNightBars = tempNightBars,
+            tempTypicalBand = if (!learning) sdC?.let(::tempDelta) else null,
+            tempRiseLimit = if (!learning) riseC.let(::tempDelta) else null,
+            tempTimeline = tempTimeline,
         )
     }
 

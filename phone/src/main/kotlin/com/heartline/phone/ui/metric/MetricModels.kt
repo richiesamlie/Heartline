@@ -74,8 +74,7 @@ class MetricDetailViewModel(
     }
 
     private val stress: Flow<BackgroundStressSummary?> = if (heart != null && metric == Metric.STRESS) {
-        val weekStart = today.minusDays(6).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        combine(heart.stressSince(weekStart), stressLimits) { s, l -> BackgroundStress.ui(s, l, today, formatter) }
+        combine(heart.stressSince(since), stressLimits) { s, l -> BackgroundStress.ui(s, l, today, formatter) }
     } else {
         flowOf(null)
     }

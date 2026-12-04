@@ -3,43 +3,56 @@
 
 package com.heartline.phone.ui.home
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import com.heartline.phone.link.WatchLinkUi
-import com.heartline.phone.ui.components.WatchLinkCard
-import com.heartline.shared.sync.PeerProbe
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.heartline.phone.R
 import com.heartline.phone.format.label
+import com.heartline.phone.link.WatchLinkUi
 import com.heartline.phone.summary.TileValue
+import com.heartline.phone.ui.bp.bpCategory
 import com.heartline.phone.ui.components.IconBadge
 import com.heartline.phone.ui.components.MetricValue
 import com.heartline.phone.ui.components.MiniWave
 import com.heartline.phone.ui.components.ReachabilityScaffold
 import com.heartline.phone.ui.components.ResultBadge
 import com.heartline.phone.ui.components.RoundedCard
+import com.heartline.phone.ui.components.WatchLinkCard
 import com.heartline.phone.ui.components.gutter
 import com.heartline.phone.ui.components.icon
 import com.heartline.phone.ui.theme.HeartlineTheme
 import com.heartline.shared.model.Metric
+import com.heartline.shared.profile.StressLevel
+import com.heartline.shared.sync.PeerProbe
 
 @Composable
 fun HomeScreen(
@@ -123,35 +136,269 @@ fun HomeScreen(
             }
         }
         item {
-            TileCard(Metric.BLOOD_PRESSURE, state.tiles[Metric.BLOOD_PRESSURE], large = true, onOpenMetric = onOpenMetric, modifier = Modifier.gutter())
+            BpTileCard(
+                value = state.tiles[Metric.BLOOD_PRESSURE],
+                meta = state.bpMeta,
+                onClick = { onOpenMetric(Metric.BLOOD_PRESSURE) },
+                modifier = Modifier.gutter(),
+            )
         }
         item {
             Row(Modifier.gutter().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TileCard(Metric.HEART_RATE, state.tiles[Metric.HEART_RATE], onOpenMetric = onOpenMetric, modifier = Modifier.weight(1f).fillMaxHeight())
-                TileCard(Metric.SPO2, state.tiles[Metric.SPO2], onOpenMetric = onOpenMetric, modifier = Modifier.weight(1f).fillMaxHeight())
-            }
-        }
-        item {
-            Row(Modifier.gutter().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TileCard(
-                    Metric.SKIN_TEMPERATURE,
-                    state.tiles[Metric.SKIN_TEMPERATURE],
-                    onOpenMetric = onOpenMetric,
+                HrTileCard(
+                    value = state.tiles[Metric.HEART_RATE],
+                    meta = state.hrMeta,
+                    onClick = { onOpenMetric(Metric.HEART_RATE) },
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
-                TileCard(
-                    Metric.BODY_COMPOSITION,
-                    state.tiles[Metric.BODY_COMPOSITION],
-                    onOpenMetric = onOpenMetric,
+                Spo2TileCard(
+                    value = state.tiles[Metric.SPO2],
+                    meta = state.spo2Meta,
+                    onClick = { onOpenMetric(Metric.SPO2) },
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             }
         }
         item {
             Row(Modifier.gutter().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TileCard(Metric.STRESS, state.tiles[Metric.STRESS], onOpenMetric = onOpenMetric, modifier = Modifier.weight(1f).fillMaxHeight())
-                SleepTileCard(state.sleepTile, onClick = onOpenSleep, modifier = Modifier.weight(1f).fillMaxHeight())
+                TempTileCard(
+                    value = state.tiles[Metric.SKIN_TEMPERATURE],
+                    meta = state.tempMeta,
+                    onClick = { onOpenMetric(Metric.SKIN_TEMPERATURE) },
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+                BodyTileCard(
+                    value = state.tiles[Metric.BODY_COMPOSITION],
+                    meta = state.bodyMeta,
+                    onClick = { onOpenMetric(Metric.BODY_COMPOSITION) },
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
             }
+        }
+        item {
+            Row(Modifier.gutter().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StressTileCard(
+                    value = state.tiles[Metric.STRESS],
+                    meta = state.stressMeta,
+                    onClick = { onOpenMetric(Metric.STRESS) },
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+                SleepTileCard(
+                    value = state.sleepTile,
+                    meta = state.sleepMeta,
+                    onClick = onOpenSleep,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BpTileCard(
+    value: TileValue?,
+    meta: HomeBpMeta?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = HeartlineTheme.colors
+    MetricCard(
+        Metric.BLOOD_PRESSURE,
+        caption = value?.caption,
+        compact = false,
+        onClick = onClick,
+        modifier = modifier,
+    ) {
+        if (value == null) {
+            SmallCaption(stringResource(R.string.no_data_yet))
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                MetricValue(value.value, value.unit, large = true)
+                meta?.category?.let { cat ->
+                    StatusPill(stringResource(cat.label), colors.bpCategory(cat))
+                }
+            }
+            val secondary = when {
+                meta?.uncertainty != null && meta.pulse != null ->
+                    stringResource(R.string.home_bp_meta_pulse_unc, meta.uncertainty, meta.pulse)
+                meta?.uncertainty != null ->
+                    stringResource(R.string.home_bp_meta_unc, meta.uncertainty)
+                meta?.pulse != null ->
+                    stringResource(R.string.bp_pulse, meta.pulse)
+                else -> null
+            }
+            secondary?.let {
+                Spacer(Modifier.height(4.dp))
+                SmallCaption(it)
+            }
+            value.detail?.let { SmallCaption(it) }
+        }
+    }
+}
+
+@Composable
+private fun HrTileCard(
+    value: TileValue?,
+    meta: HomeHrMeta?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = HeartlineTheme.colors
+    MetricCard(
+        Metric.HEART_RATE,
+        caption = value?.caption,
+        compact = true,
+        onClick = onClick,
+        modifier = modifier,
+    ) {
+        if (value == null) {
+            SmallCaption(stringResource(R.string.no_data_yet))
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                MetricValue(value.value, value.unit, large = false)
+                if ((meta?.unreadAlerts ?: 0) > 0) {
+                    StatusPill(stringResource(R.string.alerts_unread, meta!!.unreadAlerts), colors.statusWarn)
+                }
+            }
+            val detail = when {
+                meta?.restingBpm != null && meta.minBpm != null && meta.maxBpm != null ->
+                    stringResource(R.string.home_hr_resting_range, meta.restingBpm, meta.minBpm, meta.maxBpm)
+                meta?.restingBpm != null ->
+                    stringResource(R.string.home_hr_resting, meta.restingBpm)
+                meta?.minBpm != null && meta.maxBpm != null ->
+                    stringResource(R.string.home_hr_range, meta.minBpm, meta.maxBpm)
+                else -> value.detail
+            }
+            detail?.let { SmallCaption(it) }
+        }
+    }
+}
+
+@Composable
+private fun Spo2TileCard(
+    value: TileValue?,
+    meta: HomeSpo2Meta?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    MetricCard(
+        Metric.SPO2,
+        caption = value?.caption,
+        compact = true,
+        onClick = onClick,
+        modifier = modifier,
+    ) {
+        if (value == null) {
+            SmallCaption(stringResource(R.string.no_data_yet))
+        } else {
+            MetricValue(value.value, value.unit, large = false)
+            val detail = when {
+                meta?.lastNightLow != null -> stringResource(R.string.home_spo2_night_low, meta.lastNightLow)
+                meta?.asleep == true -> stringResource(R.string.home_spo2_asleep)
+                meta?.asleep == false -> stringResource(R.string.home_spo2_awake)
+                else -> value.detail
+            }
+            detail?.let { SmallCaption(it) }
+        }
+    }
+}
+
+@Composable
+private fun TempTileCard(
+    value: TileValue?,
+    meta: HomeTempMeta?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    MetricCard(
+        Metric.SKIN_TEMPERATURE,
+        caption = value?.caption,
+        compact = true,
+        onClick = onClick,
+        modifier = modifier,
+    ) {
+        if (value == null) {
+            SmallCaption(stringResource(R.string.no_data_yet))
+        } else {
+            MetricValue(value.value, value.unit, large = false)
+            val detail = when {
+                meta?.vsUsual == true -> stringResource(R.string.home_temp_vs_usual)
+                meta?.learning == true -> stringResource(R.string.home_temp_learning)
+                else -> value.detail
+            }
+            detail?.let { SmallCaption(it) }
+        }
+    }
+}
+
+@Composable
+private fun BodyTileCard(
+    value: TileValue?,
+    meta: HomeBodyMeta?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    MetricCard(
+        Metric.BODY_COMPOSITION,
+        caption = value?.caption,
+        compact = true,
+        onClick = onClick,
+        modifier = modifier,
+    ) {
+        if (value == null) {
+            SmallCaption(stringResource(R.string.no_data_yet))
+        } else {
+            MetricValue(value.value, value.unit, large = false)
+            val detail = when {
+                meta?.weightKg != null -> stringResource(R.string.home_body_fat_weight, meta.weightKg)
+                meta?.muscleKg != null -> stringResource(R.string.home_body_fat_muscle, meta.muscleKg)
+                else -> value.detail
+            }
+            detail?.let { SmallCaption(it) }
+        }
+    }
+}
+
+@Composable
+private fun StressTileCard(
+    value: TileValue?,
+    meta: HomeStressMeta?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = HeartlineTheme.colors
+    MetricCard(
+        Metric.STRESS,
+        caption = value?.caption,
+        compact = true,
+        onClick = onClick,
+        modifier = modifier,
+    ) {
+        if (value == null) {
+            SmallCaption(stringResource(R.string.no_data_yet))
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MetricValue(value.value, value.unit, large = false)
+                meta?.let { m ->
+                    val (labelRes, tint) = when (m.level) {
+                        StressLevel.LOW -> R.string.widget_stress_low to colors.statusNormal
+                        StressLevel.MEDIUM -> R.string.widget_stress_medium to colors.stress
+                        StressLevel.HIGH -> R.string.widget_stress_high to colors.statusAlert
+                    }
+                    StatusPill(stringResource(labelRes), tint)
+                }
+            }
+            val detail = meta?.rmssdMs?.let { stringResource(R.string.home_stress_hrv, it) } ?: value.detail
+            detail?.let { SmallCaption(it) }
         }
     }
 }
@@ -160,6 +407,7 @@ fun HomeScreen(
 @Composable
 private fun SleepTileCard(
     value: TileValue?,
+    meta: HomeSleepMeta? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -177,34 +425,58 @@ private fun SleepTileCard(
             SmallCaption(stringResource(R.string.no_data_yet))
         } else {
             MetricValue(value.value, value.unit, large = false)
+            if (meta != null && meta.totalMinutes > 0) {
+                Spacer(Modifier.height(6.dp))
+                SleepMiniStageBar(meta)
+                Spacer(Modifier.height(4.dp))
+            }
             value.detail?.let { SmallCaption(it) }
         }
     }
 }
 
-/** Metric tile showing the latest value, or an empty hint until a measurement exists. */
 @Composable
-private fun TileCard(
-    metric: Metric,
-    value: TileValue?,
-    modifier: Modifier = Modifier,
-    large: Boolean = false,
-    onOpenMetric: (Metric) -> Unit,
-) {
-    MetricCard(
-        metric,
-        caption = value?.caption,
-        compact = !large,
-        onClick = { onOpenMetric(metric) },
-        modifier = modifier,
-    ) {
-        if (value == null) {
-            SmallCaption(stringResource(R.string.no_data_yet))
-        } else {
-            MetricValue(value.value, value.unit, large = large && metric != Metric.STRESS)
-            value.detail?.let { SmallCaption(it) }
+private fun SleepMiniStageBar(meta: HomeSleepMeta) {
+    val colors = HeartlineTheme.colors
+    val wakeColor = colors.statusWarn
+    val remColor = colors.spo2
+    val lightColor = colors.sleep.copy(alpha = 0.55f)
+    val deepColor = colors.sleep
+    val total = meta.totalMinutes.toFloat().coerceAtLeast(1f)
+    val parts = listOf(
+        meta.deepMinutes to deepColor,
+        meta.lightMinutes to lightColor,
+        meta.remMinutes to remColor,
+        meta.wakeMinutes to wakeColor,
+    ).filter { it.first > 0 }
+    Canvas(Modifier.fillMaxWidth().height(6.dp)) {
+        val r = CornerRadius(size.height / 2f, size.height / 2f)
+        val clip = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, r)) }
+        clipPath(clip) {
+            var x = 0f
+            parts.forEachIndexed { idx, (minutes, color) ->
+                val w = if (idx == parts.lastIndex) (size.width - x) else (minutes / total) * size.width
+                if (w > 0f) {
+                    drawRect(color = color, topLeft = Offset(x, 0f), size = Size(w, size.height))
+                    x += w
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun StatusPill(text: String, color: Color) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = color,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(color.copy(alpha = 0.16f))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        maxLines = 1,
+    )
 }
 
 @Composable

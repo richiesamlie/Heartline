@@ -1144,4 +1144,74 @@
     <string name="sleep_arch_transitions">%1$d 次阶段转换</string>
     <string name="sleep_trends_stages_chip">按阶段</string>
     <string name="a11y_sleep_hr_chart">从 %1$s 到 %2$s 的夜间心率曲线</string>
+
+    <!-- Home tile enhancements -->
+    <string name="home_bp_meta_pulse_unc">±%1$d · 脉搏 %2$d bpm</string>
+    <string name="home_bp_meta_unc">±%1$d mmHg</string>
+    <string name="home_hr_resting_range">静息 %1$d · %2$d–%3$d</string>
+    <string name="home_hr_range">今日 %1$d–%2$d bpm</string>
+    <string name="home_spo2_night_low">夜间最低 %1$d%%</string>
+    <string name="home_spo2_asleep">睡眠期间</string>
+    <string name="home_spo2_awake">清醒期间</string>
+    <string name="home_temp_vs_usual">对比平时夜间</string>
+    <string name="home_temp_learning">正在学习基线</string>
+    <string name="home_body_fat_weight">体脂 · %1$.1f kg</string>
+    <string name="home_body_fat_muscle">体脂 · 骨骼肌 %1$.1f kg</string>
+    <string name="home_stress_hrv">HRV %1$d ms</string>
+
+    <!-- SpO2 & Skin temperature details -->
+    <string name="spo2_timeline_title">最近 24 小时</string>
+    <string name="spo2_scrub_hint">点击或拖动查看详情</string>
+    <string name="spo2_below_95">低于 95%</string>
+    <string name="spo2_below_90">低于 90%</string>
+    <string name="spo2_ref_range">静息典型范围：95–100%</string>
+    <string name="spo2_tag_asleep">睡眠</string>
+    <string name="spo2_tag_awake">清醒</string>
+    <string name="spo2_tag_recheck">复测</string>
+    <string name="spo2_tag_low_conf">低置信度</string>
+    <string name="spo2_night_callout">%1$s · 中位 %2$d%%（%3$d–%4$d%%）</string>
+    <string name="spo2_readings_count">%1$d 次读数</string>
+    <string name="a11y_spo2_timeline">最近 24 小时血氧读数</string>
+    <string name="a11y_spo2_nights">最近 28 晚夜间血氧范围</string>
+
+    <string name="temp_typical_range">典型波动</string>
+    <string name="temp_typical_value">±%1$.1f %2$s</string>
+    <string name="temp_nights_deviation_title">最近 28 晚 · 对比平时</string>
+    <string name="temp_timeline_title">近期读数 · 皮肤与环境</string>
+    <string name="temp_legend_skin">皮肤</string>
+    <string name="temp_legend_ambient">环境</string>
+    <string name="temp_alert_line">提醒 +%1$.1f</string>
+    <string name="temp_callout_dev">%1$s · %2$+.1f %3$s（%4$.1f %3$s）</string>
+    <string name="temp_callout_point">%1$s · 皮肤 %2$.1f %3$s</string>
+    <string name="temp_callout_ambient">环境 %1$.1f %2$s</string>
+    <string name="a11y_temp_nights">最近 28 晚夜间皮肤温度变化</string>
+    <string name="a11y_temp_timeline">近期皮肤温度与环境温度读数</string>
+
+    <!-- Stress details -->
+    <string name="stress_low_time">低</string>
+    <string name="stress_medium_time">中</string>
+    <string name="stress_scale_low">低 0–33</string>
+    <string name="stress_scale_medium">中 34–66</string>
+    <string name="stress_scale_high">高 67–100</string>
+    <string name="stress_slot_callout">%1$s · %2$d（%3$s）· HRV %4$d ms · %5$d bpm</string>
+    <string name="stress_week_callout">%1$s · 均值 %2$d（%3$s）</string>
+    <string name="stress_week_peak">峰值 %1$d</string>
+    <string name="stress_sleep_hrv_title">睡眠 HRV · 最近 28 晚</string>
+    <string name="stress_sleep_hrv_usual">平时 %1$d ms</string>
+    <string name="stress_sleep_hrv_callout">%1$s · %2$d ms</string>
+    <string name="a11y_stress_today">今日 7:00 到 23:00 每 15 分钟压力分数</string>
+    <string name="a11y_stress_week">最近 7 天每日平均压力分数</string>
+    <string name="a11y_stress_sleep_hrv">最近 28 晚睡眠 HRV 趋势</string>
+
+    <!-- Blood pressure details -->
+    <string name="bp_pulse_pressure">脉压差</string>
+    <string name="bp_map">平均动脉压 (MAP)</string>
+    <string name="bp_mmhg_value">%1$d mmHg</string>
+    <string name="bp_morning_avg">晨间均值</string>
+    <string name="bp_evening_avg">晚间均值</string>
+    <string name="bp_category_dist_title">最近 30 天分级占比</string>
+    <string name="bp_range_summary">%1$d–%2$d / %3$d–%4$d mmHg</string>
+    <string name="bp_callout_reading">%1$s %2$s · %3$d/%4$d mmHg</string>
+    <string name="bp_show_all">查看全部（%1$d）</string>
+    <string name="bp_show_less">收起</string>
 </resources>

@@ -34,6 +34,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
 import java.util.UUID
 import kotlin.math.roundToInt
 
@@ -57,8 +59,13 @@ data class BpReadingUi(
     val channels: String? = null,
     val bodyState: String? = null,
     val heartRateDominated: Boolean = false,
+    val atMs: Long = 0L,
 ) {
     val category get() = BpCategory.of(systolic, diastolic)
+
+    val pulsePressure: Int get() = systolic - diastolic
+
+    val mapMmHg: Int get() = ((systolic + 2.0 * diastolic) / 3.0).roundToInt()
 
     /** The ± is too wide for a category (algorithm 6.5): the number and ± are shown without one. */
     val wideRange get() = (uncertainty ?: 0) > com.heartline.shared.bp.BpEstimator.RANGE_ONLY_SD
@@ -66,6 +73,60 @@ data class BpReadingUi(
         if (it == BpSafety.VERY_HIGH && heartRateDominated) BpSafety.NONE else it
     }
     val refined get() = watchSystolic != null
+}
+
+data class BpCategoryShare(
+    val normal: Int = 0,
+    val elevated: Int = 0,
+    val stage1: Int = 0,
+    val stage2OrCrisis: Int = 0,
+) {
+    val total: Int get() = normal + elevated + stage1 + stage2OrCrisis
+}
+
+data class BpWindowSummary(
+    val average7: Pair<Int, Int>? = null,
+    val average30: Pair<Int, Int>? = null,
+    val morningAverage: Pair<Int, Int>? = null,
+    val eveningAverage: Pair<Int, Int>? = null,
+    val categoryShare30: BpCategoryShare? = null,
+)
+
+/** Pure 7/30-day window, morning/evening split, and category breakdown summaries for BP. */
+object BpSummaryFormat {
+    fun summarize(
+        readings: List<BpReadingUi>,
+        nowMs: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): BpWindowSummary {
+        fun averageOf(list: List<BpReadingUi>): Pair<Int, Int>? {
+            if (list.isEmpty()) return null
+            return list.map { it.systolic }.average().roundToInt() to list.map { it.diastolic }.average().roundToInt()
+        }
+        fun window(days: Int) = readings.filter { it.atMs > 0L && nowMs - it.atMs <= days * BpCalibration.DAY_MS }
+        val w7 = window(7)
+        val w30 = window(30)
+        val morning = w30.filter { Instant.ofEpochMilli(it.atMs).atZone(zone).hour in 4..11 }
+        val evening = w30.filter { Instant.ofEpochMilli(it.atMs).atZone(zone).hour in 17..23 }
+        val categorized = w30.filter { !it.wideRange }
+        val share = if (categorized.size >= 2) {
+            BpCategoryShare(
+                normal = categorized.count { it.category == BpCategory.NORMAL },
+                elevated = categorized.count { it.category == BpCategory.ELEVATED },
+                stage1 = categorized.count { it.category == BpCategory.HIGH_STAGE_1 },
+                stage2OrCrisis = categorized.count { it.category == BpCategory.HIGH_STAGE_2 || it.category == BpCategory.CRISIS },
+            )
+        } else {
+            null
+        }
+        return BpWindowSummary(
+            average7 = averageOf(w7),
+            average30 = averageOf(w30),
+            morningAverage = averageOf(morning),
+            eveningAverage = averageOf(evening),
+            categoryShare30 = share,
+        )
+    }
 }
 
 data class BpHomeUi(
@@ -90,6 +151,9 @@ data class BpHomeUi(
     val personalRange80: Int? = null,
     /** Conditions and medicines that change the model (algorithm 5), stored with the calibration. */
     val profile: BpProfile = BpProfile.NONE,
+    val morningAverage: Pair<Int, Int>? = null,
+    val eveningAverage: Pair<Int, Int>? = null,
+    val categoryShare30: BpCategoryShare? = null,
 ) {
     fun toShareSummary() = BpShareSummary(
         readings = readings.map { r ->
@@ -125,6 +189,7 @@ class BpHomeViewModel(
     private val exportsDir: java.io.File? = null,
     private val now: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = { UUID.randomUUID().toString() },
+    private val zone: ZoneId = ZoneId.systemDefault(),
 ) : ViewModel() {
     val state: StateFlow<BpHomeUi> = combine(repository.calibration, repository.readings, repository.validations) { calibration, records, validations ->
         val readings = records.mapNotNull { r ->
@@ -144,37 +209,39 @@ class BpHomeViewModel(
                 s.channels,
                 s.bodyState,
                 s.heartRateDominated,
+                atMs = r.startedAtMs,
             ) to r.startedAtMs
         }
+        val nowMs = now()
+        val uiReadings = readings.map { it.first }
         val latest = readings.firstOrNull()
-        fun average(days: Int): Pair<Int, Int>? {
-            val window = readings.filter { now() - it.second <= days * BpCalibration.DAY_MS }.map { it.first }
-            if (window.isEmpty()) return null
-            return window.map { it.systolic }.average().roundToInt() to window.map { it.diastolic }.average().roundToInt()
-        }
+        val windowSummary = BpSummaryFormat.summarize(uiReadings, nowMs, zone)
         BpHomeUi(
-            calibrated = calibration?.isValid(now()) == true,
-            daysLeft = calibration?.daysLeft(now()) ?: 0,
+            calibrated = calibration?.isValid(nowMs) == true,
+            daysLeft = calibration?.daysLeft(nowMs) ?: 0,
             latest = readings.firstOrNull()?.first,
-            readings = readings.map { it.first },
-            average7 = average(7),
-            average30 = average(30),
+            readings = uiReadings,
+            average7 = windowSummary.average7,
+            average30 = windowSummary.average30,
             accuracy = BpAccuracy.of(validations.map { BpPair(it.watchSystolic, it.watchDiastolic, it.cuffSystolic, it.cuffDiastolic) }),
-            canValidateLatest = latest != null && now() - latest.second <= VALIDATION_WINDOW_MS && validations.none { it.readingId == latest.first.id },
-            drift = calibration?.takeIf { it.isValid(now()) }?.let { cal ->
+            canValidateLatest = latest != null && nowMs - latest.second <= VALIDATION_WINDOW_MS && validations.none { it.readingId == latest.first.id },
+            drift = calibration?.takeIf { it.isValid(nowMs) }?.let { cal ->
                 // Readings since the last cuff point that keep landing beyond the calibration, the same way.
                 val since = cal.timedPoints().maxOf { it.second }
                 val reference = cal.timedPoints().map { it.first.cuffSystolic }.average()
                 BpDrift.fromReadings(readings.filter { it.second > since }.reversed().map { (ui, _) -> ui.beyondCalibration to ui.systolic - reference })
             },
-            recalibrate = calibration?.takeIf { it.isValid(now()) }?.let { cal ->
+            recalibrate = calibration?.takeIf { it.isValid(nowMs) }?.let { cal ->
                 // Cuff checks that keep disagreeing the same way although each one was added to the calibration.
                 BpDrift.fromResiduals(validations.filter { it.atMs >= cal.createdAtMs }.sortedBy { it.atMs }.map { (it.watchSystolic - it.cuffSystolic).toDouble() }) != null
             } ?: false,
-            calibrationSpan = calibration?.takeIf { it.isValid(now()) }?.systolicSpan,
+            calibrationSpan = calibration?.takeIf { it.isValid(nowMs) }?.systolicSpan,
             cuffChecksInCalibration = calibration?.extraPoints?.size ?: 0,
             personalRange80 = BpConformal.halfWidth(validations.map { (it.watchSystolic - it.cuffSystolic).toDouble() })?.roundToInt(),
             profile = calibration?.profile ?: BpProfile.NONE,
+            morningAverage = windowSummary.morningAverage,
+            eveningAverage = windowSummary.eveningAverage,
+            categoryShare30 = windowSummary.categoryShare30,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BpHomeUi())
 

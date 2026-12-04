@@ -1194,4 +1194,74 @@
     <string name="ai_sleep_goal">Goal: %1$s</string>
     <string name="ai_sleep_usual">Usual: %1$s</string>
     <string name="ai_sleep_regularity">Sleep Regularity Index (SRI): %1$d/100</string>
+
+    <!-- Home tile enhancements -->
+    <string name="home_bp_meta_pulse_unc">±%1$d · Pulse %2$d bpm</string>
+    <string name="home_bp_meta_unc">±%1$d mmHg</string>
+    <string name="home_hr_resting_range">Resting %1$d · %2$d–%3$d</string>
+    <string name="home_hr_range">Today %1$d–%2$d bpm</string>
+    <string name="home_spo2_night_low">Night low %1$d%%</string>
+    <string name="home_spo2_asleep">While asleep</string>
+    <string name="home_spo2_awake">While awake</string>
+    <string name="home_temp_vs_usual">vs. usual night</string>
+    <string name="home_temp_learning">Learning baseline</string>
+    <string name="home_body_fat_weight">Body fat · %1$.1f kg</string>
+    <string name="home_body_fat_muscle">Body fat · Muscle %1$.1f kg</string>
+    <string name="home_stress_hrv">HRV %1$d ms</string>
+
+    <!-- SpO2 & Skin temperature details -->
+    <string name="spo2_timeline_title">Last 24 hours</string>
+    <string name="spo2_scrub_hint">Tap or drag to inspect</string>
+    <string name="spo2_below_95">Below 95%</string>
+    <string name="spo2_below_90">Below 90%</string>
+    <string name="spo2_ref_range">Typical at rest: 95–100%</string>
+    <string name="spo2_tag_asleep">Asleep</string>
+    <string name="spo2_tag_awake">Awake</string>
+    <string name="spo2_tag_recheck">Re-checked</string>
+    <string name="spo2_tag_low_conf">Low confidence</string>
+    <string name="spo2_night_callout">%1$s · Median %2$d%% (%3$d–%4$d%%)</string>
+    <string name="spo2_readings_count">%1$d readings</string>
+    <string name="a11y_spo2_timeline">Blood oxygen readings over the last 24 hours</string>
+    <string name="a11y_spo2_nights">Nocturnal blood oxygen ranges over the last 28 nights</string>
+
+    <string name="temp_typical_range">Typical band</string>
+    <string name="temp_typical_value">±%1$.1f %2$s</string>
+    <string name="temp_nights_deviation_title">Last 28 nights · vs. usual</string>
+    <string name="temp_timeline_title">Recent readings · skin &amp; ambient</string>
+    <string name="temp_legend_skin">Skin</string>
+    <string name="temp_legend_ambient">Ambient</string>
+    <string name="temp_alert_line">Alert +%1$.1f</string>
+    <string name="temp_callout_dev">%1$s · %2$+.1f %3$s (%4$.1f %3$s)</string>
+    <string name="temp_callout_point">%1$s · Skin %2$.1f %3$s</string>
+    <string name="temp_callout_ambient">Ambient %1$.1f %2$s</string>
+    <string name="a11y_temp_nights">Nocturnal skin temperature deviations over the last 28 nights</string>
+    <string name="a11y_temp_timeline">Recent skin and ambient temperature readings</string>
+
+    <!-- Stress details -->
+    <string name="stress_low_time">Low</string>
+    <string name="stress_medium_time">Medium</string>
+    <string name="stress_scale_low">Low 0–33</string>
+    <string name="stress_scale_medium">Medium 34–66</string>
+    <string name="stress_scale_high">High 67–100</string>
+    <string name="stress_slot_callout">%1$s · %2$d (%3$s) · HRV %4$d ms · %5$d bpm</string>
+    <string name="stress_week_callout">%1$s · Avg %2$d (%3$s)</string>
+    <string name="stress_week_peak">Peak %1$d</string>
+    <string name="stress_sleep_hrv_title">Sleep HRV · last 28 nights</string>
+    <string name="stress_sleep_hrv_usual">Usual %1$d ms</string>
+    <string name="stress_sleep_hrv_callout">%1$s · %2$d ms</string>
+    <string name="a11y_stress_today">Today stress score every 15 minutes from 7:00 to 23:00</string>
+    <string name="a11y_stress_week">Daily average stress score over the last 7 days</string>
+    <string name="a11y_stress_sleep_hrv">Sleep HRV trend over the last 28 nights</string>
+
+    <!-- Blood pressure details -->
+    <string name="bp_pulse_pressure">Pulse pressure</string>
+    <string name="bp_map">Mean pressure (MAP)</string>
+    <string name="bp_mmhg_value">%1$d mmHg</string>
+    <string name="bp_morning_avg">Morning avg</string>
+    <string name="bp_evening_avg">Evening avg</string>
+    <string name="bp_category_dist_title">Last 30 days by category</string>
+    <string name="bp_range_summary">%1$d–%2$d / %3$d–%4$d mmHg</string>
+    <string name="bp_callout_reading">%1$s %2$s · %3$d/%4$d mmHg</string>
+    <string name="bp_show_all">Show all (%1$d)</string>
+    <string name="bp_show_less">Show fewer</string>
 </resources>

@@ -5,9 +5,12 @@ package com.heartline.phone.ui.bp
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,52 +18,62 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.heartline.phone.R
 import com.heartline.phone.format.bpChannelNames
 import com.heartline.phone.format.label
-import com.heartline.phone.ui.components.ShareAction
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.AlertDialog
 import com.heartline.phone.ui.components.CardRow
 import com.heartline.phone.ui.components.CardTitle
 import com.heartline.phone.ui.components.IconBadge
+import com.heartline.phone.ui.components.LinkButton
 import com.heartline.phone.ui.components.MetricValue
 import com.heartline.phone.ui.components.PillButton
 import com.heartline.phone.ui.components.ReachabilityScaffold
 import com.heartline.phone.ui.components.RoundedCard
 import com.heartline.phone.ui.components.SectionHeader
+import com.heartline.phone.ui.components.ShareAction
 import com.heartline.phone.ui.components.StatColumn
 import com.heartline.phone.ui.components.TonalPillButton
 import com.heartline.phone.ui.components.describe
@@ -74,6 +87,10 @@ import com.heartline.shared.bp.BpDrift
 import com.heartline.shared.bp.BpProfile
 import com.heartline.shared.bp.BpSafety
 import com.heartline.shared.model.Metric
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private val BP_AXIS_WIDTH = 34.dp
 
 fun HeartlineColors.bpCategory(category: BpCategory): Color = when (category) {
     BpCategory.NORMAL -> statusNormal
@@ -199,6 +216,19 @@ fun BpHomeScreen(
                         Text(stringResource(R.string.bp_pulse, it), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                     }
                     ReadingNotes(latest)
+                    Spacer(Modifier.height(12.dp))
+                    Row {
+                        StatColumn(
+                            stringResource(R.string.bp_pulse_pressure),
+                            stringResource(R.string.bp_mmhg_value, latest.pulsePressure),
+                            Modifier.weight(1f),
+                        )
+                        StatColumn(
+                            stringResource(R.string.bp_map),
+                            stringResource(R.string.bp_mmhg_value, latest.mapMmHg),
+                            Modifier.weight(1f),
+                        )
+                    }
                     Spacer(Modifier.height(14.dp))
                     if (latest.wideRange) {
                         Text(stringResource(R.string.bp_wide_range), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
@@ -210,15 +240,34 @@ fun BpHomeScreen(
             item {
                 RoundedCard(Modifier.gutter()) {
                     CardTitle(stringResource(R.string.bp_trend))
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(8.dp))
                     BpTrendChart(
                         state.readings.take(14).reversed(),
-                        Modifier.fillMaxWidth().height(140.dp).describe(stringResource(R.string.a11y_bp_chart, state.readings.take(14).size)),
+                        Modifier.fillMaxWidth().describe(stringResource(R.string.a11y_bp_chart, state.readings.take(14).size)),
                     )
                     Spacer(Modifier.height(14.dp))
                     Row {
                         StatColumn(stringResource(R.string.bp_avg7), state.average7?.let { "${it.first}/${it.second}" } ?: "–", Modifier.weight(1f))
                         StatColumn(stringResource(R.string.bp_avg30), state.average30?.let { "${it.first}/${it.second}" } ?: "–", Modifier.weight(1f))
+                    }
+                    if (state.morningAverage != null || state.eveningAverage != null) {
+                        Spacer(Modifier.height(12.dp))
+                        Row {
+                            StatColumn(
+                                stringResource(R.string.bp_morning_avg),
+                                state.morningAverage?.let { "${it.first}/${it.second}" } ?: "–",
+                                Modifier.weight(1f),
+                            )
+                            StatColumn(
+                                stringResource(R.string.bp_evening_avg),
+                                state.eveningAverage?.let { "${it.first}/${it.second}" } ?: "–",
+                                Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    state.categoryShare30?.takeIf { it.total >= 2 }?.let { share ->
+                        Spacer(Modifier.height(14.dp))
+                        BpCategoryBreakdown(share)
                     }
                 }
             }
@@ -253,9 +302,10 @@ fun BpHomeScreen(
             }
             item { SectionHeader(stringResource(R.string.bp_history)) }
             item {
+                var showAll by rememberSaveable(state.readings.size) { mutableStateOf(false) }
                 RoundedCard(Modifier.gutter(), contentPadding = 0.dp) {
                     val res = LocalContext.current.resources
-                    val rows = state.readings.take(8)
+                    val rows = if (showAll) state.readings else state.readings.take(8)
                     rows.forEachIndexed { i, r ->
                         CardRow(
                             "${r.systolic}/${r.diastolic} ${stringResource(R.string.unit_mmhg)}",
@@ -291,9 +341,17 @@ fun BpHomeScreen(
                                     color = colors.onSurfaceVariant,
                                 )
                             },
-                            showDivider = i < rows.lastIndex,
+                            showDivider = i < rows.lastIndex || state.readings.size > 8,
                             dividerStart = 46.dp,
                         )
+                    }
+                    if (state.readings.size > 8) {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
+                            LinkButton(
+                                stringResource(if (showAll) R.string.bp_show_less else R.string.bp_show_all, state.readings.size),
+                                onClick = { showAll = !showAll },
+                            )
+                        }
                     }
                 }
             }
@@ -388,24 +446,187 @@ fun CategoryScale(category: BpCategory) {
     }
 }
 
-/** Each reading as a vertical bar from diastolic to systolic. */
+/** Each reading as a vertical bar from diastolic to systolic; tap or drag to inspect any bar. */
 @Composable
 fun BpTrendChart(readings: List<BpReadingUi>, modifier: Modifier = Modifier) {
     val colors = HeartlineTheme.colors
-    Canvas(modifier) {
-        for (i in 0..3) drawLine(colors.divider, Offset(0f, size.height * i / 3), Offset(size.width, size.height * i / 3), 1f)
-        if (readings.isEmpty()) return@Canvas
-        val lo = (readings.minOf { it.diastolic } - 10).toFloat()
-        val hi = (readings.maxOf { it.systolic } + 10).toFloat()
-        fun y(v: Int) = size.height - (v - lo) / (hi - lo) * size.height
-        val slot = size.width / maxOf(readings.size, 7)
-        readings.forEachIndexed { i, r ->
-            val x = i * slot + slot / 2
-            drawLine(colors.bp, Offset(x, y(r.diastolic)), Offset(x, y(r.systolic)), strokeWidth = slot * 0.35f, cap = StrokeCap.Round)
+    val textMeasurer = rememberTextMeasurer()
+    val axisStyle = MaterialTheme.typography.labelSmall.copy(color = colors.onSurfaceVariant)
+    var selectedIdx by rememberSaveable(readings.size, readings.lastOrNull()?.id) { mutableStateOf<Int?>(null) }
+    val selected = selectedIdx?.let { readings.getOrNull(it) }
+    val slots = maxOf(readings.size, 7)
+
+    Column(modifier) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = when {
+                    selected != null -> {
+                        val unc = selected.uncertainty?.let { " ±$it" }.orEmpty()
+                        val cat = if (selected.wideRange) "" else " · ${stringResource(selected.category.label)}"
+                        stringResource(R.string.bp_callout_reading, selected.date, selected.time, selected.systolic, selected.diastolic) + unc + cat
+                    }
+                    readings.isNotEmpty() -> {
+                        stringResource(
+                            R.string.bp_range_summary,
+                            readings.minOf { it.systolic },
+                            readings.maxOf { it.systolic },
+                            readings.minOf { it.diastolic },
+                            readings.maxOf { it.diastolic },
+                        )
+                    }
+                    else -> "–"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (selected != null) colors.onBackground else colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (selected == null && readings.isNotEmpty()) {
+                Text(stringResource(R.string.spo2_scrub_hint), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            }
         }
-        // Reference line at 120 mmHg.
-        if (120f in lo..hi) {
-            drawRoundRect(colors.statusNormal.copy(alpha = 0.5f), Offset(0f, y(120) - 1f), Size(size.width, 2f), CornerRadius(1f))
+        Spacer(Modifier.height(6.dp))
+        fun idxForX(x: Float, plotW: Float): Int? {
+            if (readings.isEmpty()) return null
+            val idx = ((x / plotW.coerceAtLeast(1f)) * slots).toInt()
+            return idx.coerceIn(0, readings.lastIndex)
+        }
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .height(140.dp)
+                .pointerInput(readings.size, slots) {
+                    detectTapGestures { offset ->
+                        val plotW = (size.width - BP_AXIS_WIDTH.toPx()).coerceAtLeast(1f)
+                        val idx = idxForX(offset.x, plotW)
+                        selectedIdx = if (selectedIdx == idx) null else idx
+                    }
+                }
+                .pointerInput(readings.size, slots) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            val plotW = (size.width - BP_AXIS_WIDTH.toPx()).coerceAtLeast(1f)
+                            selectedIdx = idxForX(offset.x, plotW)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val plotW = (size.width - BP_AXIS_WIDTH.toPx()).coerceAtLeast(1f)
+                            selectedIdx = idxForX(change.position.x, plotW)
+                        },
+                    )
+                },
+        ) {
+            val plotW = (size.width - BP_AXIS_WIDTH.toPx()).coerceAtLeast(1f)
+            val topPad = 6.dp.toPx()
+            val bottomPad = 6.dp.toPx()
+            val chartH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+            if (readings.isEmpty()) {
+                for (i in 0..3) {
+                    val py = topPad + chartH * i / 3f
+                    drawLine(colors.divider, Offset(0f, py), Offset(plotW, py), 1.dp.toPx())
+                }
+                return@Canvas
+            }
+            val rawLo = (readings.minOf { it.diastolic } - 10).coerceAtMost(70)
+            val rawHi = (readings.maxOf { it.systolic } + 10).coerceAtLeast(130)
+            val lo = (rawLo / 20) * 20
+            val hi = ((rawHi + 19) / 20) * 20
+            val span = (hi - lo).coerceAtLeast(40).toFloat()
+            fun y(v: Int) = topPad + chartH - ((v - lo) / span) * chartH
+
+            var g = lo
+            while (g <= hi) {
+                val py = y(g)
+                val isRef = g == 80 || g == 120
+                drawLine(
+                    color = if (isRef) colors.statusNormal.copy(alpha = 0.55f) else colors.divider,
+                    start = Offset(0f, py),
+                    end = Offset(plotW, py),
+                    strokeWidth = if (isRef) 1.5.dp.toPx() else 1.dp.toPx(),
+                    pathEffect = if (isRef) PathEffect.dashPathEffect(floatArrayOf(8f, 6f)) else null,
+                )
+                val measured = textMeasurer.measure("$g", axisStyle)
+                drawText(
+                    measured,
+                    topLeft = Offset(plotW + 4.dp.toPx(), (py - measured.size.height / 2f).coerceIn(0f, size.height - measured.size.height)),
+                )
+                g += 20
+            }
+
+            val slotW = plotW / slots
+            val strokeW = (slotW * 0.38f).coerceIn(6.dp.toPx(), 16.dp.toPx())
+            readings.forEachIndexed { i, r ->
+                val x = i * slotW + slotW / 2f
+                val isSel = selectedIdx == i
+                val dim = if (selectedIdx == null || isSel) 1f else 0.35f
+                val barColor = if (r.wideRange) colors.onSurfaceVariant else colors.bpCategory(r.category)
+                if (isSel) {
+                    drawLine(colors.onBackground.copy(alpha = 0.45f), Offset(x, topPad), Offset(x, size.height - bottomPad), strokeWidth = 1.5.dp.toPx())
+                }
+                drawLine(barColor.copy(alpha = dim), Offset(x, y(r.diastolic)), Offset(x, y(r.systolic)), strokeWidth = strokeW, cap = StrokeCap.Round)
+            }
+        }
+        if (readings.size >= 2) {
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth().padding(end = BP_AXIS_WIDTH), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(readings.first().date, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                if (readings.size >= 5) {
+                    Text(readings[readings.size / 2].date, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                }
+                Text(readings.last().date, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BpCategoryBreakdown(share: BpCategoryShare) {
+    val colors = HeartlineTheme.colors
+    val total = share.total.toFloat().coerceAtLeast(1f)
+    val parts = listOf(
+        Triple(BpCategory.NORMAL, share.normal, R.string.bp_normal),
+        Triple(BpCategory.ELEVATED, share.elevated, R.string.bp_elevated),
+        Triple(BpCategory.HIGH_STAGE_1, share.stage1, R.string.bp_stage1),
+        Triple(BpCategory.HIGH_STAGE_2, share.stage2OrCrisis, R.string.bp_stage2),
+    ).filter { it.second > 0 }
+
+    Text(stringResource(R.string.bp_category_dist_title), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+    Spacer(Modifier.height(8.dp))
+    Canvas(Modifier.fillMaxWidth().height(7.dp)) {
+        val r = CornerRadius(size.height / 2f, size.height / 2f)
+        val clip = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, r)) }
+        clipPath(clip) {
+            var x = 0f
+            parts.forEachIndexed { idx, (cat, count, _) ->
+                val w = if (idx == parts.lastIndex) (size.width - x) else (count / total) * size.width
+                if (w > 0f) {
+                    drawRect(color = colors.bpCategory(cat), topLeft = Offset(x, 0f), size = Size(w, size.height))
+                    x += w
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        parts.forEach { (cat, count, labelRes) ->
+            val pct = ((count / total) * 100f).roundToInt()
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(colors.bpCategory(cat)))
+                Text(
+                    "${stringResource(labelRes)} $pct%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
