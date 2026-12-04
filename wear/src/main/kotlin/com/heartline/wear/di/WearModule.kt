@@ -139,8 +139,16 @@ val wearModule = module {
             onCalibration = { get<WatchBpStore>().setCalibration(it) },
             onProfile = { get<WatchProfileStore>().update(it) },
             // The phone opens screens directly; these messages are the fallback. In the foreground
-            // they navigate at once, in the background they leave one deep-linking notification.
-            onOpen = { route -> if (AppForeground.resumed) get<WatchCommandBus>().post(route) else get<WatchNotifier>().openRequest(route) },
+            // they navigate at once, in the background they queue an expiring route for immediate
+            // launch if the user opens Heartline alongside one deep-linking notification.
+            onOpen = { route ->
+                if (AppForeground.resumed) {
+                    get<WatchCommandBus>().post(route)
+                } else {
+                    get<WatchCommandBus>().post(com.heartline.shared.nav.EntryLinks.stamp(route, System.currentTimeMillis()))
+                    get<WatchNotifier>().openRequest(route)
+                }
+            },
             onCaptureRequest = { request ->
                 get<WatchBpStore>().setPendingCapture(request)
                 if (!get<com.heartline.wear.remote.RemoteMeasureCoordinator>().busy) {
@@ -171,7 +179,20 @@ val wearModule = module {
                 }
             },
             onArchiveAck = { get<LogOffload>().onAck(it) },
-            onMeasureCancel = { get<com.heartline.wear.remote.RemoteMeasureCoordinator>().onCancel(it.sessionId) },
+            onMeasureCancel = {
+                get<com.heartline.wear.remote.RemoteMeasureCoordinator>().onCancel(it.sessionId)
+                val bus = get<WatchCommandBus>()
+                val pending = bus.pending.value
+                val link = pending?.let { route ->
+                    com.heartline.shared.measure.RemoteMeasureLink.parse(
+                        com.heartline.shared.nav.EntryLinks.parse(route).route,
+                    )
+                }
+                if (pending != null && link?.sessionId == it.sessionId) {
+                    bus.take(pending)
+                    get<WatchNotifier>().cancelOpenRequest()
+                }
+            },
             onError = { path, error -> HLog.w("Heartline/Sync", "could not handle $path", error) },
         )
     }

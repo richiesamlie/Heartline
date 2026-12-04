@@ -159,4 +159,50 @@ class SetupGateTest {
         assertEquals(true, firstCancelled)
         assertEquals(2, calls)
     }
+
+    @Test fun setupCompleteWatchOverlapsSensorProbeWithLinkCheck() = runBlocking {
+        val store = freshStore()
+        store.update(complete)
+        val (watchT, _) = InMemoryTransport.pair()
+        val helloEntered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val allowHelloFinish = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val probeStartedDuringHello = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val directory = object : PeerDirectory {
+            override suspend fun probe(): PeerProbe {
+                helloEntered.complete(Unit)
+                allowHelloFinish.await()
+                return PeerProbe.NO_DEVICE
+            }
+        }
+        val checker = WatchLinkChecker(directory, watchT, store.latest, { Hello(appVersion = "t") }, timeoutMs = 300)
+        val opener = com.heartline.wear.link.PhoneOpener(
+            RemoteOpener(context, com.heartline.datalayer.DataLayerTransport(context, Protocol.CAPABILITY_PHONE)),
+            watchT,
+        )
+        val gateway = object : com.heartline.wear.sensor.SensorGateway {
+            override val state = kotlinx.coroutines.flow.MutableStateFlow<com.heartline.wear.sensor.GatewayState>(
+                com.heartline.wear.sensor.GatewayState.Disconnected,
+            )
+
+            override fun connect() = Unit
+
+            override fun disconnect() = Unit
+
+            override fun resolve(activity: android.app.Activity) = Unit
+
+            override suspend fun probeHealth(): SensorProblem? {
+                probeStartedDuringHello.complete(Unit)
+                return null
+            }
+        }
+        val vm = SetupGateViewModel(checker, store, gateway, opener) { true }
+        vm.check()
+        helloEntered.await()
+        withTimeout(1_000) { probeStartedDuringHello.await() }
+        allowHelloFinish.complete(Unit)
+        val settled = withTimeout(5_000) {
+            vm.state.first { it !is GateState.CheckingPhone && it !is GateState.CheckingSensors }
+        }
+        assertEquals(GateState.Ready(offline = true), settled)
+    }
 }

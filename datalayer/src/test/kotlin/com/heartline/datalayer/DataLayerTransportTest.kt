@@ -155,4 +155,20 @@ class DataLayerTransportTest {
         assertTrue(backoff.shouldTry())
         assertEquals(0L, backoff.waitLeftMs())
     }
+
+    @Test
+    fun probePeerReturnsReachableNodeWithSingleLookup() = runBlocking {
+        var lookups = 0
+        val transport = DataLayerTransport(context, "heartline_phone").apply {
+            findOverride = {
+                lookups++
+                setOf(fakeNode("phone-1"))
+            }
+        }
+
+        val (probe, nodeId) = transport.probePeer()
+        assertEquals(com.heartline.shared.sync.PeerProbe.REACHABLE, probe)
+        assertEquals("phone-1", nodeId)
+        assertEquals(1, lookups)
+    }
 }

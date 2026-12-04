@@ -218,17 +218,26 @@ val phoneModule = module {
         val bp = get<BpRepository>()
         val sender = get<PhoneSyncSender>()
         val opener = get<RemoteOpener>()
+        val lastNodeId = java.util.concurrent.atomic.AtomicReference<String?>(null)
         com.heartline.phone.measure.MeasureSessionManager(
-            probe = { transport.probe() },
+            probe = {
+                val (status, nodeId) = transport.probePeer()
+                lastNodeId.set(nodeId)
+                status
+            },
             features = features::get,
             calibrated = { bp.calibration.first()?.isValid(System.currentTimeMillis()) == true },
-            open = { route -> opener.open(com.heartline.datalayer.DeepLinks.watch(route)) || sender.openOnWatch(route) },
+            open = { route ->
+                val stamped = com.heartline.shared.nav.EntryLinks.stamp(route, System.currentTimeMillis())
+                opener.open(com.heartline.datalayer.DeepLinks.watch(stamped), nodeId = lastNodeId.get())
+            },
             cancelOnWatch = sender::cancelMeasure,
             recordSince = { metric, since ->
                 val kind = com.heartline.shared.model.RecordKind.entries.firstOrNull { it.metric == metric }
                 kind?.let { k -> records.latestSince(k, since)?.let { it.id to it.summary } }
             },
             scope = get(APP_SCOPE),
+            openFast = sender::openOnWatch,
         )
     }
     single {

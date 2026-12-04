@@ -75,7 +75,16 @@ class WatchAppViewModel(
 
     /** Turns down a remote measure link when setup or sensors are not ready. */
     fun handleGateBlocker(route: String?, gateState: GateState) {
-        val link = route?.let { RemoteMeasureLink.parse(EntryLinks.parse(it).route) } ?: return
+        val entry = route?.let(EntryLinks::parse) ?: return
+        if (!entry.external && EntryLinks.isExpired(entry.sentAtMs, now())) {
+            bus.take(route)
+            return
+        }
+        val link = RemoteMeasureLink.parse(entry.route) ?: return
+        if (coordinator.isCancelled(link.sessionId) || coordinator.isFinished(link.sessionId)) {
+            bus.take(route)
+            return
+        }
         val problem = when (gateState) {
             is GateState.PhoneProblem, is GateState.SetupIncomplete -> MeasureProblem.NEEDS_SETUP
             GateState.NeedsPermissions -> MeasureProblem.PERMISSION
@@ -94,7 +103,13 @@ class WatchAppViewModel(
     /** Consumes [route] once ready, returning the action the Compose navigator should perform. */
     fun consumeReadyRoute(route: String?, gateState: GateState): PendingCommandAction? {
         val target = route ?: return null
-        if (target == WatchRoutes.SETUP) {
+        val entry = EntryLinks.parse(target)
+        if (!entry.external && EntryLinks.isExpired(entry.sentAtMs, now())) {
+            HLog.i(OPEN_TAG, "ignoring expired route $target")
+            bus.take(target)
+            return null
+        }
+        if (entry.route == WatchRoutes.SETUP) {
             bus.take(target)
             return PendingCommandAction.RecheckSetup
         }
@@ -103,12 +118,22 @@ class WatchAppViewModel(
             return null
         }
         bus.take(target)
-        val link = RemoteMeasureLink.parse(EntryLinks.parse(target).route)
-        if (link != null && (coordinator.isOpen(link.sessionId) || coordinator.isCancelled(link.sessionId))) {
-            HLog.i(
-                OPEN_TAG,
-                if (coordinator.isCancelled(link.sessionId)) "already cancelled ${link.sessionId}" else "already measuring ${link.sessionId}",
-            )
+        val link = RemoteMeasureLink.parse(entry.route)
+        if (link != null) {
+            if (coordinator.isOpen(link.sessionId)) {
+                HLog.i(OPEN_TAG, "already measuring ${link.sessionId}")
+                return null
+            }
+            if (coordinator.isCancelled(link.sessionId)) {
+                HLog.i(OPEN_TAG, "already cancelled ${link.sessionId}")
+                return null
+            }
+            if (coordinator.isFinished(link.sessionId)) {
+                HLog.i(OPEN_TAG, "already finished ${link.sessionId}")
+                return null
+            }
+        } else if (!entry.external && coordinator.busy) {
+            HLog.i(OPEN_TAG, "ignoring $target while measuring")
             return null
         }
         HLog.i(OPEN_TAG, "opening $target")

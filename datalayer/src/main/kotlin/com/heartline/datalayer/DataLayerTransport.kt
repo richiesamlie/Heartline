@@ -95,11 +95,17 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
         nodes.connectedNodes.await()
     }.also { found -> HLog.i(TAG, "connected nodes -> ${found.joinToString { "${it.id}(nearby=${it.isNearby})" }.ifEmpty { "none" }}") }
 
-    override suspend fun probe(): PeerProbe = when {
-        peers().isNotEmpty() -> PeerProbe.REACHABLE
-        connectedNodes().isNotEmpty() -> PeerProbe.APP_MISSING
-        else -> PeerProbe.NO_DEVICE
+    /** Checks reachability and returns the first reachable peer node id in a single capability lookup. */
+    suspend fun probePeer(): Pair<PeerProbe, String?> {
+        val found = peers()
+        return when {
+            found.isNotEmpty() -> PeerProbe.REACHABLE to found.first().id
+            connectedNodes().isNotEmpty() -> PeerProbe.APP_MISSING to null
+            else -> PeerProbe.NO_DEVICE to null
+        }
     }
+
+    override suspend fun probe(): PeerProbe = probePeer().first
 
     /** First peer running Heartline, for remote activity launches. */
     suspend fun peerNodeId(): String? = peers().firstOrNull()?.id

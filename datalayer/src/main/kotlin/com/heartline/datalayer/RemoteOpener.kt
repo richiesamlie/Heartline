@@ -31,8 +31,8 @@ class RemoteOpener(
     internal var startOverride: ((Intent, String) -> ListenableFuture<Void>)? = null
 
     /** @return true when the other device accepted the launch within [timeoutMs]. */
-    suspend fun open(uri: String): Boolean {
-        val node = transport.peerNodeId() ?: return false.also { HLog.w(TAG, "open $uri: no peer") }
+    suspend fun open(uri: String, nodeId: String? = null): Boolean {
+        val node = nodeId ?: transport.peerNodeId() ?: return false.also { HLog.w(TAG, "open $uri: no peer") }
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addCategory(Intent.CATEGORY_BROWSABLE)
         val result = withTimeoutOrNull(timeoutMs) {
             suspendCancellableCoroutine { cont ->
@@ -60,7 +60,7 @@ class RemoteOpener(
 
     private companion object {
         const val TAG = "Heartline/Open"
-        const val OPEN_TIMEOUT_MS = 8_000L
+        const val OPEN_TIMEOUT_MS = 4_000L
     }
 }
 

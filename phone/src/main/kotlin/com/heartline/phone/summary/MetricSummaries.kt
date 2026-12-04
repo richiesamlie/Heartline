@@ -23,6 +23,7 @@ import com.heartline.shared.vitals.Spo2Outcome
 import com.heartline.shared.vitals.Spo2Sample
 import com.heartline.shared.vitals.TempSample
 import com.heartline.shared.vitals.VitalsBaseline
+import com.heartline.shared.vitals.VitalsDay
 import com.heartline.shared.vitals.VitalsHistory
 import com.heartline.shared.vitals.VitalsLimits
 import com.heartline.shared.vitals.VitalsMonitor
@@ -395,14 +396,58 @@ object BackgroundVitals {
         )
     }
 
-    /** The same daily history the watch keeps, rebuilt from the phone's samples. */
+    private class MutableVitalsDay(val day: Long) {
+        val spo2Day = mutableMapOf<Int, Int>()
+        val spo2Night = mutableMapOf<Int, Int>()
+        var nightLow = 0
+        val temps = mutableListOf<Float>()
+
+        fun freeze() = VitalsDay(
+            day = day,
+            spo2Day = spo2Day,
+            spo2Night = spo2Night,
+            nightLow = nightLow,
+            temps = temps,
+        )
+    }
+
+    /** The same daily history the watch keeps, rebuilt from the phone's samples in a single pass. */
     fun vitalsHistory(spo2: List<Spo2Sample>, temps: List<TempSample>, zoneId: ZoneId): VitalsHistory {
-        val monitor = VitalsMonitor(zoneId) { "" }
-        val off = MonitorSettings().copy(spo2Monitoring = false)
-        var h = VitalsHistory()
-        spo2.forEach { h = monitor.onSpo2(h, it, emptyList(), off).first }
-        temps.forEach { h = monitor.onTemp(h, it) }
-        return h
+        val limit = VitalsBaseline.spo2Low(AlertSensitivity.STANDARD)
+        val nightLowBelow = minOf(VitalsMonitor.NIGHT_LOW_PERCENT, limit)
+        val days = HashMap<Long, MutableVitalsDay>()
+        var minDay = Long.MAX_VALUE
+
+        fun dayEntry(dayKey: Long): MutableVitalsDay {
+            val cutoff = dayKey - VitalsHistory.KEEP_DAYS
+            if (minDay <= cutoff && days.isNotEmpty()) {
+                days.keys.removeAll { it != dayKey && it <= cutoff }
+                minDay = days.keys.minOrNull() ?: Long.MAX_VALUE
+            }
+            if (dayKey < minDay) minDay = dayKey
+            return days.getOrPut(dayKey) { MutableVitalsDay(dayKey) }
+        }
+
+        for (s in spo2) {
+            val entry = dayEntry(VitalsBaseline.dayOf(s.tsMs, s.context, zoneId))
+            when {
+                s.context == HrContext.SLEEP -> {
+                    entry.spo2Night[s.percent] = (entry.spo2Night[s.percent] ?: 0) + 1
+                    if (!s.lowConfidence && s.percent < nightLowBelow) {
+                        entry.nightLow += 1
+                    }
+                }
+                s.percent >= limit -> {
+                    entry.spo2Day[s.percent] = (entry.spo2Day[s.percent] ?: 0) + 1
+                }
+            }
+        }
+        for (t in temps) {
+            if (!t.counted) continue
+            val entry = dayEntry(VitalsBaseline.dayOf(t.tsMs, HrContext.SLEEP, zoneId))
+            entry.temps += (t.skinC * 100).roundToInt() / 100f
+        }
+        return VitalsHistory(days = days.values.sortedBy { it.day }.map { it.freeze() })
     }
 }
 

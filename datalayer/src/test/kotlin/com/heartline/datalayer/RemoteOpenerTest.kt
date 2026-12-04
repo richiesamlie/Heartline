@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -78,5 +79,27 @@ class RemoteOpenerTest {
         assertTrue(opener.open("heartline://watch/remote/HEART_RATE?session=fast"))
         assertFalse(first.await())
         assertTrue(hungFuture.cancelled.get())
+    }
+
+    @Test
+    fun openWithExplicitNodeIdSkipsPeerLookup() = runBlocking {
+        var lookups = 0
+        val transport = DataLayerTransport(context, "heartline_watch").apply {
+            findOverride = {
+                lookups++
+                setOf(fakeNode("looked-up"))
+            }
+        }
+        var targetNode: String? = null
+        val opener = RemoteOpener(context, transport, timeoutMs = 150L).apply {
+            startOverride = { _, node ->
+                targetNode = node
+                FakeFuture(completedImmediately = true)
+            }
+        }
+
+        assertTrue(opener.open("heartline://watch/remote/HEART_RATE?session=s1", nodeId = "cached-node"))
+        assertEquals("cached-node", targetNode)
+        assertEquals(0, lookups)
     }
 }

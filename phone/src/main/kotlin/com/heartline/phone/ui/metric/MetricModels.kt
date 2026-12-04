@@ -21,11 +21,14 @@ import com.heartline.shared.model.Metric
 import com.heartline.shared.model.RecordKind
 import com.heartline.shared.stress.StressLimits
 import com.heartline.shared.vitals.VitalsLimits
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import java.time.LocalDate
@@ -60,6 +63,7 @@ class MetricDetailViewModel(
     spo2Every: Flow<Int> = flowOf(60),
     today: LocalDate = LocalDate.now(),
     temperatureFahrenheit: Flow<Boolean> = flowOf(false),
+    computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
     private val kind = RecordKind.entries.first { it.metric == metric }
     private val since = today.minusDays(29).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -105,5 +109,5 @@ class MetricDetailViewModel(
         spo2Today,
     ) { readings, bg, st, days, todayUi ->
         MetricDetailUi(metric, BackgroundReadings.merge(readings, days), bg, st, todayUi)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MetricDetailUi(metric))
+    }.flowOn(computeDispatcher).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MetricDetailUi(metric))
 }

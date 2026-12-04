@@ -322,4 +322,98 @@ class MeasureSessionTest {
         scope.runCurrent()
         assertEquals(listOf("remote/BLOOD_PRESSURE?session=s2&round=2&capture=cap-1"), opened)
     }
+
+    @Test fun openFastAcceptSkipsRemoteActivityOpener() {
+        val fastOpened = mutableListOf<String>()
+        lateinit var fastManager: MeasureSessionManager
+        fastManager = MeasureSessionManager(
+            probe = { PeerProbe.REACHABLE },
+            features = { listOf(Features.REMOTE_MEASURE) },
+            calibrated = { true },
+            open = { opened += it; true },
+            cancelOnWatch = { cancelled += it; true },
+            recordSince = { _, _ -> null },
+            scope = scope,
+            now = { scope.testScheduler.currentTime },
+            newId = { "fast-1" },
+            openFast = { fastOpened += it; true },
+        )
+
+        fastManager.start(Metric.HEART_RATE)
+        scope.runCurrent()
+        assertEquals(listOf("remote/HEART_RATE?session=fast-1"), fastOpened)
+        assertTrue(opened.isEmpty())
+
+        fastManager.onState(MeasureState("fast-1", Metric.HEART_RATE, MeasureStage.ACCEPTED, 1))
+        scope.advanceTimeBy(MeasureSessionManager.ACCEPT_TIMEOUT_MS)
+        assertTrue(opened.isEmpty())
+        assertEquals(1, fastOpened.size)
+        assertEquals(MeasureStep.PREPARING, fastManager.state.value!!.step)
+    }
+
+    @Test fun openFastFallsBackToOpenWhenWatchSilentThenReopensViaFast() {
+        val fastOpened = mutableListOf<String>()
+        val remoteOpened = mutableListOf<String>()
+        var remoteResult = false
+        val fastManager = MeasureSessionManager(
+            probe = { PeerProbe.REACHABLE },
+            features = { listOf(Features.REMOTE_MEASURE) },
+            calibrated = { true },
+            open = { remoteOpened += it; remoteResult },
+            cancelOnWatch = { cancelled += it; true },
+            recordSince = { _, _ -> null },
+            scope = scope,
+            now = { scope.testScheduler.currentTime },
+            newId = { "fast-2" },
+            openFast = { fastOpened += it; true },
+        )
+
+        fastManager.start(Metric.SPO2)
+        scope.runCurrent()
+        assertEquals(1, fastOpened.size)
+        assertTrue(remoteOpened.isEmpty())
+        assertEquals(MeasureStep.WAITING_WATCH, fastManager.state.value!!.step)
+
+        scope.advanceTimeBy(MeasureSessionManager.FAST_ACCEPT_WAIT_MS + 1)
+        assertEquals(1, remoteOpened.size)
+        // Even if RemoteActivityHelper fails, WAITING_WATCH stays alive because openFast succeeded.
+        assertEquals(MeasureStep.WAITING_WATCH, fastManager.state.value!!.step)
+
+        scope.advanceTimeBy(MeasureSessionManager.REOPEN_AFTER_MS)
+        assertEquals(2, fastOpened.size)
+        assertEquals("open() must not queue a second RemoteActivityHelper intent", 1, remoteOpened.size)
+        // Make sure unused var remoteResult is false as tested.
+        assertEquals(false, remoteResult)
+    }
+
+    @Test fun openFastFailureAndOpenFailureIsImmediateNoResponse() {
+        val fastOpened = mutableListOf<String>()
+        val remoteOpened = mutableListOf<String>()
+        val fastManager = MeasureSessionManager(
+            probe = { PeerProbe.REACHABLE },
+            features = { listOf(Features.REMOTE_MEASURE) },
+            calibrated = { true },
+            open = { remoteOpened += it; false },
+            cancelOnWatch = { cancelled += it; true },
+            recordSince = { _, _ -> null },
+            scope = scope,
+            now = { scope.testScheduler.currentTime },
+            newId = { "fast-fail" },
+            openFast = { fastOpened += it; false },
+        )
+
+        fastManager.start(Metric.SPO2)
+        scope.runCurrent()
+        assertEquals(1, fastOpened.size)
+        assertEquals(1, remoteOpened.size)
+        assertEquals(MeasureIssue.NO_RESPONSE, fastManager.state.value!!.issue)
+    }
+
+    @Test fun noResponseTimeoutCancelsSessionOnWatch() {
+        manager.start(Metric.SPO2)
+        scope.runCurrent()
+        scope.advanceTimeBy(MeasureSessionManager.ACCEPT_TIMEOUT_MS + 1)
+        assertEquals(MeasureIssue.NO_RESPONSE, manager.state.value!!.issue)
+        assertEquals(listOf("s1"), cancelled)
+    }
 }

@@ -459,6 +459,8 @@ class WatchNotifier(private val context: Context) {
 
     fun cancelCalibrationRequest() = manager.cancel(CALIBRATION_ID)
 
+    fun cancelOpenRequest() = manager.cancel(OPEN_ID)
+
     /** Fallback when the phone's direct launch failed: tapping opens the requested screen itself. */
     fun openRequest(route: String) {
         val open = deepLink(4, route)
@@ -482,6 +484,10 @@ class WatchNotifier(private val context: Context) {
         const val CHANNEL_MONITOR = "monitor"
         const val CHANNEL_ALERTS = "alerts"
         const val MONITOR_ID = 1
+
+        fun cancelOpenRequest(context: Context) {
+            context.getSystemService(NotificationManager::class.java)?.cancel(OPEN_ID)
+        }
     }
 }
 

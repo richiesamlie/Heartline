@@ -11,6 +11,7 @@ import com.heartline.datalayer.DeepLinks
 import com.heartline.logging.HLog
 import com.heartline.wear.link.AppForeground
 import com.heartline.wear.link.WatchCommandBus
+import com.heartline.wear.monitor.WatchNotifier
 import com.heartline.wear.nav.WatchRoutes
 import com.heartline.wear.ui.HeartlineWearApp
 import org.koin.android.ext.android.inject
@@ -62,6 +63,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         AppForeground.resumed = true
+        WatchNotifier.cancelOpenRequest(this)
     }
 
     override fun onPause() {

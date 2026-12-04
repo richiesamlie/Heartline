@@ -162,6 +162,7 @@ class MeasureSessionManager(
     private val scope: CoroutineScope,
     private val now: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = { UUID.randomUUID().toString() },
+    private val openFast: (suspend (route: String) -> Boolean)? = null,
 ) {
     private val mutable = MutableStateFlow<MeasureUi?>(null)
     val state: StateFlow<MeasureUi?> = mutable.asStateFlow()
@@ -207,21 +208,55 @@ class MeasureSessionManager(
             }
         }
         val route = RemoteMeasureLink(ui.metric, ui.sessionId, ui.round, ui.captureId).route
-        if (!open(route)) return fail(ui.sessionId, MeasureIssue.NO_RESPONSE)
-        synchronized(lock) {
-            val cur = mutable.value
-            if (cur != null && cur.sessionId == ui.sessionId && cur.step == MeasureStep.OPENING) {
-                mutable.value = cur.copy(step = MeasureStep.WAITING_WATCH)
-                arm(ui.sessionId, ACCEPT_TIMEOUT_MS)
+        if (openFast == null) {
+            if (!open(route)) return fail(ui.sessionId, MeasureIssue.NO_RESPONSE)
+            transitionToWaitingWatch(ui.sessionId)
+            // No answer yet: the request may have been lost on its way (the watch app was being
+            // restarted). Asking once more is harmless, the watch ignores a session it already runs.
+            delay(REOPEN_AFTER_MS)
+            if (isWaitingWatch(ui.sessionId)) {
+                HLog.i(TAG, "no answer from the watch after ${REOPEN_AFTER_MS / 1000} s: asking again (${ui.sessionId})")
+                open(route)
+            }
+            return
+        }
+        val fastOk = openFast.invoke(route)
+        if (fastOk) {
+            transitionToWaitingWatch(ui.sessionId)
+            delay(FAST_ACCEPT_WAIT_MS)
+            if (isWaitingWatch(ui.sessionId)) {
+                open(route)
+            }
+            delay((REOPEN_AFTER_MS - FAST_ACCEPT_WAIT_MS).coerceAtLeast(0L))
+            if (isWaitingWatch(ui.sessionId)) {
+                HLog.i(TAG, "no answer from the watch after ${REOPEN_AFTER_MS / 1000} s: asking again (${ui.sessionId})")
+                openFast.invoke(route)
+            }
+        } else {
+            if (!open(route)) return fail(ui.sessionId, MeasureIssue.NO_RESPONSE)
+            transitionToWaitingWatch(ui.sessionId)
+            // No answer yet: the request may have been lost on its way (the watch app was being
+            // restarted). Asking once more is harmless, the watch ignores a session it already runs.
+            delay(REOPEN_AFTER_MS)
+            if (isWaitingWatch(ui.sessionId)) {
+                HLog.i(TAG, "no answer from the watch after ${REOPEN_AFTER_MS / 1000} s: asking again (${ui.sessionId})")
+                if (!openFast.invoke(route)) open(route)
             }
         }
-        // No answer yet: the request may have been lost on its way (the watch app was being
-        // restarted). Asking once more is harmless, the watch ignores a session it already runs.
-        delay(REOPEN_AFTER_MS)
-        if (mutable.value?.let { it.sessionId == ui.sessionId && it.step == MeasureStep.WAITING_WATCH } == true) {
-            HLog.i(TAG, "no answer from the watch after ${REOPEN_AFTER_MS / 1000} s: asking again (${ui.sessionId})")
-            open(route)
+    }
+
+    private fun transitionToWaitingWatch(sessionId: String) {
+        synchronized(lock) {
+            val cur = mutable.value
+            if (cur != null && cur.sessionId == sessionId && cur.step == MeasureStep.OPENING) {
+                mutable.value = cur.copy(step = MeasureStep.WAITING_WATCH)
+                arm(sessionId, ACCEPT_TIMEOUT_MS)
+            }
         }
+    }
+
+    private fun isWaitingWatch(sessionId: String): Boolean = synchronized(lock) {
+        mutable.value?.let { it.sessionId == sessionId && it.step == MeasureStep.WAITING_WATCH } == true
     }
 
     /** From the watch: a step of the session (late or foreign ones are ignored). */
@@ -309,6 +344,7 @@ class MeasureSessionManager(
                     finish(sessionId, record.first, record.second)
                 } else {
                     job?.cancel()
+                    scope.launch { cancelOnWatch(sessionId) }
                     fail(sessionId, if (ui.step == MeasureStep.OPENING || ui.step == MeasureStep.WAITING_WATCH) MeasureIssue.NO_RESPONSE else MeasureIssue.LOST)
                 }
             }
@@ -352,6 +388,9 @@ class MeasureSessionManager(
 
         /** Opening plus the watch starting its app (a cold start takes a few seconds). */
         const val ACCEPT_TIMEOUT_MS = 15_000L
+
+        /** How long we wait for /hl/v1/open to trigger watch ACCEPTED before waking the watch UI. */
+        const val FAST_ACCEPT_WAIT_MS = 800L
 
         /** Without an answer by then, the watch is asked once more. */
         const val REOPEN_AFTER_MS = 6_000L

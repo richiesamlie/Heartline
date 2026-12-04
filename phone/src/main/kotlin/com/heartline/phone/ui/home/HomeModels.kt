@@ -36,10 +36,13 @@ import com.heartline.shared.sleep.SleepStageEpoch
 import com.heartline.shared.vitals.Spo2Sample
 import com.heartline.shared.vitals.TempSample
 import com.heartline.shared.vitals.VitalsLimits
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import java.time.Instant
@@ -311,6 +314,7 @@ class HomeViewModel(
     updates: com.heartline.phone.update.UpdateRepository? = null,
     private val appVersion: String = "",
     private val now: () -> Long = System::currentTimeMillis,
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
     private val profile = profiles?.profile ?: kotlinx.coroutines.flow.flowOf(null)
     private val zone = ZoneId.systemDefault()
@@ -434,5 +438,5 @@ class HomeViewModel(
             versionMismatch = if (appVersion.isEmpty()) null else prefs?.watchVersion?.takeIf { it != appVersion }?.let { it to appVersion },
             updateReady = if (appVersion.isEmpty()) null else prefs?.ready?.version?.takeIf { it != appVersion },
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeState())
+    }.flowOn(computeDispatcher).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeState())
 }

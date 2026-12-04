@@ -41,7 +41,7 @@ fun RemoteMeasureFlow(
     onExit: () -> Unit,
     remoteVm: RemoteMeasureViewModel = koinViewModel(key = link.sessionId),
 ) {
-    if (remember(link) { remoteVm.isCancelled(link.sessionId) }) {
+    if (remember(link) { remoteVm.isCancelled(link.sessionId) || remoteVm.isFinished(link.sessionId) }) {
         LaunchedEffect(link) { onExit() }
         return
     }

@@ -35,6 +35,8 @@ class RemoteMeasureViewModel(
 
     fun isCancelled(sessionId: String): Boolean = coordinator.isCancelled(sessionId)
 
+    fun isFinished(sessionId: String): Boolean = coordinator.isFinished(sessionId)
+
     fun reporter(link: RemoteMeasureLink): RemoteMeasureReporter = coordinator.reporter(link)
 
     fun logHidden(link: RemoteMeasureLink) = RemoteMeasureCoordinator.logHidden(link)

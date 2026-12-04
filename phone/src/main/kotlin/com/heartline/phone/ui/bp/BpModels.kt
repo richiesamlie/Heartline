@@ -26,12 +26,15 @@ import com.heartline.shared.model.RecordSummary
 import com.heartline.shared.sync.CaptureRequest
 import com.heartline.shared.sync.Protocol
 import kotlinx.serialization.encodeToString
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -190,6 +193,7 @@ class BpHomeViewModel(
     private val now: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = { UUID.randomUUID().toString() },
     private val zone: ZoneId = ZoneId.systemDefault(),
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
     val state: StateFlow<BpHomeUi> = combine(repository.calibration, repository.readings, repository.validations) { calibration, records, validations ->
         val readings = records.mapNotNull { r ->
@@ -243,7 +247,7 @@ class BpHomeViewModel(
             eveningAverage = windowSummary.eveningAverage,
             categoryShare30 = windowSummary.categoryShare30,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BpHomeUi())
+    }.flowOn(computeDispatcher).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BpHomeUi())
 
     /** Updates the health profile on the current calibration and sends it to the watch. */
     fun saveProfile(profile: BpProfile) {

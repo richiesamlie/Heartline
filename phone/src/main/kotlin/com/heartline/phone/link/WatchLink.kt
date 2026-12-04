@@ -78,7 +78,7 @@ enum class OpenResult { OPENED, NOTIFIED, NO_WATCH }
  */
 class WatchOpener(private val opener: RemoteOpener, private val transport: DataLayerTransport, private val sender: PhoneSyncSender) {
     suspend fun open(route: String): OpenResult = when {
-        opener.open(DeepLinks.watch(route)) -> OpenResult.OPENED
+        opener.open(DeepLinks.watch(com.heartline.shared.nav.EntryLinks.stamp(route, System.currentTimeMillis()))) -> OpenResult.OPENED
         sender.openOnWatch(route) -> OpenResult.NOTIFIED
         else -> OpenResult.NO_WATCH
     }

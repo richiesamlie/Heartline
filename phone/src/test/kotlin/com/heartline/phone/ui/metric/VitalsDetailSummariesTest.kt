@@ -7,11 +7,14 @@ import com.heartline.phone.format.RecordFormatter
 import com.heartline.phone.summary.BackgroundStress
 import com.heartline.phone.summary.BackgroundVitals
 import com.heartline.shared.hr.HrContext
+import com.heartline.shared.hr.MonitorSettings
 import com.heartline.shared.stress.StressLimits
 import com.heartline.shared.stress.StressSample
 import com.heartline.shared.vitals.Spo2Sample
 import com.heartline.shared.vitals.TempSample
+import com.heartline.shared.vitals.VitalsHistory
 import com.heartline.shared.vitals.VitalsLimits
+import com.heartline.shared.vitals.VitalsMonitor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -127,5 +130,37 @@ class VitalsDetailSummariesTest {
         assertEquals(46, summary.sleepHrvTrend[26].second)
         assertEquals(54, summary.sleepHrvTrend[25].second)
         assertNull(summary.sleepHrvTrend[0].second)
+    }
+
+    @Test
+    fun singlePassVitalsHistoryMatchesSequentialVitalsMonitorAcrossOver35Days() {
+        val startDay = todayEpoch - 45
+        val spo2Samples = buildList {
+            for (d in startDay..todayEpoch) {
+                add(Spo2Sample(at(d, 1, 0), 87, HrContext.SLEEP, lowConfidence = false))
+                add(Spo2Sample(at(d, 2, 0), 88, HrContext.SLEEP, lowConfidence = true))
+                add(Spo2Sample(at(d, 3, 0), 95, HrContext.SLEEP))
+                add(Spo2Sample(at(d, 11, 0), 85, HrContext.REST))
+                add(Spo2Sample(at(d, 15, 0), 97, HrContext.REST))
+            }
+            // Out-of-order older sample should be kept if within 35d of latest, then evicted by a newer day.
+            add(Spo2Sample(at(todayEpoch - 10, 12, 0), 96, HrContext.REST))
+        }
+        val tempSamples = buildList {
+            for (d in startDay..todayEpoch) {
+                add(TempSample(at(d, 1, 30), 34.123f, 22.0f, HrContext.SLEEP, counted = false))
+                add(TempSample(at(d, 2, 30), 34.567f, 22.0f, HrContext.SLEEP, counted = true))
+                add(TempSample(at(d, 3, 30), 34.891f, 22.0f, HrContext.SLEEP, counted = true))
+            }
+        }
+
+        val monitor = VitalsMonitor(zone) { "" }
+        val off = MonitorSettings().copy(spo2Monitoring = false)
+        var expected = VitalsHistory()
+        spo2Samples.forEach { expected = monitor.onSpo2(expected, it, emptyList(), off).first }
+        tempSamples.forEach { expected = monitor.onTemp(expected, it) }
+
+        val actual = BackgroundVitals.vitalsHistory(spo2Samples, tempSamples, zone)
+        assertEquals(expected, actual)
     }
 }

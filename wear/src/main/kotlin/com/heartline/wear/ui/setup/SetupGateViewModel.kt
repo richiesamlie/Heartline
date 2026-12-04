@@ -14,7 +14,9 @@ import com.heartline.wear.link.PhoneOpener
 import com.heartline.wear.link.WatchLinkStore
 import com.heartline.wear.sensor.SensorGateway
 import com.heartline.wear.sensor.SensorProblem
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -89,36 +91,57 @@ class SetupGateViewModel(
         sensorJob = null
         job = viewModelScope.launch {
             if (!quiet) mutable.value = GateState.CheckingPhone
+            val preProbe = if (!quiet && store.wasSetUp && permissionsGranted()) {
+                async { gateway.probeHealth() }
+            } else {
+                null
+            }
             val link = checker.check(reuseRecent = quiet)
             HLog.i(TAG, "link=${link.stage} status=${link.status}")
             val status = link.status
             when {
-                link.stage == LinkStage.CONNECTED && status != null && !status.setupComplete -> mutable.value = GateState.SetupIncomplete(status)
-                link.stage == LinkStage.CONNECTED -> proceed(quiet, offline = false)
+                link.stage == LinkStage.CONNECTED && status != null && !status.setupComplete -> {
+                    preProbe?.cancel()
+                    mutable.value = GateState.SetupIncomplete(status)
+                }
+                link.stage == LinkStage.CONNECTED -> proceed(quiet, offline = false, preProbe = preProbe)
                 // Set up before: let the user measure; results wait in the outbox until the phone is back.
-                store.wasSetUp && link.stage != LinkStage.INCOMPATIBLE -> proceed(quiet, offline = true)
-                else -> mutable.value = GateState.PhoneProblem(link.stage)
+                store.wasSetUp && link.stage != LinkStage.INCOMPATIBLE -> proceed(quiet, offline = true, preProbe = preProbe)
+                else -> {
+                    preProbe?.cancel()
+                    mutable.value = GateState.PhoneProblem(link.stage)
+                }
             }
         }
     }
 
-    private fun proceed(quiet: Boolean, offline: Boolean) {
+    private fun proceed(quiet: Boolean, offline: Boolean, preProbe: Deferred<SensorProblem?>? = null) {
         this.offline = offline
-        if (quiet) mutable.value = GateState.Ready(offline) else launchAfterPhone()
+        if (quiet) {
+            preProbe?.cancel()
+            mutable.value = GateState.Ready(offline)
+        } else {
+            launchAfterPhone(preProbe)
+        }
     }
 
-    private fun launchAfterPhone() {
+    private fun launchAfterPhone(preProbe: Deferred<SensorProblem?>? = null) {
         sensorJob?.cancel()
-        sensorJob = viewModelScope.launch { afterPhone() }
+        sensorJob = viewModelScope.launch { afterPhone(preProbe) }
     }
 
-    private suspend fun afterPhone() {
+    private suspend fun afterPhone(preProbe: Deferred<SensorProblem?>? = null) {
         if (!permissionsGranted()) {
+            preProbe?.cancel()
             mutable.value = GateState.NeedsPermissions
             return
         }
         mutable.value = GateState.CheckingSensors
-        val problem = gateway.probeHealth()
+        val problem = try {
+            preProbe?.await() ?: gateway.probeHealth()
+        } finally {
+            preProbe?.cancel()
+        }
         mutable.value = if (problem == null) GateState.Ready(offline) else GateState.SensorIssue(problem)
     }
 

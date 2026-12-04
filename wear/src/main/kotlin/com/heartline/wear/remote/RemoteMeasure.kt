@@ -40,6 +40,7 @@ class RemoteMeasureCoordinator(
     private val measuring = AtomicInteger(0)
     private val open = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val cancelledIds = ArrayDeque<String>()
+    private val finishedIds = ArrayDeque<String>()
     private val cancelled = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
     /** Session ids the phone cancelled. */
@@ -73,8 +74,19 @@ class RemoteMeasureCoordinator(
 
     fun reporter(link: RemoteMeasureLink): RemoteMeasureReporter {
         open += link.sessionId
-        return RemoteMeasureReporter(link, sendState, sendResult, scope, now) { open -= link.sessionId }
+        return RemoteMeasureReporter(link, sendState, sendResult, scope, now) {
+            open -= link.sessionId
+            synchronized(finishedIds) {
+                if (link.sessionId !in finishedIds) {
+                    if (finishedIds.size >= MAX_FINISHED_IDS) finishedIds.removeFirst()
+                    finishedIds.addLast(link.sessionId)
+                }
+            }
+        }
     }
+
+    /** True once [sessionId] has finished (so delayed deep-link intents can never re-run it). */
+    fun isFinished(sessionId: String): Boolean = synchronized(finishedIds) { sessionId in finishedIds }
 
     /**
      * True while [sessionId] is being measured: the phone asks again when it hears nothing for a
@@ -91,6 +103,7 @@ class RemoteMeasureCoordinator(
     companion object {
         const val TAG = "Heartline/Measure"
         private const val MAX_CANCELLED_IDS = 32
+        private const val MAX_FINISHED_IDS = 64
 
         /** The watch screen went off (or another app came up) during a phone's measurement, which goes on. */
         fun logHidden(link: RemoteMeasureLink) = HLog.i(TAG, "${link.metric} ${link.sessionId}: watch screen hidden, still measuring")

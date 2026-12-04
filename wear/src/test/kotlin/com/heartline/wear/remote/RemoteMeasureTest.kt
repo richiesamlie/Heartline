@@ -146,4 +146,16 @@ class RemoteMeasureTest {
         assertFalse(coordinator.isCancelled("s-early"))
         assertTrue(coordinator.isCancelled("s-34"))
     }
+
+    @Test fun finishedSessionsAreRememberedBoundedly() {
+        assertFalse(coordinator.isFinished("s-fin"))
+        val r = coordinator.reporter(RemoteMeasureLink(Metric.SPO2, "s-fin"))
+        r.finish(MeasureOutcome.OK)
+        assertTrue(coordinator.isFinished("s-fin"))
+        repeat(65) { i ->
+            coordinator.reporter(RemoteMeasureLink(Metric.SPO2, "fin-$i")).finish(MeasureOutcome.OK)
+        }
+        assertFalse(coordinator.isFinished("s-fin"))
+        assertTrue(coordinator.isFinished("fin-64"))
+    }
 }
