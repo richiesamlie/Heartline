@@ -181,7 +181,8 @@ class VitalsWorker(context: Context, params: WorkerParameters) :
             return Result.success()
         }
         // Whether a SpO2 try is due now: then the phone hears why it didn't happen, if it doesn't.
-        val spo2Due = settings.spo2Active && now - store.lastSpo2Ms >= (settings.spo2Interval - 5) * MINUTE
+        val spo2CoolingDown = isSpo2RetryCoolingDown(now)
+        val spo2Due = settings.spo2Active && !spo2CoolingDown && now - store.lastSpo2Ms >= (settings.spo2Interval - 5) * MINUTE
         // On the charger the watch is off the wrist: no red light, no temperature reading.
         if (Charging.isCharging(applicationContext)) {
             flushAfterNight(monitor, settings, now)
@@ -225,7 +226,7 @@ class VitalsWorker(context: Context, params: WorkerParameters) :
         fun decide(armMoved: Boolean) = Spo2Schedule.decide(
             now, store.lastSpo2Ms, every, asleep, settings.spo2InSleep, battery(), steps, context == HrContext.ACTIVE, armMoved, retries,
         )
-        var decision = decide(armMoved = false)
+        var decision = if (spo2CoolingDown) Spo2Schedule.Decision.Skip("not due") else decide(armMoved = false)
         val needSensors = tempDue || (settings.spo2Active && decision != Spo2Schedule.Decision.Skip("not due"))
 
         var firstSample: Spo2Sample? = null
@@ -303,6 +304,7 @@ class VitalsWorker(context: Context, params: WorkerParameters) :
                     is Spo2Schedule.Decision.PutOff -> {
                         store.spo2RetrySlot = Spo2Schedule.slot(now, every)
                         store.spo2Retries = retries + 1
+                        store.spo2NextRetryAtMs = now + d.retryMinutes * MINUTE
                         BackgroundMonitoring.scheduleVitalsRetry(applicationContext, d.retryMinutes.toLong())
                         HLog.i(TAG, "SpO2 put off: ${d.reason} (try ${retries + 1})")
                         attempts += Spo2Attempt(now, Spo2Outcome.MOVING, retryAtMs = now + d.retryMinutes * MINUTE, waitedS = waitedS)
@@ -338,7 +340,7 @@ class VitalsWorker(context: Context, params: WorkerParameters) :
                                     if (again) {
                                         // A completed reading that didn't match the heart rate: the arm was still, so a try
                                         // soon is likely to work; it used to wait for the next slot, an hour later.
-                                        store.lastSpo2Ms = 0
+                                        store.spo2NextRetryAtMs = now + Spo2Schedule.RETRY_MINUTES * MINUTE
                                         store.spo2RetrySlot = Spo2Schedule.slot(now, every)
                                         store.spo2Retries = retries + 1
                                         BackgroundMonitoring.scheduleVitalsRetry(applicationContext, Spo2Schedule.RETRY_MINUTES.toLong())
@@ -346,10 +348,12 @@ class VitalsWorker(context: Context, params: WorkerParameters) :
                                     } else {
                                         store.lastSpo2Ms = now
                                         store.spo2Retries = 0
+                                        store.spo2NextRetryAtMs = 0L
                                     }
                                 } else {
                                     store.lastSpo2Ms = now
                                     store.spo2Retries = 0
+                                    store.spo2NextRetryAtMs = 0L
                                     firstSample = first
                                     spo2Source = source
                                 }
@@ -539,6 +543,11 @@ class VitalsWorker(context: Context, params: WorkerParameters) :
             }
         }
 
+    private fun isSpo2RetryCoolingDown(nowMs: Long): Boolean {
+        val nextRetry = store.spo2NextRetryAtMs
+        return nextRetry > nowMs + RETRY_EARLY_GRACE_MS && nextRetry - nowMs <= MAX_RETRY_COOLDOWN_MS
+    }
+
     private fun allowed(metric: Metric) = PermissionPolicy.permissionsFor(metric, Build.VERSION.SDK_INT)
         .all { ContextCompat.checkSelfPermission(applicationContext, it) == PackageManager.PERMISSION_GRANTED }
 
@@ -551,6 +560,8 @@ class VitalsWorker(context: Context, params: WorkerParameters) :
         const val NOT_WORN_MS = 60 * MINUTE
         const val RECHECK_DELAY_MS = 2 * MINUTE
         const val MAX_RECHECK_ELAPSED_MS = 6 * MINUTE
+        const val RETRY_EARLY_GRACE_MS = 1 * MINUTE
+        const val MAX_RETRY_COOLDOWN_MS = 60 * MINUTE
 
         /** Rejected readings tried again within one slot (put-offs count too). */
         const val MAX_REJECTED_RETRIES = 2

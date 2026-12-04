@@ -11,6 +11,7 @@ import android.os.PowerManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
+import androidx.work.testing.WorkManagerTestInitHelper
 import com.heartline.shared.hr.ActivityChange
 import com.heartline.shared.hr.HealthContext
 import com.heartline.shared.hr.HrContext
@@ -70,21 +71,28 @@ class Wave2dWearVitalsRegressionTest {
     private lateinit var recordStore: WatchRecordStore
     private var quickStreams = 0
     private var batchSyncs = 0
+    private var failSpo2 = false
 
     private fun countingQuickSource(metric: Metric): QuickSource {
         val delegate = FakeQuickSource.all().first { it.metric == metric }
         return object : QuickSource by delegate {
             override fun measure(profile: com.heartline.shared.profile.UserProfile?): Flow<QuickEvent> = flow {
                 quickStreams += 1
-                delegate.measure(profile).collect { emit(it) }
+                if (metric == Metric.SPO2 && failSpo2) {
+                    emit(QuickEvent.Failed(null, QuickHint.LOW_SIGNAL))
+                } else {
+                    delegate.measure(profile).collect { emit(it) }
+                }
             }
         }
     }
 
     @Before
     fun setUp() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(context)
         quickStreams = 0
         batchSyncs = 0
+        failSpo2 = false
         val perms = (
             PermissionPolicy.permissionsFor(Metric.HEART_RATE, Build.VERSION.SDK_INT) +
                 PermissionPolicy.permissionsFor(Metric.SKIN_TEMPERATURE, Build.VERSION.SDK_INT) +
@@ -137,6 +145,7 @@ class Wave2dWearVitalsRegressionTest {
         context.removeStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED))
         stopKoin()
         db.close()
+        WorkManagerTestInitHelper.closeWorkDatabase()
     }
 
     @Test
@@ -239,5 +248,35 @@ class Wave2dWearVitalsRegressionTest {
             assertEquals(LocalDate.now().toEpochDay(), store.vitals.lastNightCheck)
             assertEquals(0, quickStreams)
         }
+    }
+
+    @Test
+    fun vitalsWorkerEnforcesSpo2RetryCooldownWithoutResettingLastSpo2Ms() = runBlocking {
+        failSpo2 = true
+        val t0 = System.currentTimeMillis()
+        val previousSpo2Ms = t0 - 2 * 3_600_000L
+        store.update(MonitorSettings(heartMonitoring = true, spo2Monitoring = true, spo2InSleep = true, skinTempMonitoring = false, updatedAtMs = 1L))
+        store.recordActivity(ActivityChange(t0 - 30 * 60_000L, WatchActivity.ASLEEP))
+        store.lastSpo2Ms = previousSpo2Ms
+
+        val worker = { TestListenableWorkerBuilder<VitalsWorker>(context).build() }
+
+        // First failed run schedules a 10-min retry cooldown without wiping lastSpo2Ms.
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+        assertEquals(1, quickStreams)
+        assertEquals(previousSpo2Ms, store.lastSpo2Ms)
+        assertEquals(1, store.spo2Retries)
+        assertTrue(store.spo2NextRetryAtMs > t0)
+
+        // Back-to-back periodic VITALS_WORK run while cooling down must skip without opening the sensor.
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+        assertEquals(1, quickStreams)
+        assertEquals(1, store.spo2Retries)
+
+        // Once the retry cooldown expires, the scheduled retry runs and increments spo2Retries.
+        store.spo2NextRetryAtMs = System.currentTimeMillis() - 1_000L
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+        assertEquals(2, quickStreams)
+        assertEquals(2, store.spo2Retries)
     }
 }

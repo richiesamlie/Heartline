@@ -43,6 +43,8 @@ internal interface SdkServiceHandle {
 
     fun getPpgTracker(types: Set<PpgType>): HealthTracker?
 
+    fun getPpgTracker(type: HealthTrackerType, types: Set<PpgType>): HealthTracker? = getPpgTracker(types)
+
     fun getTrackerWithProfile(type: HealthTrackerType, profile: TrackerUserProfile): HealthTracker?
 }
 
@@ -67,6 +69,8 @@ private class AndroidSdkServiceHandle(
     override fun getTracker(type: HealthTrackerType): HealthTracker? = delegate.getHealthTracker(type)
 
     override fun getPpgTracker(types: Set<PpgType>): HealthTracker? = delegate.getHealthTracker(HealthTrackerType.PPG_ON_DEMAND, types)
+
+    override fun getPpgTracker(type: HealthTrackerType, types: Set<PpgType>): HealthTracker? = delegate.getHealthTracker(type, types)
 
     override fun getTrackerWithProfile(type: HealthTrackerType, profile: TrackerUserProfile): HealthTracker? =
         delegate.getHealthTracker(type, profile)
@@ -252,19 +256,22 @@ class SdkSensorGateway internal constructor(
         val result = when (connected) {
             null -> SensorProblem.NOT_SUPPORTED
             is GatewayState.Failed -> connected.problem
-            // A running heart-rate tracker shows the platform allows it; probing it would replace
-            // that listener and cut off a background window or the live screen.
-            is GatewayState.Connected -> if (heartRateInUse()) {
+            // A running heart-rate tracker or active background worker shows the platform already
+            // granted optical sensor access; probing it would replace that listener or conflict.
+            is GatewayState.Connected -> if (heartRateInUse() || backgroundBusy()) {
                 null
             } else {
                 // Any tracker surfaces the policy/permission errors; heart rate exists on every Galaxy Watch.
                 val kind = PROBE_TRACKERS.firstOrNull {
                     it in connected.trackers &&
-                        (!it.onDemand || (!measurementsBusy() && !backgroundBusy())) &&
-                        !(it == TrackerKind.HEART_RATE_CONTINUOUS && backgroundBusy())
+                        (!it.onDemand || !measurementsBusy())
                 }
-                val tracker = kind?.let { tracker(it) }
-                if (tracker == null) null else probe(tracker, kind)
+                val tracker = when (kind) {
+                    null -> null
+                    TrackerKind.PPG_CONTINUOUS, TrackerKind.PPG_ON_DEMAND -> ppgTracker(setOf(PpgType.GREEN), kind.toSdk())
+                    else -> tracker(kind)
+                }
+                if (tracker == null) null else probe(tracker, kind!!)
             }
             else -> SensorProblem.NOT_SUPPORTED
         }
@@ -315,8 +322,8 @@ class SdkSensorGateway internal constructor(
         }
     }
 
-    fun ppgTracker(types: Set<PpgType>): HealthTracker? =
-        trackerCall { it.getPpgTracker(types) }
+    fun ppgTracker(types: Set<PpgType>, type: HealthTrackerType = HealthTrackerType.PPG_ON_DEMAND): HealthTracker? =
+        trackerCall { it.getPpgTracker(type, types) }
 
     fun trackerWithProfile(kind: TrackerKind, profile: TrackerUserProfile): HealthTracker? =
         trackerCall { it.getTrackerWithProfile(kind.toSdk(), profile) }

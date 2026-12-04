@@ -40,6 +40,8 @@ class SdkSensorGatewayTest {
         var disconnected = false
         var trackers: Set<TrackerKind> = emptySet()
         var version: String? = "1.4.1"
+        val getTrackerCalls = mutableListOf<HealthTrackerType>()
+        val getPpgTrackerCalls = mutableListOf<Pair<HealthTrackerType, Set<PpgType>>>()
 
         override fun connectService() = onConnect(this)
 
@@ -49,9 +51,20 @@ class SdkSensorGatewayTest {
 
         override fun supportedTrackers(): Pair<Set<TrackerKind>, String?> = trackers to version
 
-        override fun getTracker(type: HealthTrackerType): HealthTracker? = null
+        override fun getTracker(type: HealthTrackerType): HealthTracker? {
+            getTrackerCalls += type
+            return null
+        }
 
-        override fun getPpgTracker(types: Set<PpgType>): HealthTracker? = null
+        override fun getPpgTracker(types: Set<PpgType>): HealthTracker? {
+            getPpgTrackerCalls += HealthTrackerType.PPG_ON_DEMAND to types
+            return null
+        }
+
+        override fun getPpgTracker(type: HealthTrackerType, types: Set<PpgType>): HealthTracker? {
+            getPpgTrackerCalls += type to types
+            return null
+        }
 
         override fun getTrackerWithProfile(type: HealthTrackerType, profile: TrackerUserProfile): HealthTracker? = null
     }
@@ -220,6 +233,46 @@ class SdkSensorGatewayTest {
 
             assertEquals(SensorProblem.NOT_SUPPORTED, gateway.probeHealth())
             assertEquals(GatewayState.Disconnected, gateway.state.value)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun probeHealthSkipsWhenBackgroundBusyAndUsesTwoArgPpgForContinuousPpg() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            var bgBusy = true
+            lateinit var activeHandle: FakeHandle
+            val gateway = SdkSensorGateway(
+                context = context,
+                heartRateInUse = { false },
+                measurementsBusy = { false },
+                backgroundBusy = { bgBusy },
+                isForeground = { true },
+                connectTimeoutMs = 200L,
+                idleDisconnectDelayMs = -1L,
+                scope = scope,
+            ) { listener, _ ->
+                FakeHandle(listener) { h ->
+                    h.trackers = setOf(TrackerKind.PPG_CONTINUOUS, TrackerKind.ECG_ON_DEMAND)
+                    h.listener.onConnectionSuccess()
+                }.also { activeHandle = it }
+            }
+
+            // While backgroundBusy is true, probeHealth skips sensor allocation completely.
+            assertNull(gateway.probeHealth())
+            assertTrue(activeHandle.getTrackerCalls.isEmpty())
+            assertTrue(activeHandle.getPpgTrackerCalls.isEmpty())
+
+            // When idle and PPG_CONTINUOUS is first available probe tracker, uses 2-arg PpgType overload.
+            bgBusy = false
+            assertNull(gateway.probeHealth())
+            assertTrue(activeHandle.getTrackerCalls.isEmpty())
+            assertEquals(
+                listOf(HealthTrackerType.PPG_CONTINUOUS to setOf(PpgType.GREEN)),
+                activeHandle.getPpgTrackerCalls,
+            )
         } finally {
             scope.cancel()
         }

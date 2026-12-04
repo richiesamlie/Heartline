@@ -61,7 +61,7 @@ class SleepEpochCollector(
         if (!sensorListLogged) {
             sensorListLogged = true
             val variants = manager.getSensorList(Sensor.TYPE_ACCELEROMETER).joinToString("; ") { s ->
-                "${s.name}(wake=${s.isWakeUpSensor},fifo=${s.fifoMaxEventCount}/${s.fifoReservedEventCount})"
+                "${s.name}(wake=${s.isWakeUpSensor},fifo=${s.fifoMaxEventCount}/${s.fifoReservedEventCount},delay=${s.minDelay}..${s.maxDelay}us)"
             }
             HLog.i(TAG, "accel sensors: [$variants]")
         }

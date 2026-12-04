@@ -251,6 +251,9 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
     var spo2RetrySlot: Long
         get() = prefs.getLong(KEY_SPO2_RETRY_SLOT, -1)
         set(value) = prefs.edit().putLong(KEY_SPO2_RETRY_SLOT, value).apply()
+    var spo2NextRetryAtMs: Long
+        get() = prefs.getLong(KEY_SPO2_NEXT_RETRY, 0)
+        set(value) = prefs.edit().putLong(KEY_SPO2_NEXT_RETRY, value).apply()
 
     /** Safely transforms and persists the watch heart monitor state. */
     @Synchronized
@@ -339,6 +342,7 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
         const val KEY_LAST_AMBIENT = "last_ambient"
         const val KEY_SPO2_RETRIES = "spo2_retries"
         const val KEY_SPO2_RETRY_SLOT = "spo2_retry_slot"
+        const val KEY_SPO2_NEXT_RETRY = "spo2_next_retry_at"
         const val KEY_LAST_PASSIVE = "last_passive_hr"
         const val KEY_LAST_MOTION = "last_motion"
         const val KEY_STAND_PROBES = "stand_probes"
