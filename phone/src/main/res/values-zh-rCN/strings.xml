@@ -1127,4 +1127,21 @@
     <string name="sleep_stage_light">浅睡</string>
     <string name="sleep_stage_deep">深睡</string>
     <string name="a11y_sleep_stages_chart">从 %1$s 到 %2$s 的睡眠阶段分期图</string>
+    <string name="sleep_stages_scrub_hint">点击或拖动图表查看阶段与心率</string>
+    <string name="sleep_stages_hr_title">夜间心率</string>
+    <string name="sleep_stages_hr_range">%1$d–%2$d bpm</string>
+    <string name="sleep_stages_hr_avg">%1$d bpm</string>
+    <string name="sleep_stage_ref_wake">&lt;10%</string>
+    <string name="sleep_stage_ref_rem">20–25%</string>
+    <string name="sleep_stage_ref_light">45–55%</string>
+    <string name="sleep_stage_ref_deep">13–23%</string>
+    <string name="sleep_arch_onset">入睡延迟</string>
+    <string name="sleep_arch_waso">入睡后清醒</string>
+    <string name="sleep_arch_rem_latency">REM 潜伏期</string>
+    <string name="sleep_arch_longest">最长连续睡眠</string>
+    <string name="sleep_arch_awakenings">夜间醒来：%1$s</string>
+    <string name="sleep_arch_more_awakenings">等 %1$d 次</string>
+    <string name="sleep_arch_transitions">%1$d 次阶段转换</string>
+    <string name="sleep_trends_stages_chip">按阶段</string>
+    <string name="a11y_sleep_hr_chart">从 %1$s 到 %2$s 的夜间心率曲线</string>
 </resources>

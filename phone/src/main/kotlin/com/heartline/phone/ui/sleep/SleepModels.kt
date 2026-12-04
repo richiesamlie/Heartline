@@ -20,6 +20,7 @@ import com.heartline.shared.sleep.SleepInsight
 import com.heartline.shared.sleep.SleepNightVitals
 import com.heartline.shared.sleep.SleepPrecision
 import com.heartline.shared.sleep.SleepSegment
+import com.heartline.shared.sleep.SleepSegmentKind
 import com.heartline.shared.sleep.SleepStage
 import com.heartline.shared.sleep.SleepStageEpoch
 import com.heartline.shared.stress.StressSample
@@ -57,6 +58,29 @@ data class SleepChartBar(
     val bedRelMin: Int,
     val wakeRelMin: Int,
     val isSelected: Boolean,
+    val deepMinutes: Int = 0,
+    val lightMinutes: Int = 0,
+    val remMinutes: Int = 0,
+    val wakeMinutes: Int = 0,
+) {
+    val hasStages: Boolean get() = deepMinutes + lightMinutes + remMinutes + wakeMinutes > 0
+    val totalMinutes: Int get() = if (hasStages) deepMinutes + lightMinutes + remMinutes + wakeMinutes else asleepMinutes
+}
+
+data class SleepStageRunUi(
+    val stage: SleepStage,
+    val startMs: Long,
+    val endMs: Long,
+    val startEpochIdx: Int,
+    val endEpochIdxExclusive: Int,
+    val durationMinutes: Int,
+    val timeRange: String,
+    val avgHrBpm: Int?,
+)
+
+data class SleepHrPointUi(
+    val tsMs: Long,
+    val bpm: Int,
 )
 
 data class SleepStageSummaryUi(
@@ -69,6 +93,19 @@ data class SleepStageSummaryUi(
     val lightPercent: Int,
     val deepPercent: Int,
     val remPercent: Int,
+    val asleepMinutes: Int = lightMinutes + deepMinutes + remMinutes,
+    val stageEfficiencyPercent: Int = (100 - wakePercent).coerceIn(0, 100),
+    val onsetLatencyMinutes: Int = 0,
+    val wasoMinutes: Int = 0,
+    val remLatencyMinutes: Int? = null,
+    val longestSleepStretchMinutes: Int = 0,
+    val transitions: Int = 0,
+    val runs: List<SleepStageRunUi> = emptyList(),
+    val awakenings: List<SleepStageRunUi> = emptyList(),
+    val stageAvgHr: Map<SleepStage, Int> = emptyMap(),
+    val hrSeries: List<SleepHrPointUi> = emptyList(),
+    val startMs: Long = epochs.firstOrNull()?.epochStartMs ?: 0L,
+    val endMs: Long = epochs.lastOrNull()?.let { it.epochStartMs + 30_000L } ?: 0L,
 )
 
 data class SleepNightUi(
@@ -181,36 +218,37 @@ object SleepFormat {
         }
 
         val chosenStages = stagesByDay[chosen.day]?.takeIf { it.isNotEmpty() }?.let { epochs ->
-            val total = epochs.size.toDouble()
-            val wakeCount = epochs.count { it.stage == SleepStage.WAKE }
-            val lightCount = epochs.count { it.stage == SleepStage.LIGHT }
-            val deepCount = epochs.count { it.stage == SleepStage.DEEP }
-            val remCount = epochs.count { it.stage == SleepStage.REM }
-            SleepStageSummaryUi(
-                epochs = epochs,
-                wakeMinutes = (wakeCount * 0.5).roundToInt(),
-                lightMinutes = (lightCount * 0.5).roundToInt(),
-                deepMinutes = (deepCount * 0.5).roundToInt(),
-                remMinutes = (remCount * 0.5).roundToInt(),
-                wakePercent = ((wakeCount * 100.0) / total).roundToInt(),
-                lightPercent = ((lightCount * 100.0) / total).roundToInt(),
-                deepPercent = ((deepCount * 100.0) / total).roundToInt(),
-                remPercent = ((remCount * 100.0) / total).roundToInt(),
-            )
+            buildStageSummary(epochs, hrMinutes, formatter)
+        }
+
+        val reconciledSegments = if (chosenStages != null && chosenStages.runs.isNotEmpty()) {
+            buildList {
+                for (run in chosenStages.runs) {
+                    val kind = if (run.stage == SleepStage.WAKE) SleepSegmentKind.AWAKE else SleepSegmentKind.ASLEEP
+                    val prev = lastOrNull()
+                    if (prev != null && prev.kind == kind) {
+                        set(lastIndex, prev.copy(endMs = run.endMs))
+                    } else {
+                        add(SleepSegment(run.startMs, run.endMs, kind))
+                    }
+                }
+            }
+        } else {
+            chosenMain.segments
         }
 
         val selectedUi = SleepNightUi(
             day = chosen.day,
             dateLabel = dayLabel(chosen.day),
-            duration = durationMs(chosenMain.asleepMs),
+            duration = chosenStages?.let { durationMinutes(it.asleepMinutes) } ?: durationMs(chosenMain.asleepMs),
             goalMinutes = clampedGoal,
-            efficiencyPercent = chosenMain.efficiencyPercent,
+            efficiencyPercent = chosenStages?.stageEfficiencyPercent ?: chosenMain.efficiencyPercent,
             bedtime = formatter.time(chosenMain.startMs),
             wakeTime = formatter.time(chosenMain.endMs),
-            awakeMinutes = (chosenMain.awakeMs / 60_000L).toInt(),
-            wakeups = chosenMain.wakeupCount,
+            awakeMinutes = chosenStages?.wakeMinutes ?: (chosenMain.awakeMs / 60_000L).toInt(),
+            wakeups = chosenStages?.awakenings?.size ?: chosenMain.wakeupCount,
             approximate = chosenMain.precision == SleepPrecision.APPROXIMATE,
-            segments = chosenMain.segments,
+            segments = reconciledSegments,
             naps = chosen.naps.map { nap ->
                 SleepNapUi("${formatter.time(nap.startMs)}–${formatter.time(nap.endMs)}", durationMs(nap.asleepMs))
             },
@@ -231,14 +269,25 @@ object SleepFormat {
             var bedRel = SleepAnalyzer.sleepMinutesRelativeToEvening(main.startMs, zone)
             val wakeRel = SleepAnalyzer.sleepMinutesRelativeToEvening(main.endMs, zone)
             if (wakeRel < bedRel) bedRel -= SleepAnalyzer.MINUTES_PER_DAY
+            val dayStages = stagesByDay[d]?.takeIf { it.isNotEmpty() }
+            val deepMin = dayStages?.let { (it.count { e -> e.stage == SleepStage.DEEP } * 0.5).roundToInt() } ?: 0
+            val lightMin = dayStages?.let { (it.count { e -> e.stage == SleepStage.LIGHT } * 0.5).roundToInt() } ?: 0
+            val remMin = dayStages?.let { (it.count { e -> e.stage == SleepStage.REM } * 0.5).roundToInt() } ?: 0
+            val wakeMin = dayStages?.let { (it.count { e -> e.stage == SleepStage.WAKE } * 0.5).roundToInt() } ?: 0
+            val asleepMin = dayStages?.let { (it.count { e -> e.stage != SleepStage.WAKE } * 0.5).roundToInt() }
+                ?: (main.asleepMs / 60_000L).toInt()
             SleepChartBar(
                 day = d,
                 label = dayLabel(d),
                 axisLabel = axisLabel,
-                asleepMinutes = (main.asleepMs / 60_000L).toInt(),
+                asleepMinutes = asleepMin,
                 bedRelMin = bedRel,
                 wakeRelMin = wakeRel,
                 isSelected = d == chosen.day,
+                deepMinutes = deepMin,
+                lightMinutes = lightMin,
+                remMinutes = remMin,
+                wakeMinutes = wakeMin,
             )
         }
 
@@ -249,13 +298,19 @@ object SleepFormat {
 
         val shareNights = days.filter { it.main != null }.sortedByDescending { it.day }.take(7).map { d ->
             val m = d.main!!
+            val dayStages = stagesByDay[d.day]?.takeIf { it.isNotEmpty() }?.sortedBy { it.epochStartMs }
+            val nightDur = dayStages?.let { durationMinutes((it.count { e -> e.stage != SleepStage.WAKE } * 0.5).roundToInt()) }
+                ?: durationMs(m.asleepMs)
+            val nightAwake = dayStages?.let { (it.count { e -> e.stage == SleepStage.WAKE } * 0.5).roundToInt() }
+                ?: (m.awakeMs / 60_000L).toInt()
+            val nightWakeups = dayStages?.let { countInteriorAwakenings(it) } ?: m.wakeupCount
             SleepShareNight(
                 date = dayLabel(d.day),
                 bedtime = formatter.time(m.startMs),
                 wakeTime = formatter.time(m.endMs),
-                duration = durationMs(m.asleepMs),
-                awakeMinutes = (m.awakeMs / 60_000L).toInt(),
-                wakeups = m.wakeupCount,
+                duration = nightDur,
+                awakeMinutes = nightAwake,
+                wakeups = nightWakeups,
                 napMinutes = (d.naps.sumOf { it.asleepMs } / 60_000L).toInt(),
                 avgHrBpm = d.vitals?.avgHrBpm,
                 medianRmssdMs = d.vitals?.medianRmssdMs?.toInt(),
@@ -286,6 +341,143 @@ object SleepFormat {
             ),
         )
     }
+
+    /**
+     * Derives detailed stage bouts, sleep architecture timings, awakening intervals (>= 2 min),
+     * per-stage heart rates, and an aligned overnight HR curve from staged 30 s epochs.
+     */
+    fun buildStageSummary(
+        epochs: List<SleepStageEpoch>,
+        hrMinutes: List<HrMinute>,
+        formatter: RecordFormatter,
+    ): SleepStageSummaryUi {
+        val sorted = epochs.sortedBy { it.epochStartMs }
+        val epochMs = 30_000L
+        val startMs = sorted.first().epochStartMs
+        val endMs = sorted.last().epochStartMs + epochMs
+        val total = sorted.size.toDouble()
+        val wakeCount = sorted.count { it.stage == SleepStage.WAKE }
+        val lightCount = sorted.count { it.stage == SleepStage.LIGHT }
+        val deepCount = sorted.count { it.stage == SleepStage.DEEP }
+        val remCount = sorted.count { it.stage == SleepStage.REM }
+        val asleepCount = sorted.size - wakeCount
+
+        val nightHr = hrMinutes.filter { it.minuteStartMs in startMs until endMs && it.avgBpm > 0 }.sortedBy { it.minuteStartMs }
+        val hrSeries = nightHr.map { SleepHrPointUi(it.minuteStartMs, it.avgBpm) }
+
+        val runs = ArrayList<SleepStageRunUi>()
+        var rStart = 0
+        while (rStart < sorted.size) {
+            val stage = sorted[rStart].stage
+            var rEnd = rStart + 1
+            while (rEnd < sorted.size && sorted[rEnd].stage == stage) rEnd++
+            val runStartMs = sorted[rStart].epochStartMs
+            val runEndMs = sorted[rEnd - 1].epochStartMs + epochMs
+            val runHrs = nightHr.filter { it.minuteStartMs in runStartMs until runEndMs }.map { it.avgBpm }
+            runs += SleepStageRunUi(
+                stage = stage,
+                startMs = runStartMs,
+                endMs = runEndMs,
+                startEpochIdx = rStart,
+                endEpochIdxExclusive = rEnd,
+                durationMinutes = ((rEnd - rStart) * 0.5).roundToInt().coerceAtLeast(1),
+                timeRange = "${formatter.time(runStartMs)}–${formatter.time(runEndMs)}",
+                avgHrBpm = runHrs.takeIf { it.isNotEmpty() }?.average()?.roundToInt(),
+            )
+            rStart = rEnd
+        }
+
+        val epochByStart = sorted.associateBy { it.epochStartMs }
+        val hrByStage = mutableMapOf<SleepStage, MutableList<Int>>()
+        for (m in nightHr) {
+            val aligned = Math.floorDiv(m.minuteStartMs, epochMs) * epochMs
+            val st = (epochByStart[aligned] ?: epochByStart[aligned + epochMs])?.stage ?: continue
+            hrByStage.getOrPut(st) { ArrayList() }.add(m.avgBpm)
+        }
+        val stageAvgHr = hrByStage.mapValues { (_, vals) -> vals.average().roundToInt() }
+
+        val firstSleepIdx = sorted.indexOfFirst { it.stage != SleepStage.WAKE }
+        val lastSleepIdx = sorted.indexOfLast { it.stage != SleepStage.WAKE }
+        val onsetLatencyMin = if (firstSleepIdx < 0) 0 else (firstSleepIdx * 0.5).roundToInt()
+        val wasoMin = if (firstSleepIdx < 0 || lastSleepIdx <= firstSleepIdx) {
+            0
+        } else {
+            (sorted.subList(firstSleepIdx, lastSleepIdx + 1).count { it.stage == SleepStage.WAKE } * 0.5).roundToInt()
+        }
+        val remLatencyMin = if (firstSleepIdx >= 0) {
+            val firstRem = (firstSleepIdx until sorted.size).firstOrNull { sorted[it].stage == SleepStage.REM }
+            firstRem?.let { ((it - firstSleepIdx) * 0.5).roundToInt() }
+        } else {
+            null
+        }
+        var maxStreak = 0
+        var streak = 0
+        for (e in sorted) {
+            if (e.stage != SleepStage.WAKE) {
+                streak++
+                if (streak > maxStreak) maxStreak = streak
+            } else {
+                streak = 0
+            }
+        }
+        val transitions = (0 until sorted.lastIndex).count { sorted[it].stage != sorted[it + 1].stage }
+        val awakenings = if (firstSleepIdx < 0) {
+            emptyList()
+        } else {
+            runs.filter {
+                it.stage == SleepStage.WAKE &&
+                    it.startEpochIdx > firstSleepIdx &&
+                    it.endEpochIdxExclusive <= lastSleepIdx &&
+                    (it.endEpochIdxExclusive - it.startEpochIdx) >= MIN_AWAKENING_EPOCHS
+            }
+        }
+
+        return SleepStageSummaryUi(
+            epochs = sorted,
+            wakeMinutes = (wakeCount * 0.5).roundToInt(),
+            lightMinutes = (lightCount * 0.5).roundToInt(),
+            deepMinutes = (deepCount * 0.5).roundToInt(),
+            remMinutes = (remCount * 0.5).roundToInt(),
+            wakePercent = ((wakeCount * 100.0) / total).roundToInt(),
+            lightPercent = ((lightCount * 100.0) / total).roundToInt(),
+            deepPercent = ((deepCount * 100.0) / total).roundToInt(),
+            remPercent = ((remCount * 100.0) / total).roundToInt(),
+            asleepMinutes = (asleepCount * 0.5).roundToInt(),
+            stageEfficiencyPercent = ((asleepCount * 100.0) / total).roundToInt().coerceIn(0, 100),
+            onsetLatencyMinutes = onsetLatencyMin,
+            wasoMinutes = wasoMin,
+            remLatencyMinutes = remLatencyMin,
+            longestSleepStretchMinutes = (maxStreak * 0.5).roundToInt(),
+            transitions = transitions,
+            runs = runs,
+            awakenings = awakenings,
+            stageAvgHr = stageAvgHr,
+            hrSeries = hrSeries,
+            startMs = startMs,
+            endMs = endMs,
+        )
+    }
+
+    private fun countInteriorAwakenings(sorted: List<SleepStageEpoch>): Int {
+        val firstSleep = sorted.indexOfFirst { it.stage != SleepStage.WAKE }
+        val lastSleep = sorted.indexOfLast { it.stage != SleepStage.WAKE }
+        if (firstSleep < 0 || lastSleep <= firstSleep) return 0
+        var count = 0
+        var i = firstSleep + 1
+        while (i <= lastSleep) {
+            if (sorted[i].stage == SleepStage.WAKE) {
+                var end = i + 1
+                while (end <= lastSleep && sorted[end].stage == SleepStage.WAKE) end++
+                if (end <= lastSleep && end - i >= MIN_AWAKENING_EPOCHS) count++
+                i = end
+            } else {
+                i++
+            }
+        }
+        return count
+    }
+
+    private const val MIN_AWAKENING_EPOCHS = 4
 }
 
 class SleepViewModel(

@@ -3,10 +3,13 @@
 
 package com.heartline.phone
 
+import com.heartline.phone.format.RecordFormatter
 import com.heartline.phone.ui.heart.AlertUi
 import com.heartline.phone.ui.body.BodyDetailUi
 import com.heartline.phone.ui.body.BodyEntryUi
 import com.heartline.shared.body.BodyComposition
+import com.heartline.shared.hr.HrContext
+import com.heartline.shared.hr.HrMinute
 import com.heartline.shared.profile.Sex
 import com.heartline.phone.summary.BackgroundStressSummary
 import com.heartline.phone.summary.BackgroundVitalsSummary
@@ -26,9 +29,9 @@ import com.heartline.shared.hr.AlertKind
 import com.heartline.phone.ui.ecg.EcgRecordUi
 import com.heartline.phone.ui.home.HomeState
 import com.heartline.phone.ui.sleep.SleepChartBar
+import com.heartline.phone.ui.sleep.SleepFormat
 import com.heartline.phone.ui.sleep.SleepNapUi
 import com.heartline.phone.ui.sleep.SleepNightUi
-import com.heartline.phone.ui.sleep.SleepStageSummaryUi
 import com.heartline.phone.ui.sleep.SleepUi
 import com.heartline.shared.model.EcgResult
 import com.heartline.shared.model.Metric
@@ -376,32 +379,59 @@ object SampleData {
                 }
             }
         }
-        val totalEpochs = stageEpochs.size.toDouble()
-        val wakeCount = stageEpochs.count { it.stage == SleepStage.WAKE }
-        val lightCount = stageEpochs.count { it.stage == SleepStage.LIGHT }
-        val deepCount = stageEpochs.count { it.stage == SleepStage.DEEP }
-        val remCount = stageEpochs.count { it.stage == SleepStage.REM }
-        val stageSummary = SleepStageSummaryUi(
-            epochs = stageEpochs,
-            wakeMinutes = (wakeCount * 0.5).roundToInt(),
-            lightMinutes = (lightCount * 0.5).roundToInt(),
-            deepMinutes = (deepCount * 0.5).roundToInt(),
-            remMinutes = (remCount * 0.5).roundToInt(),
-            wakePercent = ((wakeCount * 100.0) / totalEpochs).roundToInt(),
-            lightPercent = ((lightCount * 100.0) / totalEpochs).roundToInt(),
-            deepPercent = ((deepCount * 100.0) / totalEpochs).roundToInt(),
-            remPercent = ((remCount * 100.0) / totalEpochs).roundToInt(),
-        )
+        val sampleHrMinutes = stageEpochs.filterIndexed { i, _ -> i % 4 == 0 }.map { ep ->
+            val baseBpm = when (ep.stage) {
+                SleepStage.DEEP -> 49
+                SleepStage.LIGHT -> 53
+                SleepStage.REM -> 58
+                SleepStage.WAKE -> 65
+            }
+            HrMinute(ep.epochStartMs, baseBpm, baseBpm - 2, baseBpm + 2, activity = HrContext.SLEEP)
+        }
+        val sleepFmt = RecordFormatter("Today", "Yesterday", zone = java.time.ZoneOffset.UTC, locale = java.util.Locale.US)
+        val stageSummary = SleepFormat.buildStageSummary(stageEpochs, sampleHrMinutes, sleepFmt)
         val weekDays = listOf("Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed")
         val weekMins = listOf(425, 450, 495, 470, 410, 460, 444)
         val weekBars = weekDays.mapIndexed { i, lbl ->
             val bed = 300 + (i % 3) * 20
-            SleepChartBar(20_714L + i, lbl, lbl, weekMins[i], bed, bed + weekMins[i] + if (i == 6) 16 else 0, isSelected = i == 6)
+            val m = weekMins[i]
+            val deep = (m * 0.20).roundToInt()
+            val rem = (m * 0.24).roundToInt()
+            val wake = if (i == 6) stageSummary.wakeMinutes else 10
+            val light = (m - deep - rem).coerceAtLeast(0)
+            SleepChartBar(
+                20_714L + i,
+                lbl,
+                lbl,
+                m,
+                bed,
+                bed + m + wake,
+                isSelected = i == 6,
+                deepMinutes = deep,
+                lightMinutes = light,
+                remMinutes = rem,
+                wakeMinutes = wake,
+            )
         }
         val monthBars = (0 until 28).map { i ->
             val mins = 410 + (i * 19) % 85
             val bed = 295 + (i * 13) % 45
-            SleepChartBar(20_693L + i, "Day $i", if (i % 7 == 0) "Sep ${i + 1}" else null, mins, bed, bed + mins, isSelected = i == 27)
+            val deep = (mins * 0.20).roundToInt()
+            val rem = (mins * 0.24).roundToInt()
+            val light = (mins - deep - rem).coerceAtLeast(0)
+            SleepChartBar(
+                20_693L + i,
+                "Day $i",
+                if (i % 7 == 0) "Sep ${i + 1}" else null,
+                mins,
+                bed,
+                bed + mins,
+                isSelected = i == 27,
+                deepMinutes = deep,
+                lightMinutes = light,
+                remMinutes = rem,
+                wakeMinutes = 12,
+            )
         }
         SleepUi(
             hasData = true,
