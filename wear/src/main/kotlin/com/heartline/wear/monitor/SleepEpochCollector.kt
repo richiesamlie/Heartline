@@ -34,6 +34,7 @@ class SleepEpochCollector(
     private val accumulator = SleepEpochAccumulator(epochSec = SleepEpochAccumulator.DEFAULT_EPOCH_SEC)
     private var listener: SensorEventListener? = null
     private var missingLogged = false
+    private var sensorListLogged = false
 
     @Volatile
     var isCollectingWindow: Boolean = false
@@ -51,12 +52,19 @@ class SleepEpochCollector(
         if (!active) {
             listener?.let {
                 runCatching { manager.unregisterListener(it) }
-                HLog.i(TAG, "sleep epoch accel disarmed")
+                HLog.i(TAG, "sleep epoch accel disarmed (battery=${batteryLabel(app)})")
             }
             listener = null
             return
         }
         if (listener != null) return
+        if (!sensorListLogged) {
+            sensorListLogged = true
+            val variants = manager.getSensorList(Sensor.TYPE_ACCELEROMETER).joinToString("; ") { s ->
+                "${s.name}(wake=${s.isWakeUpSensor},fifo=${s.fifoMaxEventCount}/${s.fifoReservedEventCount})"
+            }
+            HLog.i(TAG, "accel sensors: [$variants]")
+        }
         val accel = manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: run {
             if (!missingLogged) HLog.i(TAG, "no accelerometer sensor: sleep epochs will carry HR only")
             missingLogged = true
@@ -75,9 +83,14 @@ class SleepEpochCollector(
         }.getOrDefault(false)
         if (registered) {
             listener = next
-            HLog.i(TAG, "sleep epoch accel armed (20 Hz, maxLatency=600s, fifo=${accel.fifoMaxEventCount})")
+            HLog.i(
+                TAG,
+                "sleep epoch accel armed (20 Hz, maxLatency=600s, fifo=${accel.fifoMaxEventCount}, battery=${batteryLabel(app)})",
+            )
         }
     }
+
+    private fun batteryLabel(context: Context): String = PowerGuard.batteryPercent(context)?.let { "$it%" } ?: "?"
 
     @Synchronized
     fun recordAccelMs2(tsMs: Long, ax: Float, ay: Float, az: Float) {

@@ -344,4 +344,57 @@ class SleepMlEvaluatorTest {
         assertTrue(stages.containsKey(SleepAnalyzer.dayOf(exactEnd, zone)))
         assertEquals(null, stages[SleepAnalyzer.dayOf(approxStart + 8 * 3_600_000L, zone)])
     }
+
+    @Test
+    fun stagesSparseMotionWithFullHrAndSkipsVeryLowMotion() = runBlocking {
+        val zone = ZoneOffset.UTC
+        val day1Start = 1_780_441_200_000L
+        val day1End = day1Start + 60 * 30_000L
+        val day1MotEpochs = makeEpochs(day1Start, 60, withMot = true, withHr = false).filterIndexed { i, _ -> i < 26 }
+        val day1HrEpochs = makeEpochs(day1Start, 60, withMot = false, withHr = true)
+
+        repo.storeBatch(
+            HrBatch(
+                id = "sparse-mot-day1",
+                minutes = emptyList(),
+                activities = listOf(
+                    ActivityChange(day1Start, WatchActivity.ASLEEP),
+                    ActivityChange(day1End, WatchActivity.PASSIVE),
+                ),
+                sleepEpochs = day1HrEpochs + day1MotEpochs,
+            ),
+        )
+
+        var calls = 0
+        val fakeStager = SleepStager { f ->
+            calls++
+            Array(f.size) { floatArrayOf(0.05f, 0.70f, 0.15f, 0.10f) }
+        }
+        val eval = SleepMlEvaluator(repo, stager = { fakeStager }, zone = { zone })
+
+        // Night 1: 26/60 = 43.3% motion + 100% HR (>= 25% motion & >= 50% HR) -> staged!
+        assertEquals(1, eval.evaluateRecentIfNeeded(day1End + 15 * 60_000L))
+        assertEquals(1, calls)
+        assertEquals(60, repo.sleepStagesForDay(SleepAnalyzer.dayOf(day1End, zone)).size)
+
+        // Night 2: only 9/60 = 15% motion (< 25% min motion coverage) -> skipped cleanly.
+        val day2Start = day1Start + 86_400_000L
+        val day2End = day2Start + 60 * 30_000L
+        val day2MotEpochs = makeEpochs(day2Start, 60, withMot = true, withHr = false).take(9)
+        val day2HrEpochs = makeEpochs(day2Start, 60, withMot = false, withHr = true)
+        repo.storeBatch(
+            HrBatch(
+                id = "sparse-mot-day2",
+                minutes = emptyList(),
+                activities = listOf(
+                    ActivityChange(day2Start, WatchActivity.ASLEEP),
+                    ActivityChange(day2End, WatchActivity.PASSIVE),
+                ),
+                sleepEpochs = day2HrEpochs + day2MotEpochs,
+            ),
+        )
+        assertEquals(0, eval.evaluateRecentIfNeeded(day2End + 15 * 60_000L))
+        assertEquals(1, calls)
+        assertTrue(repo.sleepStagesForDay(SleepAnalyzer.dayOf(day2End, zone)).isEmpty())
+    }
 }

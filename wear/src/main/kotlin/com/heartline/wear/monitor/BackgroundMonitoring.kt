@@ -293,7 +293,8 @@ class PassiveHeartRateService :
         StandTrigger.sync(this)
         BackgroundMonitoring.syncSleepCollector(this, store.settings.value.normalized())
         if (steps.isNotEmpty()) StandTrigger.onSteps(this, System.currentTimeMillis())
-        HLog.i("Heartline/Monitor", "passive HR: ${samples.size} samples, steps: ${steps.sumOf { it.steps }}")
+        val battery = PowerGuard.batteryPercent(this)?.let { "$it%" } ?: "?"
+        HLog.i("Heartline/Monitor", "passive HR: ${samples.size} samples, steps: ${steps.sumOf { it.steps }}, battery=$battery")
         RawCapture.values("healthServices.HEART_RATE_BPM", listOf("bpm"), samples.map { it.tsMs to floatArrayOf(it.bpm.toFloat()) })
         if (samples.isNotEmpty()) {
             if (sleepCollector.isCollectingWindow) sleepCollector.recordHrSamples(samples)
@@ -309,7 +310,8 @@ class PassiveHeartRateService :
             else -> WatchActivity.UNKNOWN
         }
         val prev = store.activity.changes.lastOrNull()?.activity
-        HLog.i("Heartline/Monitor", "activity: $activity since ${LogLine.at(info.stateChangeTime.toEpochMilli())}")
+        val battery = PowerGuard.batteryPercent(this)?.let { "$it%" } ?: "?"
+        HLog.i("Heartline/Monitor", "activity: $activity since ${LogLine.at(info.stateChangeTime.toEpochMilli())}, battery=$battery")
         store.recordActivity(ActivityChange(info.stateChangeTime.toEpochMilli(), activity))
         BackgroundMonitoring.syncSleepCollector(this, store.settings.value.normalized())
         if (activity == WatchActivity.ASLEEP || prev == WatchActivity.ASLEEP) {
@@ -506,10 +508,11 @@ class IrnWindowWorker(context: Context, params: WorkerParameters) :
         val read = rhythm.samples?.let { "read ${(it.last().tsMs - it.first().tsMs) / 1_000} s from ${clock(it.first().tsMs)}, irregular=$irregular" }
             ?: "not read: ${heart.irn.lastSkipReason ?: rhythm.reason}"
         val reason = if (rhythm.samples != null && irregular == null) " (${heart.irn.lastSkipReason})" else ""
+        val battery = PowerGuard.batteryPercent(applicationContext)?.let { "$it%" } ?: "?"
         HLog.i(
             TAG,
             "IRN window done in $tookS s (awake $awakeS s, ended=$ended): ${BackgroundWindow.statusMix(samples)}, trusted beats ${BackgroundWindow.trustedShare(samples)} %, " +
-                "late median/max $late, flush=$flushed in ${flushMs / 1_000} s; rhythm $read$reason; stress $stress",
+                "late median/max $late, flush=$flushed in ${flushMs / 1_000} s; rhythm $read$reason; stress $stress; battery=$battery",
         )
         if (irregular == true) BackgroundMonitoring.scheduleFollowUp(applicationContext)
         return Result.success()

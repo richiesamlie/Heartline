@@ -41,6 +41,7 @@ class SleepMlEvaluator internal constructor(
 ) : AutoCloseable {
     private val evalMutex = Mutex()
     private val lastSignature = ConcurrentHashMap<Long, String>()
+    private val lastSkipSignature = ConcurrentHashMap<Long, String>()
     private var lastActFingerprint: String? = null
     private var cachedBoutSpans: List<LongRange> = emptyList()
     private var nextGraceDueMs: Long = Long.MAX_VALUE
@@ -53,7 +54,7 @@ class SleepMlEvaluator internal constructor(
 
     /**
      * Stages any completed main sleep bout within the recent lookback window that meets minimum
-     * duration (>= 30 min) and 30 s epoch coverage (>= 50% motion and >= 50% HR) and has not
+     * duration (>= 30 min) and 30 s epoch coverage (>= 25% motion and >= 50% HR) and has not
      * already been staged for the same epoch signature.
      *
      * When [incomingEpochSpan] is non-null (a daytime epoch batch without activity transitions),
@@ -133,12 +134,19 @@ class SleepMlEvaluator internal constructor(
                 priorNights += grid
             }
 
-            if (nEpochs < MIN_STAGING_EPOCHS) continue
             val motCov = motCount.toDouble() / nEpochs
             val hrCov = hrCount.toDouble() / nEpochs
-            if (motCov < MIN_COVERAGE || hrCov < MIN_COVERAGE) continue
-
             val sig = "$startEpoch:$nEpochs:$motCount:$hrCount"
+            if (nEpochs < MIN_STAGING_EPOCHS || motCov < MIN_MOT_COVERAGE || hrCov < MIN_HR_COVERAGE) {
+                if (lastSkipSignature.put(day.day, sig) != sig) {
+                    HLog.i(
+                        TAG,
+                        "skipped sleep staging day=${day.day} epochs=$nEpochs " +
+                            "mot=$motCount (${(motCov * 100).toInt()}%) hr=$hrCount (${(hrCov * 100).toInt()}%)",
+                    )
+                }
+                continue
+            }
             if (lastSignature[day.day] == sig) continue
             if (!lastSignature.containsKey(day.day)) {
                 val existing = heart.sleepStagesForDay(day.day)
@@ -176,6 +184,7 @@ class SleepMlEvaluator internal constructor(
             }
             heart.replaceSleepStagesForDay(day.day, staged)
             lastSignature[day.day] = sig
+            lastSkipSignature.remove(day.day)
             stagedNights++
 
             val wakeEp = staged.count { it.stage == SleepStage.WAKE }
@@ -255,7 +264,8 @@ class SleepMlEvaluator internal constructor(
         const val LOOKBACK_DAYS = 7
         const val COMPLETED_GRACE_MS = 10 * 60_000L
         const val MIN_STAGING_EPOCHS = 60
-        const val MIN_COVERAGE = 0.50
+        const val MIN_HR_COVERAGE = 0.50
+        const val MIN_MOT_COVERAGE = 0.25
         private const val DAY_MS = 86_400_000L
         private const val TAG = "Heartline/Sleep"
 
