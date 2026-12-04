@@ -39,8 +39,15 @@ object WatchRoutes {
         else -> quick(metric)
     }
 
+    val QUICK_METRICS: Set<Metric> = setOf(
+        Metric.SPO2,
+        Metric.SKIN_TEMPERATURE,
+        Metric.BODY_COMPOSITION,
+        Metric.STRESS,
+    )
+
     /** Screens the phone, notifications, tiles and complications may open. */
     fun isExternal(route: String) = route in setOf(ECG, HEART_RATE, BLOOD_PRESSURE, BP_CALIBRATION, HISTORY, UPDATES, BREATHE, SLEEP) ||
-        (route.startsWith("quick/") && Metric.entries.any { route == quick(it) }) ||
+        (route.startsWith("quick/") && QUICK_METRICS.any { route == quick(it) }) ||
         RemoteMeasureLink.parse(route) != null
 }

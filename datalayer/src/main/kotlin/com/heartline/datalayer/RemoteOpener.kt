@@ -77,7 +77,7 @@ object DeepLinks {
     /** The route part of a heartline:// link for [host], or null for anything else. */
     fun route(uri: Uri?, host: String): String? =
         uri?.takeIf { it.scheme == SCHEME && it.host == host }?.let { u ->
-            val path = u.path.orEmpty().trimStart('/')
-            if (u.query.isNullOrEmpty()) path else "$path?${u.query}"
+            val path = u.encodedPath.orEmpty().trimStart('/')
+            if (u.encodedQuery.isNullOrEmpty()) path else "$path?${u.encodedQuery}"
         }?.takeIf { it.isNotEmpty() }
 }

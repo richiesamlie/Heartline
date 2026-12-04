@@ -75,6 +75,10 @@ class RemoteMeasureTest {
         assertNull(RemoteMeasureLink(Metric.BLOOD_PRESSURE, "c", round = 9).route.let(RemoteMeasureLink::parse)?.round)
         assertNull(RemoteMeasureLink.parse("remote/SPO2?session=x&capture=cap-1")?.captureId)
         assertNull(RemoteMeasureLink.parse("remote/BLOOD_PRESSURE?session=x&round=1&capture=../bad")?.captureId)
+        assertNull(RemoteMeasureLink.parse("remote/SPO2?session=../bad"))
+        assertNull(RemoteMeasureLink.parse("remote/SPO2?session=a/b"))
+        assertNull(RemoteMeasureLink.parse("remote/SPO2?session=a%26b"))
+        assertNull(RemoteMeasureLink.parse("remote/SPO2?session=a#frag"))
     }
 
     @Test fun onlyKeyFreeMetricsMeasureOnThePhone() {

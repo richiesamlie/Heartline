@@ -12,6 +12,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.heartline.shared.hr.AlertKind
 import com.heartline.shared.hr.HealthAlert
 import com.heartline.shared.model.RecordSummary
+import com.heartline.shared.sync.SetupTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -48,5 +49,20 @@ class PhoneNotifierPrivacyTest {
         val weeklyPublicTitle = shadowOf(weeklyNotif.publicVersion).contentTitle.toString()
         assertFalse(weeklyPublicTitle.contains("Sara"))
         assertFalse(weeklyPublicTitle.contains("119"))
+
+        notifier.setupRequest(SetupTarget.BP_CALIBRATION)
+        val setupNotif = notifications.getNotification(PhoneNotifier.SETUP_ID)
+        assertEquals(Notification.VISIBILITY_PRIVATE, setupNotif.visibility)
+        assertNotNull(setupNotif.publicVersion)
+
+        notifier.calibrationReminder(3)
+        val calibNotif = notifications.getNotification(PhoneNotifier.CALIBRATION_ID)
+        assertEquals(Notification.VISIBILITY_PRIVATE, calibNotif.visibility)
+        assertNotNull(calibNotif.publicVersion)
+
+        notifier.dailyReminder()
+        val dailyNotif = notifications.getNotification(PhoneNotifier.DAILY_ID)
+        assertEquals(Notification.VISIBILITY_PRIVATE, dailyNotif.visibility)
+        assertNotNull(dailyNotif.publicVersion)
     }
 }

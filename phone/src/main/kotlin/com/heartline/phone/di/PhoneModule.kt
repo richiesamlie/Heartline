@@ -6,7 +6,7 @@ package com.heartline.phone.di
 import android.content.Intent
 import com.heartline.logging.HLog
 import com.heartline.phone.BuildConfig
-import com.heartline.phone.MainActivity
+import com.heartline.phone.InternalEntryActivity
 import com.heartline.phone.update.ReleaseSource
 import com.heartline.phone.diag.DiagnosticsRepository
 import com.heartline.phone.diag.PhoneLogExporter
@@ -104,9 +104,9 @@ val phoneModule = module {
     single {
         PhoneNotifier(androidContext()) { uri ->
             if (uri == null) {
-                Intent(androidContext(), MainActivity::class.java)
+                Intent(androidContext(), InternalEntryActivity::class.java)
             } else {
-                Intent(Intent.ACTION_VIEW, uri, androidContext(), MainActivity::class.java)
+                Intent(Intent.ACTION_VIEW, uri, androidContext(), InternalEntryActivity::class.java)
             }
         }
     }
@@ -258,7 +258,7 @@ val phoneModule = module {
             get<HeartIngestionCoordinator>(),
             onHello = { hello ->
                 // The watch says hello on start and on every link check: reply with everything it gates on.
-                HLog.i("Heartline/Link", "hello from watch: $hello")
+                HLog.i("Heartline/Link", "hello from watch: ${hello.describe()}")
                 updates.setWatchVersion(hello.appVersion)
                 features.set(hello.features)
                 // Settings changed on the watch while the phone was away may be newer than ours.
@@ -272,7 +272,7 @@ val phoneModule = module {
             onSetupRequest = { notifier.setupRequest(it.target) },
             onSettings = { incoming ->
                 if (settings.applyRemote(incoming)) {
-                    HLog.i("Heartline/Settings", "changed on watch: $incoming")
+                    HLog.i("Heartline/Settings", "changed on watch: ${incoming.describe()}")
                     Reminders.sync(androidContext(), incoming)
                 }
             },

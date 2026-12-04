@@ -31,6 +31,7 @@ object HLog {
 
     private const val FLUSH_MS = 2_000L
     private const val MAX_BUFFER = 32 * 1024
+    private const val MAX_LOGCAT_CHARS = 512 * 1024
 
     @Volatile private var writerThread: Thread? = null
 
@@ -61,16 +62,22 @@ object HLog {
         file = SegmentedLog(File(context.filesDir, "logs"), budgetBytes, onSealed = onSegment).also { log -> writer.execute { log.migrate() } }
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            logCrashAndFlush(thread, error)
-            previous?.uncaughtException(thread, error)
+            try {
+                runCatching { logCrashAndFlush(thread, error) }
+            } finally {
+                previous?.uncaughtException(thread, error)
+            }
         }
     }
+
+    private fun logcatMessage(message: String, error: Throwable?): String =
+        if (error == null) redactor.redact(message) else redactor.redact("$message\n${error.stackTraceToString()}")
 
     private fun logCrashAndFlush(thread: Thread, error: Throwable) {
         val tag = "Heartline/Crash"
         val message = "FATAL EXCEPTION in thread ${thread.name}"
         if (onWriterThread()) {
-            Log.e(tag, redactor.redact(message), error)
+            Log.e(tag, logcatMessage(message, error))
             if (persistent && file != null) {
                 val line = LogLine.format(System.currentTimeMillis(), 'E', tag, message, error)
                 buffer.append(redactor.redact(line))
@@ -103,24 +110,25 @@ object HLog {
     val isKeeping: Boolean get() = persistent
 
     fun d(tag: String, message: String, error: Throwable? = null): Int =
-        (if (logcatVerbose) Log.d(tag, redactor.redact(message), error) else 0).also { record('D', tag, message, error) }
+        (if (logcatVerbose) Log.d(tag, logcatMessage(message, error)) else 0).also { record('D', tag, message, error) }
 
     fun v(tag: String, message: String, error: Throwable? = null): Int =
-        (if (logcatVerbose) Log.v(tag, redactor.redact(message), error) else 0).also { record('V', tag, message, error) }
+        (if (logcatVerbose) Log.v(tag, logcatMessage(message, error)) else 0).also { record('V', tag, message, error) }
 
     fun i(tag: String, message: String, error: Throwable? = null): Int =
-        (if (logcatVerbose) Log.i(tag, redactor.redact(message), error) else 0).also { record('I', tag, message, error) }
+        (if (logcatVerbose) Log.i(tag, logcatMessage(message, error)) else 0).also { record('I', tag, message, error) }
 
     fun w(tag: String, message: String, error: Throwable? = null): Int =
-        Log.w(tag, redactor.redact(message), error).also { record('W', tag, message, error) }
+        Log.w(tag, logcatMessage(message, error)).also { record('W', tag, message, error) }
 
     fun e(tag: String, message: String, error: Throwable? = null): Int =
-        Log.e(tag, redactor.redact(message), error).also { record('E', tag, message, error) }
+        Log.e(tag, logcatMessage(message, error)).also { record('E', tag, message, error) }
 
     private fun record(level: Char, tag: String, message: String, error: Throwable?) {
         if (!persistent || file == null) return
         val line = LogLine.format(System.currentTimeMillis(), level, tag, message, error)
         writer.execute {
+            if (!persistent || file == null) return@execute
             buffer.append(redactor.redact(line))
             if (level == 'W' || level == 'E' || buffer.length > MAX_BUFFER) {
                 flushNow()
@@ -209,13 +217,29 @@ object HLog {
     /** This process's logcat buffer (apps may only read their own), redacted. */
     fun processLogcat(): String = runCatching {
         val process = ProcessBuilder("logcat", "-d", "-v", "threadtime", "--pid=${Process.myPid()}").redirectErrorStream(true).start()
-        // With the log kept, Heartline's own lines are already above: only the system's are added.
-        val keeping = persistent
-        val text = process.inputStream.bufferedReader().use { r ->
-            r.lineSequence().filterNot { isUiNoise(it) || (keeping && isOwnLine(it)) }.joinToString("\n", postfix = "\n")
+        val watchdog = writer.schedule({ process.destroyForcibly() }, 5, TimeUnit.SECONDS)
+        try {
+            // With the log kept, Heartline's own lines are already above: only the system's are added.
+            val keeping = persistent
+            val lines = ArrayDeque<String>()
+            var totalChars = 0
+            process.inputStream.bufferedReader().use { r ->
+                r.lineSequence().filterNot { isUiNoise(it) || (keeping && isOwnLine(it)) }.forEach { line ->
+                    val bounded = if (line.length > MAX_LOGCAT_CHARS) line.takeLast(MAX_LOGCAT_CHARS) else line
+                    lines.addLast(bounded)
+                    totalChars += bounded.length + 1
+                    while (totalChars > MAX_LOGCAT_CHARS && lines.isNotEmpty()) {
+                        totalChars -= lines.removeFirst().length + 1
+                    }
+                }
+            }
+            if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroyForcibly()
+            val text = if (lines.isEmpty()) "" else lines.joinToString("\n", postfix = "\n")
+            redactor.redact(text)
+        } finally {
+            watchdog.cancel(false)
+            process.destroy()
         }
-        if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroy()
-        redactor.redact(text)
     }.getOrElse { "(logcat unavailable: ${it.message})" }
 
     /** Drawing and input chatter from the UI toolkit, hundreds of lines per screen, never useful here. */

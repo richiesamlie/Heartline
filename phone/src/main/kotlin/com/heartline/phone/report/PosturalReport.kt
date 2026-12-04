@@ -282,7 +282,9 @@ class PosturalReportBuilder(
             val page = document.startPage(PdfDocument.PageInfo.Builder(PosturalReportPainter.PAGE_WIDTH, PosturalReportPainter.PAGE_HEIGHT, 1).create())
             painter.draw(page.canvas, data(state, profile, name))
             document.finishPage(page)
-            val file = File(File(context.cacheDir, "reports").apply { mkdirs() }, fileName)
+            val dir = File(context.cacheDir, "reports").apply { mkdirs() }
+            com.heartline.phone.export.pruneCacheDir(dir)
+            val file = File(dir, fileName)
             file.outputStream().use(document::writeTo)
             return file
         } finally {

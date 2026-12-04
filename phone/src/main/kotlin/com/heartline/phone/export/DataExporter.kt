@@ -118,12 +118,32 @@ object CsvFormat {
         return listOf(Instant.ofEpochMilli(record.startedAtMs).toString(), record.kind.name, value, unit, details).joinToString(",") { escape(it) }
     }
 
-    private fun escape(value: String) = if (value.any { it == ',' || it == '"' || it == '\n' }) "\"${value.replace("\"", "\"\"")}\"" else value
+    private val PLAIN_NUMBER = Regex("^-?\\d+(?:\\.\\d+)?$")
+    private val FORMULA_PREFIXES = charArrayOf('=', '+', '-', '@', '\t', '\r')
+
+    internal fun escape(value: String): String {
+        val safe = if (value.isNotEmpty() && value[0] in FORMULA_PREFIXES && !PLAIN_NUMBER.matches(value)) {
+            "'$value"
+        } else {
+            value
+        }
+        return if (safe.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) {
+            "\"${safe.replace("\"", "\"\"")}\""
+        } else {
+            safe
+        }
+    }
+}
+
+internal fun pruneCacheDir(dir: File, maxAgeMs: Long = 3_600_000L, nowMs: Long = System.currentTimeMillis()) {
+    val cutoff = nowMs - maxAgeMs
+    dir.listFiles()?.filter { it.isFile && it.lastModified() < cutoff }?.forEach { it.delete() }
 }
 
 class DataExporter(private val context: Context) {
     fun export(records: List<HealthRecord>, fileName: String = "heartline-export.csv", background: BackgroundAll = BackgroundAll()): File {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        pruneCacheDir(dir)
         val file = File(dir, fileName)
         file.bufferedWriter().use { w ->
             w.appendLine(CsvFormat.HEADER)

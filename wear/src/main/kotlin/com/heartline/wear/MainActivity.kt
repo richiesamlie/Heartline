@@ -45,6 +45,7 @@ class MainActivity : ComponentActivity() {
      * launched it again: that one was already opened and is skipped.
      */
     private fun handle(intent: Intent?, restored: Boolean) {
+        if (intent == null || (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
         val route = routeOf(intent) ?: return
         if (restored && route == handledRoute) {
             HLog.i(TAG, "already opened: $route")

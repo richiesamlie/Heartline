@@ -25,13 +25,23 @@ class Redactor(names: Collection<String> = emptyList(), private val birthDate: S
         var out = text
         for (p in patterns) out = p.replace(out, NAME)
         if (!birthDate.isNullOrBlank()) out = out.replace(birthDate, BIRTH_DATE)
-        return out
+        return redactStructured(out)
     }
 
     companion object {
         const val NAME = "<name>"
         const val BIRTH_DATE = "<birthdate>"
         val NONE = Redactor()
+        private val HEALTH_CONTEXT = Regex("""HealthContext\([^)]*\)""")
+        private val DISPLAY_NAME = Regex("""displayName=(?!<name>(?:[,)\s]|$))[^,)\r\n]+""")
+
+        /** Masks structured medical answers and status display names in log lines. */
+        fun redactStructured(text: String): String {
+            var out = text
+            if ("HealthContext(" in out) out = HEALTH_CONTEXT.replace(out, "HealthContext(<redacted>)")
+            if ("displayName=" in out) out = DISPLAY_NAME.replace(out, "displayName=$NAME")
+            return out
+        }
 
         /** Hides every name and the birth date in [profile]. */
         fun of(profile: com.heartline.shared.profile.UserProfile?): Redactor = if (profile == null) {

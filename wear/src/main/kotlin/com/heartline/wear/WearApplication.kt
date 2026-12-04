@@ -38,6 +38,8 @@ class WearApplication : Application() {
             androidContext(this@WearApplication)
             modules(wearModule)
         }
+        val profileStore = get<WatchProfileStore>()
+        HLog.setRedactor(Redactor.of(profileStore.profile.value))
         HLog.i(
             "Heartline/App",
             "watch app ${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_TYPE}) " +

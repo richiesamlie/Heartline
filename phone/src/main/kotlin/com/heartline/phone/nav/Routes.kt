@@ -12,6 +12,7 @@ object PhoneNav {
     const val UPDATES_ROUTE = "updates"
     const val UPDATES_INSTALL_ROUTE = "updates?install=true"
     const val EXTRA_OPEN_ALERTS = "open_alerts"
+    internal const val EXTRA_INTERNAL_NONCE = "com.heartline.phone.internal_nonce"
 }
 
 /** Deep-link routes (heartline://phone/<route>) and where they land in the phone app. */

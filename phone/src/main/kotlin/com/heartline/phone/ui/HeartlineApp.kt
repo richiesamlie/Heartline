@@ -156,6 +156,35 @@ private val tabs = listOf(
     Tab(Routes.SETTINGS, R.string.tab_settings, Icons.Rounded.Settings),
 )
 
+internal data class ResolvedPhoneLink(val target: String, val standalone: Boolean)
+
+internal fun resolvePhoneDeepLink(raw: String, trusted: Boolean): ResolvedPhoneLink {
+    val link = EntryLinks.parse(raw)
+    val route = link.route
+    val target = when {
+        route == PhoneRoutes.PROFILE -> Routes.PROFILE
+        route == PhoneRoutes.BP_CALIBRATION -> Routes.BP_CALIBRATION
+        route == PhoneRoutes.DEV_MODE_HELP -> Routes.DEV_MODE_HELP
+        route == PhoneRoutes.SETTINGS -> Routes.SETTINGS
+        route == Routes.UPDATES -> Routes.UPDATES
+        route == PhoneNav.UPDATES_INSTALL_ROUTE -> if (trusted) route else Routes.UPDATES
+        route in setOf(Routes.HEART_RATE, Routes.ECG, Routes.BLOOD_PRESSURE, Routes.SLEEP, Routes.POSTURAL) -> route
+        route.startsWith("metric/") && Metric.entries.any { route == Routes.metric(it) } -> route
+        else -> {
+            val measureMetric = Metric.entries.firstOrNull { it.measuresOnPhone && route == Routes.measure(it) }
+            when {
+                measureMetric == null -> Routes.HOME
+                trusted -> route
+                measureMetric == Metric.HEART_RATE -> Routes.HEART_RATE
+                measureMetric == Metric.BLOOD_PRESSURE -> Routes.BLOOD_PRESSURE
+                measureMetric == Metric.ECG -> Routes.ECG
+                else -> Routes.metric(measureMetric)
+            }
+        }
+    }
+    return ResolvedPhoneLink(target = target, standalone = trusted && link.external)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HeartlineApp(
@@ -163,6 +192,7 @@ fun HeartlineApp(
     openAlerts: Boolean = false,
     onAlertsHandled: () -> Unit = {},
     deepLink: String? = null,
+    trustedDeepLink: Boolean = false,
     onDeepLinkHandled: () -> Unit = {},
 ) {
     LaunchedEffect(openAlerts) {
@@ -171,32 +201,18 @@ fun HeartlineApp(
             onAlertsHandled()
         }
     }
-    LaunchedEffect(deepLink) {
-        val link = EntryLinks.parse(deepLink ?: return@LaunchedEffect)
-        val target = when (link.route) {
-            PhoneRoutes.PROFILE -> Routes.PROFILE
-            PhoneRoutes.BP_CALIBRATION -> Routes.BP_CALIBRATION
-            PhoneRoutes.DEV_MODE_HELP -> Routes.DEV_MODE_HELP
-            PhoneRoutes.SETTINGS -> Routes.SETTINGS
-            Routes.UPDATES, PhoneNav.UPDATES_INSTALL_ROUTE -> link.route
-            // Home-screen widgets open their metric.
-            Routes.HEART_RATE, Routes.ECG, Routes.BLOOD_PRESSURE, Routes.SLEEP -> link.route
-            // The notice of rises after getting up opens their report.
-            Routes.POSTURAL -> link.route
-            else -> link.route.takeIf { it.startsWith("metric/") && Metric.entries.any { m -> it == Routes.metric(m) } }
-                // Quick Settings tiles and widgets measure from the phone.
-                ?: link.route.takeIf { Metric.entries.any { m -> m.measuresOnPhone && it == Routes.measure(m) } }
-                ?: Routes.HOME
-        }
+    LaunchedEffect(deepLink, trustedDeepLink) {
+        val raw = deepLink ?: return@LaunchedEffect
+        val resolved = resolvePhoneDeepLink(raw, trustedDeepLink)
         when {
-            target == Routes.HOME || target == Routes.SETTINGS -> navController.navigateTab(target)
+            resolved.target == Routes.HOME || resolved.target == Routes.SETTINGS -> navController.navigateTab(resolved.target)
             // From a widget, Quick Settings or a notification the screen stands alone: Back returns
             // to wherever the user was (the home screen), not to the app's home.
-            link.external -> navController.navigate(target) {
+            resolved.standalone -> navController.navigate(resolved.target) {
                 popUpTo(navController.graph.id) { inclusive = true }
                 launchSingleTop = true
             }
-            else -> navController.navigate(target) { launchSingleTop = true }
+            else -> navController.navigate(resolved.target) { launchSingleTop = true }
         }
         onDeepLinkHandled()
     }

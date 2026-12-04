@@ -15,6 +15,7 @@ import com.heartline.phone.bp.BpDatasetExporter
 import com.heartline.phone.data.HeartRepository
 import com.heartline.phone.data.RecordRepository
 import com.heartline.phone.data.SettingsRepository
+import com.heartline.phone.export.CsvFormat
 import com.heartline.phone.update.UpdateRepository
 import com.heartline.shared.bp.BpSessionLog
 import com.heartline.shared.diag.LogBundle
@@ -124,7 +125,7 @@ class PhoneLogExporter(
 
         fun writeTo(out: OutputStream) {
             if (wholeLog != null) return copyLog(wholeLog.inputStream(), out)
-            val header = if (HLog.isRedacting) HLog.redact(head) else head
+            val header = HLog.redact(head)
             out.write(header.toByteArray(Charsets.UTF_8))
             if (segments.isEmpty()) out.write("(empty: diagnostic logs are off or nothing was logged yet)\n".toByteArray())
             segments.forEachIndexed { i, segment ->
@@ -154,10 +155,6 @@ class PhoneLogExporter(
         }
 
         private fun copyLog(input: InputStream, out: OutputStream) {
-            if (!HLog.isRedacting) {
-                input.copyTo(out)
-                return
-            }
             val writer = out.bufferedWriter(Charsets.UTF_8)
             input.bufferedReader(Charsets.UTF_8).forEachLine { line ->
                 writer.write(HLog.redact(line))
@@ -421,7 +418,7 @@ class PhoneLogExporter(
         closeEntry()
     }
 
-    private fun csv(value: String) = if (value.any { it == ',' || it == '"' || it == '\n' }) "\"" + value.replace("\"", "\"\"") + "\"" else value
+    private fun csv(value: String) = CsvFormat.escape(value)
 
     private suspend fun writeZip(tree: Uri, name: String, write: suspend (ZipOutputStream) -> Unit) {
         val resolver = context.contentResolver

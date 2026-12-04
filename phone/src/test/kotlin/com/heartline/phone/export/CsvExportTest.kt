@@ -95,4 +95,16 @@ class CsvExportTest {
             rows.single().second,
         )
     }
+
+    @Test
+    fun escapeNeutralizesFormulaPrefixesWhilePreservingNegativeNumbers() {
+        assertEquals("'=CMD()", CsvFormat.escape("=CMD()"))
+        assertEquals("'+1+1", CsvFormat.escape("+1+1"))
+        assertEquals("'-1+1", CsvFormat.escape("-1+1"))
+        assertEquals("'@SUM(A1)", CsvFormat.escape("@SUM(A1)"))
+        assertEquals("'\tfoo", CsvFormat.escape("\tfoo"))
+        assertEquals("\"'\rfoo\"", CsvFormat.escape("\rfoo"))
+        assertEquals("-0.5", CsvFormat.escape("-0.5"))
+        assertEquals("\"'=1,2\"", CsvFormat.escape("=1,2"))
+    }
 }

@@ -4,6 +4,7 @@
 package com.heartline.wear.update
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -344,7 +345,9 @@ class WatchInstallResultReceiver : BroadcastReceiver() {
                     WatchNotifier.CHANNEL_ALERTS,
                     context.getString(R.string.channel_alerts),
                     NotificationManager.IMPORTANCE_HIGH
-                )
+                ).apply {
+                    lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                }
             )
             val open = PendingIntent.getActivity(
                 context,
@@ -358,6 +361,7 @@ class WatchInstallResultReceiver : BroadcastReceiver() {
                     .setSmallIcon(R.drawable.ic_heart)
                     .setContentTitle(context.getString(R.string.update_notif_confirm_title))
                     .setContentText(context.getString(R.string.update_notif_confirm_text))
+                    .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setAutoCancel(true)
                     .setContentIntent(open)
