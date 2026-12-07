@@ -7,6 +7,7 @@ import com.heartline.logging.HLog
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.glance.GlanceId
 import androidx.glance.action.Action
@@ -20,6 +21,7 @@ import com.heartline.phone.InternalEntryActivity
 import com.heartline.phone.R
 import com.heartline.phone.link.OpenResult
 import com.heartline.phone.link.WatchOpener
+import com.heartline.phone.notify.PhoneNotifier
 import com.heartline.shared.nav.EntryLinks
 import com.heartline.shared.nav.EntrySource
 import kotlinx.coroutines.Dispatchers
@@ -35,13 +37,16 @@ internal fun appIntent(context: Context, route: String, source: EntrySource = En
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
 
 /** Opens the app's measurement screen [phoneRoute] (it starts the measurement on the watch and follows it). */
-fun measureOnPhone(phoneRoute: String): Action = actionRunCallback<MeasureOnPhoneAction>(actionParametersOf(MeasureOnWatchAction.PHONE to phoneRoute))
+fun measureOnPhone(context: Context, phoneRoute: String): Action = openApp(context, phoneRoute)
 
 class MeasureOnPhoneAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val route = parameters[MeasureOnWatchAction.PHONE] ?: return
         HLog.i("Heartline/Widget", "measure from the phone: $route")
-        withContext(Dispatchers.Main) { context.startActivity(appIntent(context, route)) }
+        withContext(Dispatchers.Main) {
+            runCatching { context.startActivity(appIntent(context, route)) }
+                .onFailure { HLog.w("Heartline/Widget", "launch blocked: $route", it) }
+        }
     }
 }
 
@@ -61,7 +66,16 @@ class MeasureOnWatchAction : ActionCallback {
                 OpenResult.NOTIFIED -> Toast.makeText(context, R.string.widget_check_watch, Toast.LENGTH_SHORT).show()
                 OpenResult.NO_WATCH -> {
                     Toast.makeText(context, R.string.widget_no_watch, Toast.LENGTH_SHORT).show()
-                    context.startActivity(appIntent(context, parameters[PHONE] ?: ""))
+                    val phoneRoute = parameters[PHONE].orEmpty()
+                    if (Build.VERSION.SDK_INT >= 34) {
+                        runCatching { KoinPlatform.getKoin().get<PhoneNotifier>().watchNotConnected(phoneRoute) }
+                    } else {
+                        runCatching { context.startActivity(appIntent(context, phoneRoute)) }
+                            .onFailure {
+                                HLog.w("Heartline/Widget", "fallback launch blocked: $phoneRoute", it)
+                                runCatching { KoinPlatform.getKoin().get<PhoneNotifier>().watchNotConnected(phoneRoute) }
+                            }
+                    }
                 }
             }
         }

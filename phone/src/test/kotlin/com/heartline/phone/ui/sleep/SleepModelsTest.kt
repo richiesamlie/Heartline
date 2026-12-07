@@ -174,4 +174,20 @@ class SleepModelsTest {
         assertEquals(8, stagedBar.wakeMinutes)
         assertEquals(60, stagedBar.totalMinutes)
     }
+
+    @Test
+    fun hypnogramAxisMatchesContiguousIndexSpacingAndPreservesGaps() {
+        val startMs = 1_790_204_400_000L
+        val contiguous = stageEpochs(startMs, listOf(4 to SleepStage.LIGHT))
+        val endMs = startMs + 4 * epochMs
+        for (i in contiguous.indices) {
+            assertEquals(i.toFloat() / 4f, HypnogramAxis.xFraction(contiguous[i].epochStartMs, startMs, endMs), 1e-5f)
+            assertEquals(i, HypnogramAxis.nearestEpochIndex(contiguous, startMs, endMs, (i + 0.5f) / 4f))
+        }
+
+        val gapped = listOf(contiguous[0], contiguous[3])
+        assertEquals(0f, HypnogramAxis.xFraction(gapped[0].epochStartMs, startMs, endMs), 1e-5f)
+        assertEquals(0.75f, HypnogramAxis.xFraction(gapped[1].epochStartMs, startMs, endMs), 1e-5f)
+        assertEquals(1, HypnogramAxis.nearestEpochIndex(gapped, startMs, endMs, 0.85f))
+    }
 }

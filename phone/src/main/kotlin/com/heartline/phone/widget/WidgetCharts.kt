@@ -98,9 +98,8 @@ object WidgetCharts {
      * value, like the small trend lines on Samsung Health cards.
      */
     fun sparkline(values: List<Float>, width: Int, height: Int, density: Float): List<ChartLayer> {
-        val area = mask(width, height)
-        val line = mask(width, height)
-        if (values.isEmpty()) return listOf(ChartLayer(line, ChartTone.METRIC))
+        val layer = mask(width, height)
+        if (values.isEmpty()) return listOf(ChartLayer(layer, ChartTone.METRIC))
         val pad = 5 * density
         val lo = values.min()
         val hi = values.max()
@@ -124,11 +123,11 @@ object WidgetCharts {
             lineTo(x(0), height.toFloat())
             close()
         }
-        Canvas(area).drawPath(under, paint(0.18f))
-        val c = Canvas(line)
+        val c = Canvas(layer)
+        c.drawPath(under, paint(0.18f))
         c.drawPath(path, paint().apply { style = Paint.Style.STROKE; strokeWidth = 2.2f * density; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND })
         c.drawCircle(x(values.lastIndex), y(values.last()), 3.6f * density, paint())
-        return listOf(ChartLayer(area, ChartTone.METRIC), ChartLayer(line, ChartTone.METRIC))
+        return listOf(ChartLayer(layer, ChartTone.METRIC))
     }
 
     /** Full ring: a track and [progress] (0–1) from the top, clockwise, with round ends. */
@@ -179,17 +178,17 @@ object WidgetCharts {
     fun bandBar(bands: List<Pair<Float, ChartTone>>, position: Float?, width: Int, height: Int, density: Float): List<ChartLayer> {
         val bar = 6 * density
         val cy = height / 2f
-        val layers = mutableListOf<ChartLayer>()
+        val byTone = LinkedHashMap<ChartTone, Bitmap>()
         val gap = 2 * density
         var start = 0f
         bands.forEach { (share, tone) ->
-            val m = mask(width, height)
+            val m = byTone.getOrPut(tone) { mask(width, height) }
             val x0 = start * width
             val x1 = (start + share) * width
             Canvas(m).drawRoundRect(RectF(x0 + gap / 2, cy - bar / 2, x1 - gap / 2, cy + bar / 2), bar / 2, bar / 2, paint())
-            layers += ChartLayer(m, tone)
             start += share
         }
+        val layers = byTone.entries.mapTo(mutableListOf()) { (tone, bitmap) -> ChartLayer(bitmap, tone) }
         position?.let { p ->
             val x = (p.coerceIn(0f, 1f) * width).coerceIn(bar, width - bar)
             layers += ChartLayer(mask(width, height).also { Canvas(it).drawCircle(x, cy, bar * 1.25f, paint()) }, ChartTone.BACKGROUND)

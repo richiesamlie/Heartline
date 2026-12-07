@@ -4,8 +4,10 @@
 package com.heartline.phone.ui.metric
 
 import com.heartline.phone.format.RecordFormatter
+import com.heartline.phone.summary.BackgroundStress
 import com.heartline.phone.summary.BackgroundVitals
 import com.heartline.shared.hr.HrContext
+import com.heartline.shared.stress.StressSample
 import com.heartline.shared.vitals.TempSample
 import com.heartline.shared.vitals.VitalsLimits
 import java.time.LocalDate
@@ -64,5 +66,26 @@ class Wave2dPhoneVitalsRegressionTest {
         assertEquals(95.0f, fSummary.nights.last()!!, 0.05f)
         assertTrue(fSummary.recent.first().second.endsWith("°F"))
         assertEquals("95.0 °F", fSummary.recent.first().second)
+    }
+
+    @Test
+    fun backgroundStressDeduplicatesMultipleSamplesWithinSameFifteenMinuteSlot() {
+        val todayDate = LocalDate.ofEpochDay(today)
+        val formatter = RecordFormatter("Today", "Yesterday", zone = zone, locale = Locale.US) { todayDate }
+        val base = todayDate.atTime(10, 0).toInstant(zone).toEpochMilli()
+        val samples = listOf(
+            // Two samples inside the 10:00..10:14 bucket -> should count as ONE 15-min bucket at max score (80).
+            StressSample(base + 1 * 60_000L, rmssdMs = 45.0, bpm = 64, score = 30, context = HrContext.REST),
+            StressSample(base + 5 * 60_000L, rmssdMs = 18.0, bpm = 86, score = 80, context = HrContext.REST),
+            // Distinct 11:00 bucket -> low stress (20).
+            StressSample(base + 60 * 60_000L, rmssdMs = 55.0, bpm = 58, score = 20, context = HrContext.REST),
+        )
+        val summary = BackgroundStress.ui(samples, limits = null, today = todayDate, formatter = formatter, zone = zone)!!
+        assertEquals(50, summary.todayAverage)
+        assertEquals(15, summary.highMinutes)
+        assertEquals(15, summary.lowMinutes)
+        assertEquals(0, summary.mediumMinutes)
+        assertEquals(50, summary.week.last())
+        assertEquals(15, summary.weekBars.last().highMinutes)
     }
 }

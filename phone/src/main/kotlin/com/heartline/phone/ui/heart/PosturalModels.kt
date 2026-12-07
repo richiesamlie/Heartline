@@ -11,14 +11,17 @@ import com.heartline.phone.summary.PosturalReportSummary
 import com.heartline.phone.summary.PosturalSummaries
 import com.heartline.shared.model.Symptom
 import com.heartline.shared.pots.OrthostaticEventDetector
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.time.LocalDate
+import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 
@@ -31,6 +34,7 @@ class PosturalViewModel(
     private val locale: Locale = Locale.getDefault(),
     private val now: () -> Long = System::currentTimeMillis,
     private val reports: com.heartline.phone.report.PosturalReportBuilder? = null,
+    computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
     private val from = now() - (maxOf(2 * PosturalSummaries.PATTERN_DAYS, PosturalSummaries.CHART_DAYS) + 1) * 86_400_000L
 
@@ -43,11 +47,11 @@ class PosturalViewModel(
             PosturalSummaries.lastNotice(alerts),
             nowMs,
             minRise,
-            LocalDate.now(zone),
+            Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate(),
             zone,
             locale,
         ) { t -> formatter.date(t) to formatter.time(t) }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PosturalReportSummary())
+    }.flowOn(computeDispatcher).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PosturalReportSummary())
 
     fun setSymptoms(startMs: Long, symptoms: List<Symptom>) = viewModelScope.launch { repository.setRiseSymptoms(startMs, symptoms) }
 

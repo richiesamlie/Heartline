@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,6 +63,8 @@ import com.heartline.phone.ui.components.StatColumn
 import com.heartline.phone.ui.components.gutter
 import com.heartline.phone.ui.ecg.EmptyCard
 import com.heartline.phone.ui.theme.HeartlineTheme
+import com.heartline.shared.sleep.SleepStageEpoch
+import kotlin.math.abs
 import com.heartline.shared.sleep.SleepAnalyzer
 import com.heartline.shared.sleep.SleepInsightKind
 import com.heartline.shared.sleep.SleepNightVitals
@@ -219,6 +222,30 @@ private fun SleepTimelineBar(
     }
 }
 
+internal object HypnogramAxis {
+    const val EPOCH_MS = 30_000L
+
+    fun xFraction(tsMs: Long, startMs: Long, endMs: Long): Float =
+        ((tsMs - startMs).toFloat() / (endMs - startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
+
+    fun nearestEpochIndex(epochs: List<SleepStageEpoch>, startMs: Long, endMs: Long, fraction: Float): Int {
+        if (epochs.isEmpty()) return 0
+        val spanMs = (endMs - startMs).coerceAtLeast(1L)
+        val targetMs = startMs + (fraction.coerceIn(0f, 1f) * spanMs).toLong()
+        var bestIdx = 0
+        var bestDist = Long.MAX_VALUE
+        for (i in epochs.indices) {
+            val midMs = epochs[i].epochStartMs + EPOCH_MS / 2L
+            val dist = abs(midMs - targetMs)
+            if (dist < bestDist) {
+                bestDist = dist
+                bestIdx = i
+            }
+        }
+        return bestIdx
+    }
+}
+
 @Composable
 private fun SleepStagesCard(stages: SleepStageSummaryUi, bedtime: String, wakeTime: String) {
     val colors = HeartlineTheme.colors
@@ -251,10 +278,8 @@ private fun SleepStagesCard(stages: SleepStageSummaryUi, bedtime: String, wakeTi
         SleepStage.DEEP -> R.string.sleep_stage_deep
     }
 
-    fun epochForX(x: Float, width: Float): Int {
-        val last = stages.epochs.lastIndex.coerceAtLeast(0)
-        return ((x / width.coerceAtLeast(1f)) * stages.epochs.size).toInt().coerceIn(0, last)
-    }
+    fun epochForX(x: Float, width: Float): Int =
+        HypnogramAxis.nearestEpochIndex(stages.epochs, stages.startMs, stages.endMs, x / width.coerceAtLeast(1f))
 
     val scrubbedRun = scrubbedEpochIdx?.let { idx ->
         stages.runs.firstOrNull { idx in it.startEpochIdx until it.endEpochIdxExclusive }
@@ -305,7 +330,7 @@ private fun SleepStagesCard(stages: SleepStageSummaryUi, bedtime: String, wakeTi
                 Modifier
                     .fillMaxWidth()
                     .height(96.dp)
-                    .pointerInput(stages.startMs, stages.epochs.size) {
+                    .pointerInput(stages) {
                         detectTapGestures { offset ->
                             if (stages.epochs.isEmpty()) return@detectTapGestures
                             val idx = epochForX(offset.x, size.width.toFloat())
@@ -319,7 +344,7 @@ private fun SleepStagesCard(stages: SleepStageSummaryUi, bedtime: String, wakeTi
                             }
                         }
                     }
-                    .pointerInput(stages.startMs, stages.epochs.size) {
+                    .pointerInput(stages) {
                         detectHorizontalDragGestures(
                             onDragStart = { offset ->
                                 if (stages.epochs.isNotEmpty()) scrubbedEpochIdx = epochForX(offset.x, size.width.toFloat())
@@ -331,7 +356,6 @@ private fun SleepStagesCard(stages: SleepStageSummaryUi, bedtime: String, wakeTi
                         )
                     },
             ) {
-                val n = stages.epochs.size.coerceAtLeast(1)
                 val bandH = size.height / 4f
                 val radius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
                 for (row in 1..3) {
@@ -342,11 +366,15 @@ private fun SleepStagesCard(stages: SleepStageSummaryUi, bedtime: String, wakeTi
                 while (runStart < stages.epochs.size) {
                     val stage = stages.epochs[runStart].stage
                     var runEnd = runStart + 1
-                    while (runEnd < stages.epochs.size && stages.epochs[runEnd].stage == stage) {
+                    while (
+                        runEnd < stages.epochs.size &&
+                        stages.epochs[runEnd].stage == stage &&
+                        stages.epochs[runEnd].epochStartMs == stages.epochs[runEnd - 1].epochStartMs + HypnogramAxis.EPOCH_MS
+                    ) {
                         runEnd++
                     }
-                    val left = (runStart.toFloat() / n) * size.width
-                    val right = (runEnd.toFloat() / n) * size.width
+                    val left = HypnogramAxis.xFraction(stages.epochs[runStart].epochStartMs, stages.startMs, stages.endMs) * size.width
+                    val right = HypnogramAxis.xFraction(stages.epochs[runEnd - 1].epochStartMs + HypnogramAxis.EPOCH_MS, stages.startMs, stages.endMs) * size.width
                     val top = stageBand(stage) * bandH + 2.dp.toPx()
                     val height = (bandH - 4.dp.toPx()).coerceAtLeast(4.dp.toPx())
                     drawRoundRect(
@@ -357,8 +385,8 @@ private fun SleepStagesCard(stages: SleepStageSummaryUi, bedtime: String, wakeTi
                     )
                     runStart = runEnd
                 }
-                scrubbedEpochIdx?.let { idx ->
-                    val cx = ((idx + 0.5f) / n) * size.width
+                scrubbedEpoch?.let { epoch ->
+                    val cx = HypnogramAxis.xFraction(epoch.epochStartMs + HypnogramAxis.EPOCH_MS / 2L, stages.startMs, stages.endMs) * size.width
                     drawLine(
                         colors.onBackground.copy(alpha = 0.65f),
                         Offset(cx, 0f),
@@ -393,14 +421,14 @@ private fun SleepStagesCard(stages: SleepStageSummaryUi, bedtime: String, wakeTi
                         .fillMaxWidth()
                         .height(56.dp)
                         .semantics { contentDescription = hrA11y }
-                        .pointerInput(stages.startMs, stages.epochs.size) {
+                        .pointerInput(stages) {
                             detectTapGestures { offset ->
                                 if (stages.epochs.isEmpty()) return@detectTapGestures
                                 val idx = epochForX(offset.x, size.width.toFloat())
                                 scrubbedEpochIdx = if (scrubbedEpochIdx == idx) null else idx
                             }
                         }
-                        .pointerInput(stages.startMs, stages.epochs.size) {
+                        .pointerInput(stages) {
                             detectHorizontalDragGestures(
                                 onDragStart = { offset ->
                                     if (stages.epochs.isNotEmpty()) scrubbedEpochIdx = epochForX(offset.x, size.width.toFloat())
@@ -430,9 +458,8 @@ private fun SleepStagesCard(stages: SleepStageSummaryUi, bedtime: String, wakeTi
                         color = colors.heartRate,
                         style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                     )
-                    scrubbedEpochIdx?.let { idx ->
-                        val n = stages.epochs.size.coerceAtLeast(1)
-                        val cx = ((idx + 0.5f) / n) * size.width
+                    scrubbedEpoch?.let { epoch ->
+                        val cx = HypnogramAxis.xFraction(epoch.epochStartMs + HypnogramAxis.EPOCH_MS / 2L, stages.startMs, stages.endMs) * size.width
                         drawLine(
                             colors.onBackground.copy(alpha = 0.65f),
                             Offset(cx, 0f),
@@ -715,6 +742,7 @@ private fun SleepDurationChart(
     val maxHours = ((maxMin + 59) / 60).coerceAtLeast(10)
     val axisMaxMin = maxHours * 60f
     val a11y = stringResource(R.string.a11y_sleep_duration_chart)
+    val currentOnSelectDay by rememberUpdatedState(onSelectDay)
 
     Column(Modifier.semantics { contentDescription = a11y }) {
         Canvas(
@@ -726,7 +754,7 @@ private fun SleepDurationChart(
                         val plotW = size.width - AXIS_WIDTH.toPx()
                         if (bars.isEmpty() || plotW <= 0f) return@detectTapGestures
                         val idx = (offset.x / plotW * bars.size).toInt().coerceIn(0, bars.lastIndex)
-                        bars[idx]?.let { onSelectDay(it.day) }
+                        bars[idx]?.let { currentOnSelectDay(it.day) }
                     }
                 },
         ) {
@@ -825,6 +853,7 @@ private fun SleepScheduleChart(
     val hi = maxOf(maxRel, 840) // at least 08:00
     val span = (hi - lo).coerceAtLeast(240).toFloat()
     val a11y = stringResource(R.string.a11y_sleep_schedule_chart)
+    val currentOnSelectDay by rememberUpdatedState(onSelectDay)
 
     Column(Modifier.semantics { contentDescription = a11y }) {
         Canvas(
@@ -836,7 +865,7 @@ private fun SleepScheduleChart(
                         val plotW = size.width - AXIS_WIDTH.toPx()
                         if (bars.isEmpty() || plotW <= 0f) return@detectTapGestures
                         val idx = (offset.x / plotW * bars.size).toInt().coerceIn(0, bars.lastIndex)
-                        bars[idx]?.let { onSelectDay(it.day) }
+                        bars[idx]?.let { currentOnSelectDay(it.day) }
                     }
                 },
         ) {

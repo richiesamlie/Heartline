@@ -32,6 +32,7 @@ object EcgStripLayout {
     fun mm(value: Double) = value * PT_PER_MM
 
     fun strips(sampleCount: Int, fs: Int, count: Int = 3): List<Strip> {
+        if (sampleCount <= 0 || fs <= 0 || count <= 0) return emptyList()
         val perStrip = SECONDS_PER_STRIP * fs
         val width = mm(SECONDS_PER_STRIP * MM_PER_SECOND)
         val left = (PAGE_WIDTH_PT - width) / 2
@@ -44,7 +45,7 @@ object EcgStripLayout {
     }
 
     /** Points per sample horizontally and per millivolt vertically. */
-    fun xScale(fs: Int) = mm(MM_PER_SECOND) / fs
+    fun xScale(fs: Int): Double = if (fs <= 0) 0.0 else mm(MM_PER_SECOND) / fs
 
     val yScale = mm(MM_PER_MV)
 }

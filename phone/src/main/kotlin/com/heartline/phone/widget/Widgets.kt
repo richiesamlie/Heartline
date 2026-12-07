@@ -35,6 +35,7 @@ import com.heartline.phone.format.label
 import com.heartline.phone.nav.PhoneRoutes
 import com.heartline.phone.nav.WatchRoutes
 import com.heartline.shared.model.Metric
+import kotlin.math.sqrt
 
 /** Phone routes the widgets open (handled by HeartlineApp's deep-link mapping). */
 object WidgetRoutes {
@@ -71,7 +72,14 @@ internal object Cells {
     val TALL = DpSize(250.dp, 250.dp)
 }
 
-private fun Context.px(dp: Float) = (dp * resources.displayMetrics.density).toInt()
+internal const val MAX_CHART_DENSITY = 2f
+internal const val MAX_CHART_PIXELS = 72_000f
+
+internal fun chartScale(density: Float, widthDp: Float, heightDp: Float): Float {
+    val base = density.coerceIn(0.5f, MAX_CHART_DENSITY)
+    val area = (widthDp * base) * (heightDp * base)
+    return if (area > MAX_CHART_PIXELS && area > 0f) base * sqrt(MAX_CHART_PIXELS / area) else base
+}
 
 private val Context.density get() = resources.displayMetrics.density
 
@@ -79,8 +87,8 @@ private val Context.density get() = resources.displayMetrics.density
  * Measures [metric]: from the phone, which follows the watch measuring; ECG and body composition
  * (fingers on the watch's keys) open on the watch, or without a watch in the app.
  */
-private fun measure(metric: Metric) =
-    if (metric.measuresOnPhone) measureOnPhone(WidgetRoutes.measure(metric)) else measureOnWatch(WidgetRoutes.watch(metric), WidgetRoutes.metric(metric))
+private fun measure(context: Context, metric: Metric) =
+    if (metric.measuresOnPhone) measureOnPhone(context, WidgetRoutes.measure(metric)) else measureOnWatch(WidgetRoutes.watch(metric), WidgetRoutes.metric(metric))
 
 /** The metric's small picture for a tile: its own chart where it has one, else the last readings' trend. */
 @Composable
@@ -89,24 +97,31 @@ private fun MetricVisual(model: WidgetModel, metric: Metric, widthDp: Float, hei
     val s = model.snapshot
     val colors = model.colors
     val modifier = GlanceModifier.size(widthDp.dp, heightDp.dp)
+    val scale = chartScale(context.density, widthDp, heightDp)
+    val widthPx = (widthDp * scale).toInt()
+    val heightPx = (heightDp * scale).toInt()
     when {
         // Range bars need some height to read; a small tile shows the trend line instead.
         metric == Metric.HEART_RATE && s.heartRate != null && heightDp >= 40f -> Chart(
-            WidgetCharts.rangeBars(s.heartRate.recent(model.nowSlot), 12, context.px(widthDp), context.px(heightDp), context.density, axisLabels = false),
+            WidgetCharts.rangeBars(s.heartRate.recent(model.nowSlot), 12, widthPx, heightPx, scale, axisLabels = false),
             metric,
             colors,
             modifier,
             context.getString(R.string.widget_hr_recent),
         )
         metric == Metric.ECG && s.ecgRecent.isNotEmpty() -> Box(modifier, contentAlignment = Alignment.CenterStart) { ResultDots(s.ecgRecent, colors) }
-        metric == Metric.BLOOD_PRESSURE && s.bp != null -> Chart(
-            WidgetCharts.bandBar(BpBar.bands, BpBar.position(s.bp.systolic, s.bp.diastolic), context.px(widthDp), context.px(heightDp.coerceAtMost(18f)), context.density),
-            metric,
-            colors,
-            GlanceModifier.size(widthDp.dp, heightDp.coerceAtMost(18f).dp),
-        )
+        metric == Metric.BLOOD_PRESSURE && s.bp != null -> {
+            val barH = heightDp.coerceAtMost(18f)
+            val barScale = chartScale(context.density, widthDp, barH)
+            Chart(
+                WidgetCharts.bandBar(BpBar.bands, BpBar.position(s.bp.systolic, s.bp.diastolic), (widthDp * barScale).toInt(), (barH * barScale).toInt(), barScale),
+                metric,
+                colors,
+                GlanceModifier.size(widthDp.dp, barH.dp),
+            )
+        }
         (s.history[metric]?.size ?: 0) >= 2 -> Chart(
-            WidgetCharts.sparkline(s.history.getValue(metric), context.px(widthDp), context.px(heightDp), context.density),
+            WidgetCharts.sparkline(s.history.getValue(metric), widthPx, heightPx, scale),
             metric,
             colors,
             modifier,
@@ -199,7 +214,7 @@ class MetricTileWidget : HeartlineWidget() {
                 if (!info.hasData) {
                     Caption(context.getString(R.string.widget_none_yet), colors, maxLines = 2, size = 12.sp)
                     Spacer(GlanceModifier.height(8.dp))
-                    PillButton(context.getString(R.string.widget_measure), measure(info.metric), colors, background = colors.metric(info.metric))
+                    PillButton(context.getString(R.string.widget_measure), measure(context, info.metric), colors, background = colors.metric(info.metric))
                 } else {
                     TileValue(info, colors)
                     Spacer(GlanceModifier.height(6.dp))
@@ -224,7 +239,7 @@ class MetricTileWidget : HeartlineWidget() {
                     Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Caption(context.getString(R.string.widget_none_yet), colors, size = 12.sp)
                         Spacer(GlanceModifier.defaultWeight())
-                        PillButton(context.getString(R.string.widget_measure), measure(info.metric), colors, GlanceModifier.width(110.dp), background = colors.metric(info.metric))
+                        PillButton(context.getString(R.string.widget_measure), measure(context, info.metric), colors, GlanceModifier.width(110.dp), background = colors.metric(info.metric))
                     }
                 } else {
                     Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
@@ -266,14 +281,14 @@ class MeasureButtonWidget : HeartlineWidget() {
         val metric = model.style.metric ?: Metric.ECG
         val label = context.getString(R.string.widget_measure_metric, context.getString(metric.shortLabel))
         val size = LocalSize.current
-        WidgetSurface(colors, measure(metric), padding = 4.dp, description = label) {
+        WidgetSurface(colors, measure(context, metric), padding = 4.dp, description = label) {
             if (size.width < Cells.TWO_BY_ONE.width) {
                 Box(GlanceModifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    RoundMetricButton(metric, null, measure(metric), colors, size = 40.dp)
+                    RoundMetricButton(metric, null, measure(context, metric), colors, size = 40.dp)
                 }
             } else {
                 Row(GlanceModifier.fillMaxSize().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RoundMetricButton(metric, null, measure(metric), colors, size = 36.dp)
+                    RoundMetricButton(metric, null, measure(context, metric), colors, size = 36.dp)
                     Spacer(GlanceModifier.width(8.dp))
                     Column(GlanceModifier.defaultWeight()) {
                         Text(context.getString(R.string.widget_measure), style = TextStyle(color = colors.onBackground, fontSize = 14.sp, fontWeight = FontWeight.Bold), maxLines = 1)
@@ -302,7 +317,7 @@ class HeartRateWidget : HeartlineWidget() {
                 if (hr == null) {
                     Caption(context.getString(R.string.widget_no_data), colors, maxLines = 2, size = 12.sp)
                     Spacer(GlanceModifier.height(8.dp))
-                    PillButton(context.getString(R.string.widget_measure), measure(Metric.HEART_RATE), colors, background = colors.metric(Metric.HEART_RATE))
+                    PillButton(context.getString(R.string.widget_measure), measure(context, Metric.HEART_RATE), colors, background = colors.metric(Metric.HEART_RATE))
                 } else if (size.width >= Cells.WIDE.width) {
                     Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                         Column(GlanceModifier.defaultWeight()) {
@@ -353,7 +368,7 @@ class EcgWidget : HeartlineWidget() {
                     }
                 }
                 Spacer(GlanceModifier.height(8.dp))
-                PillButton(context.getString(R.string.widget_record_ecg), measure(Metric.ECG), colors, background = colors.metric(Metric.ECG))
+                PillButton(context.getString(R.string.widget_record_ecg), measure(context, Metric.ECG), colors, background = colors.metric(Metric.ECG))
             }
         }
     }
@@ -384,7 +399,7 @@ class BpWidget : HeartlineWidget() {
                 }
                 Spacer(GlanceModifier.height(8.dp))
                 if (calibration is WidgetSnapshot.Calibration.Valid) {
-                    PillButton(context.getString(R.string.widget_measure), measure(Metric.BLOOD_PRESSURE), colors, background = colors.metric(Metric.BLOOD_PRESSURE))
+                    PillButton(context.getString(R.string.widget_measure), measure(context, Metric.BLOOD_PRESSURE), colors, background = colors.metric(Metric.BLOOD_PRESSURE))
                 } else {
                     PillButton(context.getString(R.string.widget_calibrate), openApp(context, WidgetRoutes.BP_CALIBRATION), colors, background = colors.metric(Metric.BLOOD_PRESSURE))
                 }
@@ -408,13 +423,14 @@ class StressWidget : HeartlineWidget() {
                 Spacer(GlanceModifier.defaultWeight())
                 val w = 120f
                 val h = 64f
+                val scale = chartScale(context.density, w, h)
                 Box(GlanceModifier.size(w.dp, h.dp), contentAlignment = Alignment.BottomCenter) {
-                    Chart(WidgetCharts.gauge(stress?.score, context.px(w), context.px(h), context.density), Metric.STRESS, colors, GlanceModifier.fillMaxSize())
+                    Chart(WidgetCharts.gauge(stress?.score, (w * scale).toInt(), (h * scale).toInt(), scale), Metric.STRESS, colors, GlanceModifier.fillMaxSize())
                     Text(stress?.score?.toString() ?: "–", style = TextStyle(color = colors.onBackground, fontSize = 24.sp, fontWeight = FontWeight.Bold))
                 }
                 Spacer(GlanceModifier.height(4.dp))
                 if (stress == null) {
-                    PillButton(context.getString(R.string.widget_measure), measure(Metric.STRESS), colors, background = colors.metric(Metric.STRESS))
+                    PillButton(context.getString(R.string.widget_measure), measure(context, Metric.STRESS), colors, background = colors.metric(Metric.STRESS))
                 } else {
                     StatusLine(
                         listOfNotNull(context.getString(stress.level.label()), stress.hrvMs?.let { context.getString(R.string.widget_hrv, it) }).joinToString(" · "),
@@ -453,7 +469,7 @@ class QuickMeasureWidget : HeartlineWidget() {
                         Row(GlanceModifier.fillMaxWidth()) {
                             row.forEachIndexed { j, metric ->
                                 if (j > 0) Spacer(GlanceModifier.width(6.dp))
-                                MetricChip(metric, context.getString(metric.shortLabel), measure(metric), colors, GlanceModifier.defaultWeight())
+                                MetricChip(metric, context.getString(metric.shortLabel), measure(context, metric), colors, GlanceModifier.defaultWeight())
                             }
                         }
                     }
@@ -462,7 +478,7 @@ class QuickMeasureWidget : HeartlineWidget() {
                     val metrics = if (size.width < Cells.FOUR_BY_ONE.width) all.take(3) else all
                     metrics.forEach { metric ->
                         Box(GlanceModifier.defaultWeight(), contentAlignment = Alignment.Center) {
-                            RoundMetricButton(metric, null, measure(metric), colors, size = 38.dp, modifier = GlanceModifier.semantics { contentDescription = context.getString(metric.title) })
+                            RoundMetricButton(metric, null, measure(context, metric), colors, size = 38.dp, modifier = GlanceModifier.semantics { contentDescription = context.getString(metric.title) })
                         }
                     }
                 }
@@ -497,8 +513,9 @@ class HeartDayWidget : HeartlineWidget() {
                 } else {
                     val chartW = (size.width.value - 28f).coerceAtLeast(80f)
                     val chartH = (size.height.value - 28f - 22f - 34f - 14f).coerceAtLeast(40f)
+                    val scale = chartScale(context.density, chartW, chartH)
                     Chart(
-                        WidgetCharts.rangeBars(hr.day, 48, context.px(chartW), context.px(chartH), context.density, resting = hr.resting, xLabels = listOf("00", "06", "12", "18", "24")),
+                        WidgetCharts.rangeBars(hr.day, 48, (chartW * scale).toInt(), (chartH * scale).toInt(), scale, resting = hr.resting, xLabels = listOf("00", "06", "12", "18", "24")),
                         Metric.HEART_RATE,
                         colors,
                         GlanceModifier.fillMaxWidth().defaultWeight(),
@@ -558,7 +575,7 @@ class DashboardWidget : HeartlineWidget() {
                     Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         listOf(Metric.ECG, Metric.BLOOD_PRESSURE, Metric.SPO2, Metric.STRESS, Metric.BODY_COMPOSITION).forEach { metric ->
                             Box(GlanceModifier.defaultWeight(), contentAlignment = Alignment.Center) {
-                                RoundMetricButton(metric, null, measure(metric), colors, size = 36.dp, modifier = GlanceModifier.semantics { contentDescription = context.getString(metric.title) })
+                                RoundMetricButton(metric, null, measure(context, metric), colors, size = 36.dp, modifier = GlanceModifier.semantics { contentDescription = context.getString(metric.title) })
                             }
                         }
                     }

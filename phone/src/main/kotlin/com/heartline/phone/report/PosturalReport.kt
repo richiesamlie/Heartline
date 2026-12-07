@@ -19,6 +19,7 @@ import com.heartline.shared.hr.RangeBucket
 import com.heartline.shared.pots.PosturalStatus
 import com.heartline.shared.profile.UserProfile
 import java.io.File
+import java.util.Locale
 
 /** Everything printed on the report of rises after getting up, already localised. */
 data class PosturalReportData(
@@ -34,6 +35,7 @@ data class PosturalReportData(
     val guidance: String,
     val disclaimer: String,
     val footer: String,
+    val moreRowsFormat: String = "+%1\$d more rises not shown",
 )
 
 /** Draws the one-page A4 report (portrait) on any Canvas: a PDF page, or a bitmap for screenshots. */
@@ -76,19 +78,12 @@ class PosturalReportPainter(private val regular: Typeface = Typeface.DEFAULT, pr
         canvas.drawLine(left, y, left + width, y, shape)
         y += 11f
         val bottomLimit = PAGE_HEIGHT - MARGIN - 70f
-        for (row in data.rows) {
-            if (y > bottomLimit) break
-            var height = 1
-            row.forEachIndexed { i, cell ->
-                val cellWidth = (columns.getOrElse(i + 1) { 1f } - columns[i]) * width - 6f
-                // Up to two lines a cell (how the wearer felt can be long), then cut.
-                text.textSize = 8f
-                text.typeface = regular
-                val parts = lines(cell, cellWidth).let { if (it.size > 2) listOf(it[0], ellipsize(it.drop(1).joinToString(" "), cellWidth, 8f)) else it }
-                parts.forEachIndexed { k, part -> write(canvas, ellipsize(part, cellWidth, 8f), left + columns[i] * width, y + k * 10f, 8f, regular) }
-                height = maxOf(height, parts.size)
-            }
-            y += 12f + (height - 1) * 10f
+        val (drawnRows, nextY) = drawRows(canvas, data.rows, columns, left, width, y, bottomLimit)
+        y = nextY
+        val omitted = data.rows.size - drawnRows
+        if (omitted > 0) {
+            write(canvas, String.format(Locale.getDefault(), data.moreRowsFormat, omitted), left, y, 7.5f, regular, GREY)
+            y += 12f
         }
         val bottom = PAGE_HEIGHT - MARGIN
         text.textSize = 7.5f
@@ -107,10 +102,55 @@ class PosturalReportPainter(private val regular: Typeface = Typeface.DEFAULT, pr
         write(canvas, data.footer, left, bottom, 7f, regular, GREY)
     }
 
+    internal fun omittedRowCount(data: PosturalReportData): Int {
+        val left = MARGIN
+        val width = PAGE_WIDTH - 2 * MARGIN
+        var y = MARGIN + 16f + 16f + 22f + 18f
+        y += ((data.summary.size + 1) / 2) * 14f + 14f
+        y += 8f + 130f + 11f + 22f
+        y += 4f + 11f
+        val columns = floatArrayOf(0f, 0.15f, 0.25f, 0.36f, 0.46f, 0.54f, 0.81f)
+        val bottomLimit = PAGE_HEIGHT - MARGIN - 70f
+        val (drawn, _) = drawRows(null, data.rows, columns, left, width, y, bottomLimit)
+        return (data.rows.size - drawn).coerceAtLeast(0)
+    }
+
+    private fun drawRows(
+        canvas: Canvas?,
+        rows: List<List<String>>,
+        columns: FloatArray,
+        left: Float,
+        width: Float,
+        startY: Float,
+        bottomLimit: Float,
+    ): Pair<Int, Float> {
+        var y = startY
+        var drawn = 0
+        for ((rowIdx, row) in rows.withIndex()) {
+            val limit = if (rowIdx < rows.lastIndex) bottomLimit - 12f else bottomLimit
+            if (y > limit) break
+            var height = 1
+            row.forEachIndexed { i, cell ->
+                val cellWidth = (columns.getOrElse(i + 1) { 1f } - columns[i]) * width - 6f
+                // Up to two lines a cell (how the wearer felt can be long), then cut.
+                text.textSize = 8f
+                text.typeface = regular
+                val parts = lines(cell, cellWidth).let { if (it.size > 2) listOf(it[0], ellipsize(it.drop(1).joinToString(" "), cellWidth, 8f)) else it }
+                if (canvas != null) {
+                    parts.forEachIndexed { k, part -> write(canvas, ellipsize(part, cellWidth, 8f), left + columns[i] * width, y + k * 10f, 8f, regular) }
+                }
+                height = maxOf(height, parts.size)
+            }
+            y += 12f + (height - 1) * 10f
+            drawn++
+        }
+        return drawn to y
+    }
+
     /** Daily bars from the resting to the held rate, on a round-number axis; returns the y below. */
     private fun chart(canvas: Canvas, data: PosturalReportData, left: Float, top: Float, width: Float, height: Float): Float {
         val lo = ((data.chart.minOfOrNull { it.min } ?: 60) - 10) / 10 * 10
-        val hi = ((data.chart.maxOfOrNull { it.max } ?: 120) + 19) / 10 * 10
+        val hi = maxOf(lo + 10, ((data.chart.maxOfOrNull { it.max } ?: 120) + 19) / 10 * 10)
         val axisWidth = 22f
         val plotWidth = width - axisWidth
         val bottom = top + height
@@ -269,6 +309,7 @@ class PosturalReportBuilder(
             guidance = context.getString(R.string.postural_report_guidance),
             disclaimer = context.getString(R.string.postural_not_diagnosis) + " " + context.getString(R.string.not_a_diagnosis),
             footer = context.getString(R.string.postural_report_footer, version),
+            moreRowsFormat = context.getString(R.string.postural_report_more_rows),
         )
     }
 

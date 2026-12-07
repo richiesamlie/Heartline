@@ -238,8 +238,20 @@ class RecordRepositoryTest {
         assertEquals(listOf(validMeta.id), repo.observe(RecordKind.ECG).first().map { it.id })
         assertEquals(listOf(validMeta.id), repo.since(RecordKind.ECG, 0L).map { it.id })
         assertEquals(listOf(validMeta.id), repo.all().map { it.id })
+        assertEquals(listOf(validMeta.id), repo.latest(RecordKind.ECG, 10).map { it.id })
+        assertEquals(listOf(validMeta.id), repo.observeLatest(RecordKind.ECG, 10).first().map { it.id })
         assertNull(repo.observe("corrupt-rec").first())
         assertNull(repo.get("corrupt-rec"))
         assertNull(repo.latestSince(RecordKind.ECG, 1_500_000L))
+    }
+
+    @Test
+    fun latestQueriesRespectLimitAndDescendingOrder() = runBlocking {
+        val base = TestDemoData.ecgRecords(now = 1_000_000L).first()
+        for (i in 1..4) {
+            repo.save(base.first.copy(id = "ecg-$i", startedAtMs = i * 1_000_000L), base.second)
+        }
+        assertEquals(listOf("ecg-4", "ecg-3"), repo.latest(RecordKind.ECG, 2).map { it.id })
+        assertEquals(listOf("ecg-4", "ecg-3", "ecg-2"), repo.observeLatest(RecordKind.ECG, 3).first().map { it.id })
     }
 }

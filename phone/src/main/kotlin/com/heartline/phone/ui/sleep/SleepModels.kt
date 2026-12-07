@@ -26,10 +26,13 @@ import com.heartline.shared.sleep.SleepStageEpoch
 import com.heartline.shared.stress.StressSample
 import com.heartline.shared.vitals.Spo2Sample
 import com.heartline.shared.vitals.TempSample
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import java.time.Instant
 import java.time.LocalDate
@@ -486,6 +489,7 @@ class SleepViewModel(
     private val formatter: RecordFormatter,
     private val now: () -> Long = System::currentTimeMillis,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
+    computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
     private val selectedDay = MutableStateFlow<Long?>(null)
     private val lookbackFrom = now() - 35 * 86_400_000L
@@ -529,7 +533,7 @@ class SleepViewModel(
             zone = zone(),
             stagesByDay = signals.stagesByDay,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SleepUi())
+    }.flowOn(computeDispatcher).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SleepUi())
 
     fun selectDay(day: Long) {
         selectedDay.value = day

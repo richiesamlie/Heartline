@@ -6,16 +6,40 @@ package com.heartline.phone.heart
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import com.heartline.phone.data.HeartRepository
 import com.heartline.phone.data.HeartlineDatabase
+import com.heartline.phone.data.RecordRepository
+import com.heartline.phone.data.WaveStore
+import com.heartline.phone.format.RecordFormatter
+import com.heartline.phone.ui.components.dayFlow
+import com.heartline.phone.ui.heart.HeartRateViewModel
+import com.heartline.phone.ui.metric.MetricDetailViewModel
 import com.heartline.shared.hr.HrBatch
 import com.heartline.shared.hr.HrContext
 import com.heartline.shared.hr.HrMinute
 import com.heartline.shared.hr.MonitorSettings
+import com.heartline.shared.model.Metric
 import com.heartline.shared.model.Symptom
+import com.heartline.shared.stress.StressSample
+import java.io.File
+import java.time.LocalDate
 import java.time.ZoneOffset
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -93,5 +117,97 @@ class Wave2cPhoneHeartRegressionTest {
 
         val awakeNow = start + 3 * day + 8 * 3_600_000L // 08:00 UTC
         assertNotNull(quietEvaluator.evaluateIfDue(awakeNow))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun dayFlowRollsOverAtMidnight() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val day1 = LocalDate.of(2026, 9, 24)
+        val baseMs = day1.atTime(23, 59, 50).toInstant(ZoneOffset.UTC).toEpochMilli()
+        val emittedDays = mutableListOf<LocalDate>()
+        val flowJob = launch(dispatcher) {
+            dayFlow(pinned = null, now = { baseMs + testScheduler.currentTime }, zone = { ZoneOffset.UTC }).collect {
+                emittedDays += it
+            }
+        }
+        runCurrent()
+        assertEquals(listOf(day1), emittedDays)
+        advanceTimeBy(11_000L)
+        runCurrent()
+        assertEquals(listOf(day1, day1.plusDays(1)), emittedDays)
+        flowJob.cancel()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun viewModelsUpdateWindowsWhenDayRollsOverAtMidnight() = runBlocking {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        val waveDir = File(ApplicationProvider.getApplicationContext<Context>().cacheDir, "midnight-waves").apply { mkdirs() }
+        val store = ViewModelStore()
+        try {
+            val day1 = LocalDate.of(2026, 9, 24)
+            val day2 = day1.plusDays(1)
+            val clockMs = AtomicLong(day1.atTime(23, 59, 59).toInstant(ZoneOffset.UTC).toEpochMilli())
+
+            repo.storeBatch(
+                HrBatch(
+                    "roll",
+                    minutes = listOf(
+                        HrMinute(day1.atTime(10, 0).toInstant(ZoneOffset.UTC).toEpochMilli(), 66, 62, 70),
+                        HrMinute(day2.atTime(0, 1).toInstant(ZoneOffset.UTC).toEpochMilli(), 78, 74, 82),
+                    ),
+                    stress = listOf(
+                        StressSample(day1.atTime(10, 0).toInstant(ZoneOffset.UTC).toEpochMilli(), 40.0, 66, 40, HrContext.REST),
+                        StressSample(day2.atTime(8, 0).toInstant(ZoneOffset.UTC).toEpochMilli(), 20.0, 82, 85, HrContext.REST),
+                    ),
+                ),
+            )
+            val formatter = RecordFormatter("Today", "Yesterday", zone = ZoneOffset.UTC) {
+                java.time.Instant.ofEpochMilli(clockMs.get()).atZone(ZoneOffset.UTC).toLocalDate()
+            }
+            val recRepo = RecordRepository(db.records(), WaveStore(waveDir))
+            val vmStoreFactory = object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = when (modelClass) {
+                    HeartRateViewModel::class.java -> HeartRateViewModel(
+                        repository = repo,
+                        formatter = formatter,
+                        zone = ZoneOffset.UTC,
+                        today = null,
+                        now = { clockMs.get() },
+                    ) as T
+                    MetricDetailViewModel::class.java -> MetricDetailViewModel(
+                        metric = Metric.STRESS,
+                        repository = recRepo,
+                        formatter = formatter,
+                        heart = repo,
+                        today = null,
+                        zone = { ZoneOffset.UTC },
+                        now = { clockMs.get() },
+                    ) as T
+                    else -> error("Unexpected $modelClass")
+                }
+            }
+            val hrVm = ViewModelProvider(store, vmStoreFactory)[HeartRateViewModel::class.java]
+            val stressVm = ViewModelProvider(store, vmStoreFactory)[MetricDetailViewModel::class.java]
+
+            withTimeout(5_000L) {
+                hrVm.state.first { it.latestBpm == 66 }
+                stressVm.state.first { it.stress?.todayAverage == 40 }
+            }
+
+            clockMs.set(day2.atTime(8, 2).toInstant(ZoneOffset.UTC).toEpochMilli())
+
+            withTimeout(5_000L) {
+                hrVm.state.first { it.latestBpm == 78 }
+                stressVm.state.first { it.stress?.todayAverage == 85 }
+            }
+            Unit
+        } finally {
+            store.clear()
+            waveDir.deleteRecursively()
+            Dispatchers.resetMain()
+        }
     }
 }

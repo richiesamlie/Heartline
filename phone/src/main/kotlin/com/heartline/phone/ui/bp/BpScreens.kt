@@ -500,14 +500,14 @@ fun BpTrendChart(readings: List<BpReadingUi>, modifier: Modifier = Modifier) {
             Modifier
                 .fillMaxWidth()
                 .height(140.dp)
-                .pointerInput(readings.size, slots) {
+                .pointerInput(readings, slots) {
                     detectTapGestures { offset ->
                         val plotW = (size.width - BP_AXIS_WIDTH.toPx()).coerceAtLeast(1f)
                         val idx = idxForX(offset.x, plotW)
                         selectedIdx = if (selectedIdx == idx) null else idx
                     }
                 }
-                .pointerInput(readings.size, slots) {
+                .pointerInput(readings, slots) {
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
                             val plotW = (size.width - BP_AXIS_WIDTH.toPx()).coerceAtLeast(1f)
