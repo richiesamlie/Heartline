@@ -31,8 +31,9 @@ class PapageiEmbedder private constructor(private val session: OrtSession) :
     @Volatile private var closed = false
 
     override fun embed(ppg: FloatArray?, fs: Int, features: PpgFeatureVector): DoubleArray? {
-        if (closed) return null
-        val segments = ppg?.let { PapageiInput.segments(it, fs, features.inverted) }.orEmpty()
+        if (closed || ppg == null || ppg.isEmpty() || fs <= 0) return null
+        val segments = PapageiInput.segments(ppg, fs, features.inverted)
+            .filter { seg -> seg.size == PapageiInput.SEGMENT && seg.all(Float::isFinite) }
         if (segments.isEmpty()) return null
         val input = FloatBuffer.allocate(segments.size * PapageiInput.SEGMENT)
         segments.forEach { input.put(it) }
@@ -44,7 +45,7 @@ class PapageiEmbedder private constructor(private val session: OrtSession) :
                     session.run(mapOf(INPUT to tensor)).use { result ->
                         @Suppress("UNCHECKED_CAST")
                         val out = result[0].value as Array<FloatArray>
-                        DoubleArray(out[0].size) { j -> out.sumOf { it[j].toDouble() } / out.size }
+                        averageEmbeddings(out)
                     }
                 }
             }
@@ -64,6 +65,14 @@ class PapageiEmbedder private constructor(private val session: OrtSession) :
         const val ASSET = "papagei_s_int8.onnx"
         private const val INPUT = "ppg"
         private const val TAG = "Heartline/BP"
+
+        internal fun averageEmbeddings(out: Array<FloatArray>): DoubleArray? {
+            if (out.isEmpty()) return null
+            val dim = out[0].size
+            if (dim == 0 || out.any { row -> row.size != dim || row.any { !it.isFinite() } }) return null
+            val avg = DoubleArray(dim) { j -> out.sumOf { it[j].toDouble() } / out.size }
+            return avg.takeIf { it.all(Double::isFinite) }
+        }
 
         /** Null when the model isn't bundled or can't be loaded (the app then uses its own pulse-shape embedding). */
         fun fromAssets(context: Context): PapageiEmbedder? = runCatching {

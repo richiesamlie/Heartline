@@ -4,9 +4,12 @@
 package com.heartline.phone.data
 
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.heartline.logging.HLog
 import com.heartline.shared.model.RecordMeta
 import com.heartline.shared.model.RecordSummary
 import com.heartline.shared.profile.UserProfile
@@ -17,7 +20,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 
-private val Context.profileStore by preferencesDataStore("profile")
+private val Context.profileStore by preferencesDataStore(
+    name = "profile",
+    corruptionHandler = ReplaceFileCorruptionHandler { e ->
+        HLog.w("Heartline/Data", "resetting corrupt profile preferences", e)
+        emptyPreferences()
+    },
+)
 
 /** The user's profile; needed by body composition on the watch. */
 class ProfileRepository(private val context: Context, private val sender: PhoneSyncSender) {

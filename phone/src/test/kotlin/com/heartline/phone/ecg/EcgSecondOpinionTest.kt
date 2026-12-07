@@ -238,4 +238,54 @@ class EcgSecondOpinionTest {
         val corr = passedWindows.first().indices.sumOf { passedWindows.first()[it].toDouble() * refWindow[it].toDouble() } / refWindow.size
         assertTrue("inverted signal should be flipped upright before founder, corr=$corr", corr > 0.90)
     }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun retryableHolderEvictsOnIdleAndMemoryRegistryEviction() {
+        val dispatcher = kotlinx.coroutines.test.StandardTestDispatcher()
+        val scope = kotlinx.coroutines.test.TestScope(dispatcher)
+        var loads = 0
+        var closes = 0
+        val holder = com.heartline.phone.ml.RetryableHolder(
+            idleTimeoutMs = 5_000L,
+            idleScope = scope,
+            register = true,
+            idleDispatcher = dispatcher,
+        ) {
+            loads++
+            AutoCloseable { closes++ }
+        }
+
+        val first = holder.get()
+        assertNotNull(first)
+        assertEquals(1, loads)
+        assertEquals(0, closes)
+
+        // Activity before 5s pushes back the idle timer.
+        dispatcher.scheduler.advanceTimeBy(4_000L)
+        dispatcher.scheduler.runCurrent()
+        assertEquals(0, closes)
+        holder.get()
+
+        dispatcher.scheduler.advanceTimeBy(4_000L)
+        dispatcher.scheduler.runCurrent()
+        assertEquals(0, closes)
+
+        // Past 5s since last get() -> evicted and closed automatically.
+        dispatcher.scheduler.advanceTimeBy(2_000L)
+        dispatcher.scheduler.runCurrent()
+        assertEquals(1, closes)
+
+        // Next get() reloads seamlessly, and MlModelRegistry.evictAll closes it again.
+        assertNotNull(holder.get())
+        assertEquals(2, loads)
+        com.heartline.phone.ml.MlModelRegistry.evictAll("test-trim")
+        assertEquals(2, closes)
+
+        // Clean reload + explicit close.
+        assertNotNull(holder.get())
+        assertEquals(3, loads)
+        holder.close()
+        assertEquals(3, closes)
+    }
 }

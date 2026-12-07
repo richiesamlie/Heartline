@@ -341,4 +341,121 @@ class BpLearningTest {
         val remaining = bp.validations.first().map { it.id }
         assertEquals(listOf("real-val-1"), remaining)
     }
+
+    @Test
+    fun papageiAverageEmbeddingsRejectsEmptyRaggedAndNonFiniteOutputs() {
+        assertNull(com.heartline.phone.bp.PapageiEmbedder.averageEmbeddings(emptyArray()))
+        assertNull(com.heartline.phone.bp.PapageiEmbedder.averageEmbeddings(arrayOf(floatArrayOf())))
+        assertNull(com.heartline.phone.bp.PapageiEmbedder.averageEmbeddings(arrayOf(floatArrayOf(1f, 2f), floatArrayOf(1f))))
+        assertNull(com.heartline.phone.bp.PapageiEmbedder.averageEmbeddings(arrayOf(floatArrayOf(1f, Float.NaN))))
+        assertNull(com.heartline.phone.bp.PapageiEmbedder.averageEmbeddings(arrayOf(floatArrayOf(Float.POSITIVE_INFINITY, 2f))))
+
+        val valid = com.heartline.phone.bp.PapageiEmbedder.averageEmbeddings(
+            arrayOf(floatArrayOf(1f, 3f), floatArrayOf(3f, 5f)),
+        )!!
+        assertEquals(2.0, valid[0], 1e-6)
+        assertEquals(4.0, valid[1], 1e-6)
+    }
+
+    @Test
+    fun bpRefinerDoesNotCacheNullEmbeddingsOnTransientFailure() = runBlocking {
+        calibrate()
+        for (i in 0 until 12) {
+            val stiffness = 0.2 + 0.06 * i
+            reading("nc$i", stiffness, RecordSummary.BloodPressure(122, 79, 70, 6, algorithm = 3), seed = 140 + i)
+            bp.addValidation(BpValidation("vn$i", "nc$i", now, 122, 79, (122 + 40 * (stiffness - 0.5)).toInt(), 79))
+        }
+        var failTarget = true
+        var targetCalls = 0
+        val wave = SyntheticPpg.generate(20.0, 70.0, 0.85, seed = 160)
+        val cleanWave = com.heartline.shared.dsp.PpgRepair.repair(wave) ?: wave
+        val meta = RecordMeta("nc-new", RecordKind.BLOOD_PRESSURE, now + 1_000, 20_000, 100, wave.size, RecordSummary.BloodPressure(122, 79, 70, 6, algorithm = 3))
+        records.save(meta, wave)
+
+        val transientEmbedder = PpgEmbedder { ppg, fs, features ->
+            val vec = MorphologyEmbedder.embed(ppg, fs, features)
+            if (ppg != null && (ppg.contentEquals(wave) || ppg.contentEquals(cleanWave))) {
+                targetCalls++
+                if (failTarget) return@PpgEmbedder null
+            }
+            vec
+        }
+        val ref = BpRefiner(bp, records, embedders = { listOf(transientEmbedder) })
+        val firstResult = ref.refineIfReady(meta, wave)!!
+        assertEquals(3, firstResult.algorithm)
+        assertEquals(1, targetCalls)
+
+        // Null result must not stay pinned in CachingEmbedder when transientEmbedder recovers on next call.
+        failTarget = false
+        val newMeta = meta.copy(id = "nc-new-2", startedAtMs = now + 2_000)
+        records.save(newMeta, wave)
+        val secondResult = ref.refineIfReady(newMeta, wave)!!
+        assertEquals(4, secondResult.algorithm)
+        assertEquals(2, targetCalls)
+    }
+
+    @Test
+    fun recordEnrichmentWorkerRetriesOnFailureAndFailsAfterMaxRetries() = runBlocking {
+        calibrate()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val failingProfiles = com.heartline.phone.data.ProfileRepository(
+            ApplicationProvider.getApplicationContext(),
+            sender,
+        )
+        // Corrupt the record in coordinator by deleting wave? Simpler: secondOpinion throws on evaluate.
+        val throwingSecondOpinion = com.heartline.phone.ecg.EcgSecondOpinion(
+            founder = { error("boom during enrichment") },
+            model = { null },
+        )
+        val ecgWave = com.heartline.shared.sample.SyntheticEcg.generate(30.0, 70.0, seed = 3).let { s -> FloatArray(s.size) { s[it] * 0.4f } }
+        val analysis = com.heartline.shared.ecg.EcgAnalyzer.analyze(ecgWave, 500, com.heartline.shared.ecg.EcgSession())
+        val withMetrics = RecordMeta(
+            id = "enrich-fail-1",
+            kind = RecordKind.ECG,
+            startedAtMs = now,
+            durationMs = 30_000L,
+            sampleRateHz = 500,
+            sampleCount = ecgWave.size,
+            summary = RecordSummary.Ecg(analysis.averageBpm, analysis.result, 0f, metrics = analysis.metrics),
+        )
+        records.save(withMetrics, ecgWave)
+        val coord = RecordIngestionCoordinator(
+            records = records,
+            bpRefiner = refiner,
+            secondOpinion = throwingSecondOpinion,
+            profiles = failingProfiles,
+            scope = scope,
+        )
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        stopKoin()
+        WorkManagerTestInitHelper.initializeTestWorkManager(context)
+        try {
+            startKoin { modules(module { single { coord } }) }
+            val data = Data.Builder().putString(RecordEnrichmentWorker.KEY_RECORD_ID, "enrich-fail-1").build()
+            val retryWorker = TestListenableWorkerBuilder<RecordEnrichmentWorker>(context)
+                .setInputData(data)
+                .setRunAttemptCount(0)
+                .build()
+            assertEquals(ListenableWorker.Result.retry(), retryWorker.doWork())
+
+            val failWorker = TestListenableWorkerBuilder<RecordEnrichmentWorker>(context)
+                .setInputData(data)
+                .setRunAttemptCount(3)
+                .build()
+            assertEquals(ListenableWorker.Result.failure(), failWorker.doWork())
+        } finally {
+            scope.cancel()
+            stopKoin()
+            WorkManagerTestInitHelper.closeWorkDatabase()
+        }
+    }
+
+    @Test
+    fun corruptBpCalibrationJsonIsIgnoredAndSkippedInExport() = runBlocking {
+        calibrate()
+        db.bp().insert(BpCalibrationEntity("corrupt-cal", now + 10_000, "{corrupt-json"))
+        assertNull(bp.calibration.first())
+        val exported = bp.calibrationJsonElements()
+        assertEquals(1, exported.size)
+    }
 }

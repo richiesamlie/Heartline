@@ -118,7 +118,13 @@ class BpRepository internal constructor(
     /** Calibration rounds recorded on the watch, as they arrive. */
     val captureResults: SharedFlow<CaptureResult> = captures.asSharedFlow()
 
-    val calibration: Flow<BpCalibration?> = dao.latest().map { it?.let { e -> Protocol.json.decodeFromString<BpCalibration>(e.json) } }
+    val calibration: Flow<BpCalibration?> = dao.latest().map {
+        it?.let { e ->
+            runCatching { Protocol.json.decodeFromString<BpCalibration>(e.json) }
+                .onFailure { err -> HLog.w(TAG, "ignoring corrupt BP calibration ${e.id}", err) }
+                .getOrNull()
+        }
+    }
 
     val readings: Flow<List<HealthRecord>> = records.observe(RecordKind.BLOOD_PRESSURE)
 
@@ -243,7 +249,11 @@ class BpRepository internal constructor(
     }
 
     internal suspend fun calibrationJsonElements(): List<JsonElement> =
-        dao.all().map { Protocol.json.parseToJsonElement(it.json) }
+        dao.all().mapNotNull {
+            runCatching { Protocol.json.parseToJsonElement(it.json) }
+                .onFailure { err -> HLog.w(TAG, "skipping corrupt BP calibration ${it.id} in export", err) }
+                .getOrNull()
+        }
 
     internal fun sessionFiles(): List<File> =
         sessionsDir?.listFiles { f -> f.extension == "hlbp" }?.sortedBy { it.name }.orEmpty()

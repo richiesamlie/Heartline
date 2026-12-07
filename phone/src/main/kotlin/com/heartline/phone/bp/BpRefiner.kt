@@ -41,17 +41,17 @@ class BpRefiner(
     private val embedders: () -> List<PpgEmbedder> = { listOf(MorphologyEmbedder) },
 ) {
     private val sampleCache = ConcurrentHashMap<String, HybridBpModel.Sample>()
+    private val sampleCacheLock = Mutex()
     private val embedderCaches = ConcurrentHashMap<IdentityKey, CachingEmbedder>()
     private val trainLock = Mutex()
+
+    private class CachedModel(val key: String, val value: HybridBpModel.Trained?)
 
     @Volatile
     private var sampleCacheKey: String? = null
 
     @Volatile
-    private var trainedCacheKey: String? = null
-
-    @Volatile
-    private var trainedCacheValue: HybridBpModel.Trained? = null
+    private var trainedCache: CachedModel? = null
 
     /** Refines and updates [records] when the personal model improves on the watch's reading; returns the final summary. */
     suspend fun refineIfReady(meta: RecordMeta, wave: FloatArray?): RecordSummary.BloodPressure? {
@@ -112,28 +112,29 @@ class BpRefiner(
         val candidates = embedders().map(::cachingEmbedder)
         val embedderKey = candidates.joinToString(",") { System.identityHashCode(it).toString() }
         val modelKey = "$key|$fs|$excludedKey|$embedderKey"
-        if (trainedCacheKey == modelKey) return trainedCacheValue
+        trainedCache?.takeIf { it.key == modelKey }?.let { return it.value }
         return trainLock.withLock {
-            if (trainedCacheKey == modelKey) return@withLock trainedCacheValue
+            trainedCache?.takeIf { it.key == modelKey }?.let { return@withLock it.value }
             val samples = trainingSamples(excluding = excludingId, preloadedCal = cal, preloadedValidations = validations)
             val trained = if (samples.size < HybridBpModel.MIN_SAMPLES) {
                 null
             } else {
                 HybridBpModel.trainBest(candidates, samples, fs)
             }
-            trainedCacheValue = trained
-            trainedCacheKey = modelKey
+            trainedCache = CachedModel(modelKey, trained)
             trained
         }
     }
 
-    private fun datasetKey(cal: com.heartline.shared.bp.BpCalibration?, validations: List<BpValidation>): String {
+    private suspend fun datasetKey(cal: com.heartline.shared.bp.BpCalibration?, validations: List<BpValidation>): String {
         val calPart = cal?.let {
             val extras = it.extraPoints.joinToString(",") { ep -> "${ep.atMs}:${ep.sessionId}" }.hashCode()
             "${it.id}:${it.createdAtMs}:${it.points.size}:${it.extraPoints.size}:$extras"
         } ?: "none"
         val valHash = validations.joinToString("|") { "${it.id}:${it.readingId}:${it.cuffSystolic}:${it.cuffDiastolic}" }.hashCode()
-        val sessHash = bp.sessionFiles().joinToString(",") { "${it.name}:${it.length()}:${it.lastModified()}" }.hashCode()
+        val sessHash = withContext(Dispatchers.IO) { bp.sessionFiles() }
+            .joinToString(",") { "${it.name}:${it.length()}:${it.lastModified()}" }
+            .hashCode()
         return "$calPart:${validations.size}:$valHash:$sessHash"
     }
 
@@ -145,7 +146,7 @@ class BpRefiner(
         excluding: String? = null,
         preloadedCal: com.heartline.shared.bp.BpCalibration? = null,
         preloadedValidations: List<BpValidation>? = null,
-    ): List<HybridBpModel.Sample> {
+    ): List<HybridBpModel.Sample> = sampleCacheLock.withLock {
         val cal = preloadedCal ?: bp.calibration.first()?.aligned()
         val validations = preloadedValidations ?: bp.validations.first()
         val key = datasetKey(cal, validations)
@@ -153,7 +154,7 @@ class BpRefiner(
             sampleCache.clear()
             sampleCacheKey = key
         }
-        return validations.filter { it.readingId != excluding }.mapNotNull { v ->
+        validations.filter { it.readingId != excluding }.mapNotNull { v ->
             sampleCache[v.readingId]?.let { return@mapNotNull it }
             val record = records.get(v.readingId) ?: return@mapNotNull null
             if (cal != null && record.startedAtMs < cal.createdAtMs) return@mapNotNull null
@@ -209,8 +210,8 @@ class BpRefiner(
     )
 
     private class CachingEmbedder(private val delegate: PpgEmbedder) : PpgEmbedder {
-        private val cache = object : LinkedHashMap<EmbeddingKey, DoubleArray?>(64, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<EmbeddingKey, DoubleArray?>): Boolean = size > MAX_CACHE_ENTRIES
+        private val cache = object : LinkedHashMap<EmbeddingKey, DoubleArray>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<EmbeddingKey, DoubleArray>): Boolean = size > MAX_CACHE_ENTRIES
         }
 
         override fun embed(ppg: FloatArray?, fs: Int, features: PpgFeatureVector): DoubleArray? {
@@ -228,10 +229,8 @@ class BpRefiner(
                 reflectionDelayMs = features.reflectionDelayMs,
                 reflectionIndex = features.reflectionIndex,
             )
-            synchronized(cache) {
-                if (cache.containsKey(key)) return cache[key]
-            }
-            val computed = delegate.embed(ppg, fs, features)
+            synchronized(cache) { cache[key]?.let { return it } }
+            val computed = delegate.embed(ppg, fs, features) ?: return null
             synchronized(cache) {
                 cache[key] = computed
             }

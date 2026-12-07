@@ -9,6 +9,7 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import com.heartline.phone.data.RecordRepository
+import com.heartline.phone.ml.MlModelRegistry
 import com.heartline.phone.ml.OnnxInferenceDispatcher
 import com.heartline.phone.ml.OnnxRuntimeLock
 import com.heartline.phone.ml.RetryableHolder
@@ -26,6 +27,7 @@ import com.heartline.shared.model.RecordKind
 import com.heartline.shared.model.RecordMeta
 import com.heartline.shared.model.RecordSummary
 import java.nio.FloatBuffer
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.withContext
 
 /** ECGFounder's 150 label probabilities for a recording (mean over its windows), or null. */
@@ -169,9 +171,17 @@ class EcgSecondOpinion internal constructor(
             return out
         }
 
-        fun fromAssets(context: Context): EcgSecondOpinion {
-            val founderHolder = RetryableHolder { OnnxEcgFounder.fromAssets(context) }
-            val modelHolder = RetryableHolder {
+        fun fromAssets(context: Context, idleScope: CoroutineScope? = null): EcgSecondOpinion {
+            val founderHolder = RetryableHolder(
+                idleTimeoutMs = MlModelRegistry.DEFAULT_IDLE_TIMEOUT_MS,
+                idleScope = idleScope,
+                register = true,
+            ) { OnnxEcgFounder.fromAssets(context) }
+            val modelHolder = RetryableHolder(
+                idleTimeoutMs = MlModelRegistry.DEFAULT_IDLE_TIMEOUT_MS,
+                idleScope = idleScope,
+                register = true,
+            ) {
                 runCatching {
                     RhythmModel.parse(context.assets.open(MODEL_ASSET).use { it.readBytes().decodeToString() })
                 }.onFailure { HLog.w("Heartline/ECG", "second opinion model unavailable", it) }.getOrNull()

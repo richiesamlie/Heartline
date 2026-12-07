@@ -214,4 +214,32 @@ class RecordRepositoryTest {
             scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         }
     }
+
+    @Test
+    fun corruptSummaryJsonRowIsSkippedGracefullyAcrossQueries() = runBlocking {
+        val (baseMeta, validWave) = TestDemoData.ecgRecords(now = 1_000_000L).first()
+        val validMeta = baseMeta.copy(startedAtMs = 1_000_000L)
+        repo.save(validMeta, validWave)
+        db.records().insert(
+            RecordEntity(
+                id = "corrupt-rec",
+                kind = RecordKind.ECG,
+                startedAtMs = 2_000_000L,
+                durationMs = 30_000L,
+                sampleRateHz = 500,
+                sampleCount = 15_000,
+                summaryJson = "{not-valid-summary-json",
+                wavePath = null,
+                note = null,
+                receivedAtMs = 2_000_000L,
+            ),
+        )
+
+        assertEquals(listOf(validMeta.id), repo.observe(RecordKind.ECG).first().map { it.id })
+        assertEquals(listOf(validMeta.id), repo.since(RecordKind.ECG, 0L).map { it.id })
+        assertEquals(listOf(validMeta.id), repo.all().map { it.id })
+        assertNull(repo.observe("corrupt-rec").first())
+        assertNull(repo.get("corrupt-rec"))
+        assertNull(repo.latestSince(RecordKind.ECG, 1_500_000L))
+    }
 }

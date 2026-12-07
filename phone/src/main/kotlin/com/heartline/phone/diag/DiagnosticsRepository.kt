@@ -4,8 +4,10 @@
 package com.heartline.phone.diag
 
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.heartline.logging.HLog
@@ -27,7 +29,13 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 
-private val Context.diagnosticsStore by preferencesDataStore("diagnostics")
+private val Context.diagnosticsStore by preferencesDataStore(
+    name = "diagnostics",
+    corruptionHandler = ReplaceFileCorruptionHandler { e ->
+        HLog.w("Heartline/Data", "resetting corrupt diagnostics preferences", e)
+        emptyPreferences()
+    },
+)
 
 /**
  * Decides whether both apps keep a diagnostic log: beta users by default, stable users only when

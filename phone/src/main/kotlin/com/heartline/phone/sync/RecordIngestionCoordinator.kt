@@ -65,24 +65,38 @@ class RecordIngestionCoordinator(
             sampleCount = record.sampleCount,
             summary = record.summary,
         )
-        onRecordSaved(meta, wave, alreadyNotifiedBpSafety = alreadyNotifiedBpSafety)
+        onRecordSaved(meta, wave, alreadyNotifiedBpSafety = alreadyNotifiedBpSafety, rethrowOnFailure = true)
     }
 
     /** Runs post-save enrichment and notifications for a newly persisted record. */
-    suspend fun onRecordSaved(meta: RecordMeta, wave: FloatArray?, alreadyNotifiedBpSafety: BpSafety? = null) {
+    suspend fun onRecordSaved(
+        meta: RecordMeta,
+        wave: FloatArray?,
+        alreadyNotifiedBpSafety: BpSafety? = null,
+        rethrowOnFailure: Boolean = false,
+    ) {
+        var firstFailure: Throwable? = null
+        val alreadyRefinedBeforeRetry = (meta.summary as? RecordSummary.BloodPressure)?.watchSystolic != null && rethrowOnFailure
         runCatching {
             val final = bpRefiner.refineIfReady(meta, wave)
-            if (final != null && final.confirmed && final.safety != BpSafety.NONE && final.safety != alreadyNotifiedBpSafety) {
+            if (final != null &&
+                !alreadyRefinedBeforeRetry &&
+                final.confirmed &&
+                final.safety != BpSafety.NONE &&
+                final.safety != alreadyNotifiedBpSafety
+            ) {
                 onBpSafety(final)
             }
         }.onFailure {
             if (it is CancellationException) throw it
+            if (firstFailure == null) firstFailure = it
             HLog.w("Heartline/BP", "refine failed", it)
         }
         secondOpinion?.let { opinion ->
             runCatching { opinion.onRecordSaved(records, meta, wave) }
                 .onFailure {
                     if (it is CancellationException) throw it
+                    if (firstFailure == null) firstFailure = it
                     HLog.w("Heartline/ECG", "second opinion failed", it)
                 }
         }
@@ -90,8 +104,10 @@ class RecordIngestionCoordinator(
             runCatching { prof.onRecordSaved(meta) }
                 .onFailure {
                     if (it is CancellationException) throw it
+                    if (firstFailure == null) firstFailure = it
                     HLog.w("Heartline/Body", "weight update failed", it)
                 }
         }
+        if (rethrowOnFailure && firstFailure != null) throw firstFailure
     }
 }

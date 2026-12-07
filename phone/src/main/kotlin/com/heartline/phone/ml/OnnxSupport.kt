@@ -5,18 +5,26 @@ package com.heartline.phone.ml
 
 import ai.onnxruntime.OrtSession
 import android.content.Context
+import com.heartline.logging.HLog
 import com.heartline.phone.BuildConfig
 import java.io.File
+import java.lang.ref.WeakReference
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Shared lock serializing native ONNX Runtime session execution and teardown. */
 internal object OnnxRuntimeLock
 
-/** Single-concurrency dispatcher so background ML inference never saturates [Dispatchers.Default]. */
-internal val OnnxInferenceDispatcher = Dispatchers.Default.limitedParallelism(1)
+/** Single-concurrency I/O dispatcher so model extraction and inference never starve [Dispatchers.Default]. */
+internal val OnnxInferenceDispatcher = Dispatchers.IO.limitedParallelism(1)
 
 private val extractLock = Any()
 
@@ -61,37 +69,149 @@ internal fun extractModelAsset(
     file
 }
 
+/** Tracks active ML model holders so background/trim events can unload native sessions cleanly. */
+internal object MlModelRegistry {
+    const val DEFAULT_IDLE_TIMEOUT_MS = 5 * 60_000L
+    private const val TAG = "Heartline/ML"
+    private val holders = CopyOnWriteArrayList<WeakReference<RetryableHolder<*>>>()
+
+    fun register(holder: RetryableHolder<*>) {
+        holders.removeIf { it.get() == null }
+        if (holders.none { it.get() === holder }) {
+            holders.add(WeakReference(holder))
+        }
+    }
+
+    fun evictAll(reason: String): Int {
+        var evicted = 0
+        val stale = mutableListOf<WeakReference<RetryableHolder<*>>>()
+        for (ref in holders) {
+            val h = ref.get()
+            if (h == null) {
+                stale += ref
+            } else if (h.evict()) {
+                evicted++
+            }
+        }
+        if (stale.isNotEmpty()) holders.removeAll(stale)
+        if (evicted > 0) HLog.i(TAG, "evicted $evicted ML model(s): $reason")
+        return evicted
+    }
+}
+
 /**
  * Lazily loads a native or heavyweight resource, retrying transient load failures after
- * [minRetryIntervalMs] instead of pinning null for the process lifetime, and closes cleanly.
+ * [minRetryIntervalMs] instead of pinning null for the process lifetime, optionally evicting after
+ * [idleTimeoutMs] of inactivity, and closing outside the holder monitor to avoid deadlocks.
  */
 internal class RetryableHolder<T : Any>(
     private val minRetryIntervalMs: Long = 60_000L,
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val idleTimeoutMs: Long = 0L,
+    private val idleScope: CoroutineScope? = null,
+    register: Boolean = false,
+    private val idleDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val load: () -> T?,
 ) : AutoCloseable {
     private var value: T? = null
     private var lastFailureMs: Long = Long.MIN_VALUE
+    private var accessGen: Long = 0L
+    private var idleJob: Job? = null
 
-    @Synchronized
-    fun get(): T? {
-        value?.let { return it }
-        if (lastFailureMs != Long.MIN_VALUE && clockMs() - lastFailureMs < minRetryIntervalMs) return null
-        val loaded = load()
-        if (loaded != null) {
-            value = loaded
-            lastFailureMs = Long.MIN_VALUE
-        } else {
-            lastFailureMs = clockMs()
-        }
-        return loaded
+    init {
+        if (register) MlModelRegistry.register(this)
     }
 
-    @Synchronized
+    fun get(): T? {
+        val cached = synchronized(this) {
+            val existing = value
+            if (existing != null) {
+                existing to ++accessGen
+            } else if (lastFailureMs != Long.MIN_VALUE && clockMs() - lastFailureMs < minRetryIntervalMs) {
+                return null
+            } else {
+                null
+            }
+        }
+        if (cached != null) {
+            scheduleIdle(cached.second)
+            return cached.first
+        }
+        val loaded = load()
+        var duplicate: T? = null
+        var gen = 0L
+        val resolved = synchronized(this) {
+            if (loaded != null) {
+                val already = value
+                if (already != null) {
+                    duplicate = loaded
+                    gen = ++accessGen
+                    already
+                } else {
+                    value = loaded
+                    lastFailureMs = Long.MIN_VALUE
+                    gen = ++accessGen
+                    loaded
+                }
+            } else {
+                lastFailureMs = clockMs()
+                null
+            }
+        }
+        if (duplicate != null && duplicate !== resolved) closeDetached(duplicate)
+        if (resolved != null) scheduleIdle(gen)
+        return resolved
+    }
+
+    fun evict(): Boolean {
+        val detached: T?
+        synchronized(this) {
+            idleJob?.cancel()
+            idleJob = null
+            detached = value
+            value = null
+        }
+        closeDetached(detached)
+        return detached != null
+    }
+
+    private fun evictIfIdle(expectedGen: Long): Boolean {
+        val detached: T?
+        synchronized(this) {
+            if (accessGen != expectedGen) return false
+            idleJob = null
+            detached = value
+            value = null
+        }
+        closeDetached(detached)
+        return detached != null
+    }
+
     override fun close() {
-        val current = value
-        value = null
-        lastFailureMs = Long.MIN_VALUE
-        if (current is AutoCloseable) runCatching { current.close() }
+        val detached: T?
+        synchronized(this) {
+            idleJob?.cancel()
+            idleJob = null
+            detached = value
+            value = null
+            lastFailureMs = Long.MIN_VALUE
+        }
+        closeDetached(detached)
+    }
+
+    private fun scheduleIdle(gen: Long) {
+        if (idleTimeoutMs <= 0L || idleScope == null) return
+        synchronized(this) {
+            if (value == null || accessGen != gen) return
+            idleJob?.cancel()
+            idleJob = idleScope.launch(idleDispatcher) {
+                delay(idleTimeoutMs)
+                evictIfIdle(gen)
+            }
+        }
+    }
+
+    private fun closeDetached(target: T?) {
+        if (target is AutoCloseable) runCatching { target.close() }
     }
 }

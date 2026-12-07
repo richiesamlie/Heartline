@@ -3,6 +3,7 @@
 
 package com.heartline.phone.data
 
+import com.heartline.logging.HLog
 import com.heartline.shared.hr.ActivityChange
 import com.heartline.shared.hr.AlertKind
 import com.heartline.shared.hr.HealthAlert
@@ -195,7 +196,11 @@ class HeartRepository internal constructor(
         dao.allSleepStages().map { it.sleepDay to it.toStageEpoch() }
 
     internal suspend fun replaceSleepStagesForDay(sleepDay: Long, stages: List<SleepStageEpoch>) =
-        dao.replaceSleepStagesForDay(sleepDay, stages.map { it.toEntity(sleepDay) })
+        dao.replaceSleepStagesForDay(
+            sleepDay,
+            stages.map { it.toEntity(sleepDay) },
+            pruneBeforeDay = sleepDay - SLEEP_STAGES_KEPT_DAYS,
+        )
 
     /**
      * Stores an alert idempotently (the watch resends alerts until acknowledged).
@@ -230,6 +235,9 @@ class HeartRepository internal constructor(
 
         /** 30-second sleep epochs are kept across a 35-day trend window alongside minutes. */
         const val SLEEP_EPOCHS_KEPT_MS = 35 * 86_400_000L
+
+        /** Predicted sleep stages are kept across a 90-day window. */
+        const val SLEEP_STAGES_KEPT_DAYS = 90L
         private const val MINUTE = 60_000L
 
         /** The pattern's two weeks, and the still minutes before its first day's rise. */
@@ -256,7 +264,13 @@ class HeartRepository internal constructor(
 
         internal fun StandProbe.toEntity() = StandProbeEntity(startMs, Protocol.json.encodeToString(ListSerializer(StandReading.serializer()), readings), stepsPerMinute)
 
-        internal fun StandProbeEntity.toProbe() = StandProbe(startMs, runCatching { Protocol.json.decodeFromString(ListSerializer(StandReading.serializer()), readingsJson) }.getOrDefault(emptyList()), stepsPerMinute)
+        internal fun StandProbeEntity.toProbe() = StandProbe(
+            startMs,
+            runCatching { Protocol.json.decodeFromString(ListSerializer(StandReading.serializer()), readingsJson) }
+                .onFailure { HLog.w("Heartline/Data", "corrupt stand probe readings at $startMs", it) }
+                .getOrDefault(emptyList()),
+            stepsPerMinute,
+        )
 
         internal fun SleepEpochEntity.toEpoch() = SleepEpoch(
             epochStartMs = epochStartMs,

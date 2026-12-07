@@ -4,18 +4,27 @@
 package com.heartline.phone.update
 
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.heartline.logging.HLog
 import com.heartline.shared.update.AppVersion
 import com.heartline.shared.update.AppVersion.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
-private val Context.updateStore by preferencesDataStore("updates")
+private val Context.updateStore by preferencesDataStore(
+    name = "updates",
+    corruptionHandler = ReplaceFileCorruptionHandler { e ->
+        HLog.w("Heartline/Data", "resetting corrupt updates preferences", e)
+        emptyPreferences()
+    },
+)
 
 /**
  * Update preferences, what was last announced, and the version the watch reported.

@@ -3,6 +3,7 @@
 
 package com.heartline.phone.data
 
+import com.heartline.logging.HLog
 import com.heartline.shared.ecg.EcgFilter
 import com.heartline.shared.model.EcgResult
 import com.heartline.shared.model.RecordKind
@@ -40,11 +41,11 @@ class RecordRepository internal constructor(
 ) : RecordSink {
     private val writeLock = Mutex()
 
-    fun observe(kind: RecordKind): Flow<List<HealthRecord>> = dao.observe(kind).map { list -> list.map { it.decode() } }
+    fun observe(kind: RecordKind): Flow<List<HealthRecord>> = dao.observe(kind).map { list -> list.mapNotNull { it.decode() } }
 
     fun observe(id: String): Flow<HealthRecord?> = dao.observeById(id).map { it?.decode() }
 
-    suspend fun since(kind: RecordKind, fromMs: Long): List<HealthRecord> = dao.since(kind, fromMs).map { it.decode() }
+    suspend fun since(kind: RecordKind, fromMs: Long): List<HealthRecord> = dao.since(kind, fromMs).mapNotNull { it.decode() }
 
     suspend fun latestSince(kind: RecordKind, fromMs: Long): HealthRecord? = dao.latestSince(kind, fromMs)?.decode()
 
@@ -88,7 +89,7 @@ class RecordRepository internal constructor(
 
     suspend fun updateEcgSymptoms(id: String, symptoms: List<Symptom>, note: String?) = writeLock.withLock {
         val entity = dao.get(id) ?: return@withLock
-        val summary = entity.decode().summary as? RecordSummary.Ecg ?: return@withLock
+        val summary = entity.decode()?.summary as? RecordSummary.Ecg ?: return@withLock
         dao.updateSummary(id, Protocol.json.encodeToString<RecordSummary>(summary.copy(symptoms = symptoms)), note)
     }
 
@@ -101,7 +102,7 @@ class RecordRepository internal constructor(
     /** Adds the phone's ECG second opinion without overwriting symptoms or note edited in the meantime. */
     suspend fun updateEcgSecondOpinion(id: String, result: EcgResult, afProbability: Double) = writeLock.withLock {
         val entity = dao.get(id) ?: return@withLock
-        val current = entity.decode().summary as? RecordSummary.Ecg ?: return@withLock
+        val current = entity.decode()?.summary as? RecordSummary.Ecg ?: return@withLock
         val metrics = current.metrics ?: return@withLock
         val updated = current.copy(
             metrics = metrics.copy(secondOpinion = result, secondOpinionAfProbability = afProbability),
@@ -135,18 +136,23 @@ class RecordRepository internal constructor(
 
     suspend fun isEmpty() = dao.count() == 0
 
-    suspend fun all(): List<HealthRecord> = dao.all().map { it.decode() }
+    suspend fun all(): List<HealthRecord> = dao.all().mapNotNull { it.decode() }
 
-    private fun RecordEntity.decode() = HealthRecord(
-        id = id,
-        kind = kind,
-        startedAtMs = startedAtMs,
-        durationMs = durationMs,
-        sampleRateHz = sampleRateHz,
-        sampleCount = sampleCount,
-        summary = Protocol.json.decodeFromString<RecordSummary>(summaryJson),
-        hasWave = wavePath != null,
-        note = note,
-        receivedAtMs = receivedAtMs,
-    )
+    private fun RecordEntity.decode(): HealthRecord? {
+        val summary = runCatching { Protocol.json.decodeFromString<RecordSummary>(summaryJson) }
+            .onFailure { HLog.w("Heartline/Data", "skipping corrupt record $id", it) }
+            .getOrNull() ?: return null
+        return HealthRecord(
+            id = id,
+            kind = kind,
+            startedAtMs = startedAtMs,
+            durationMs = durationMs,
+            sampleRateHz = sampleRateHz,
+            sampleCount = sampleCount,
+            summary = summary,
+            hasWave = wavePath != null,
+            note = note,
+            receivedAtMs = receivedAtMs,
+        )
+    }
 }

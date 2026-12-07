@@ -4,10 +4,13 @@
 package com.heartline.phone.widget
 
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.heartline.logging.HLog
 import com.heartline.shared.model.Metric
 import kotlinx.coroutines.flow.first
 
@@ -20,7 +23,13 @@ enum class WidgetTheme { SYSTEM, LIGHT, DARK, WALLPAPER }
  */
 data class WidgetStyle(val opacity: Int = 100, val theme: WidgetTheme = WidgetTheme.SYSTEM, val metric: Metric? = null)
 
-private val Context.widgetStore by preferencesDataStore("widgets")
+private val Context.widgetStore by preferencesDataStore(
+    name = "widgets",
+    corruptionHandler = ReplaceFileCorruptionHandler { e ->
+        HLog.w("Heartline/Data", "resetting corrupt widgets preferences", e)
+        emptyPreferences()
+    },
+)
 
 object WidgetPrefs {
     private fun opacityKey(id: Int) = intPreferencesKey("opacity_$id")
