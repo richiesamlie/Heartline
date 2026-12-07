@@ -334,7 +334,7 @@ internal val EcgResult.shortLabel: Int
 
 /** Shared provider: loads the data and hands it to one [Complications] builder. */
 abstract class HeartlineComplicationService : SuspendingComplicationDataSourceService() {
-    private val loader: TileDataLoader by inject()
+    protected val loader: TileDataLoader by inject()
     protected val complications by lazy { Complications(this) }
 
     protected abstract fun build(type: ComplicationType, data: TileData): ComplicationData
@@ -347,6 +347,9 @@ abstract class HeartlineComplicationService : SuspendingComplicationDataSourceSe
 /** Heart rate: number, gauge (40–180) or "68 bpm · 52–118". */
 class HeartRateComplicationService : HeartlineComplicationService() {
     override fun build(type: ComplicationType, data: TileData) = complications.heartRate(type, data)
+
+    override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? =
+        build(request.complicationType, loader.loadHeart(includeLastEcg = false))
 }
 
 class EcgComplicationService : HeartlineComplicationService() {

@@ -46,6 +46,8 @@ class WearApplication : Application() {
         // Deliver anything left over from a previous session without waking WorkManager when idle.
         val scope = get<CoroutineScope>(APP_SCOPE)
         scope.launch(Dispatchers.IO) {
+            runCatching { get<com.heartline.wear.data.WatchRecordStore>().sweepOrphans() }
+                .onFailure { HLog.w("Heartline/App", "orphan sweep failed", it) }
             if (SyncWorker.hasPendingWork(this@WearApplication, get())) SyncWorker.enqueue(this@WearApplication, replace = false)
         }
         val settings = get<WatchSettingsStore>().settings.value

@@ -25,8 +25,10 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.encodeToString
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -154,5 +156,119 @@ class WatchStoreTest {
             store.markDelivered(meta.id)
         }
         assertEquals(WatchRecordStore.HISTORY, store.history.first().size)
+    }
+
+    @Test
+    fun corruptRecordAndWaveAreSkippedWithoutCrashingOutbox() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val root = File(context.cacheDir, "store-corrupt-test").apply { deleteRecursively(); mkdirs() }
+        val customStore = WatchRecordStore(db.records(), root, db.messages(), db = db)
+        val (goodMeta, goodWave) = ecg("good-1", 20L)
+        customStore.add(goodMeta, goodWave)
+
+        // Write corrupt JSON record & corrupt wave binary record directly.
+        val outboxDir = File(root, "outbox").apply { mkdirs() }
+        File(outboxDir, "corrupt-wave.bin").writeBytes(byteArrayOf(0x01, 0x02))
+        db.records().insert(WatchRecordEntity("corrupt-json", "{not-valid-json", 30L, "outbox/corrupt-wave.bin", false))
+        val (corruptWaveMeta, _) = ecg("corrupt-wave", 25L)
+        db.records().insert(
+            WatchRecordEntity(
+                "corrupt-wave",
+                com.heartline.shared.sync.Protocol.json.encodeToString(corruptWaveMeta),
+                25L,
+                "outbox/corrupt-wave.bin",
+                false,
+            ),
+        )
+
+        val pending = customStore.pending()
+        assertEquals(setOf("good-1", "corrupt-wave"), pending.map { it.meta.id }.toSet())
+        assertNull(pending.first { it.meta.id == "corrupt-wave" }.wave)
+        assertEquals(goodWave.size, pending.first { it.meta.id == "good-1" }.wave!!.size)
+        assertEquals(setOf("good-1", "corrupt-wave"), customStore.pendingRecords().map { it.meta.id }.toSet())
+        assertEquals(setOf("good-1", "corrupt-wave"), customStore.historyOnce().map { it.id }.toSet())
+        assertEquals(setOf("good-1", "corrupt-wave"), customStore.recent.first().map { it.id }.toSet())
+    }
+
+    @Test
+    fun pendingCapsDropOldestRecordsAndMessagesWhilePreservingAlerts() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val root = File(context.cacheDir, "store-caps-test").apply { deleteRecursively(); mkdirs() }
+        var nowMs = 10_000L
+        val cappedStore = WatchRecordStore(
+            db.records(),
+            root,
+            db.messages(),
+            now = { nowMs },
+            db = db,
+            maxPendingRecords = 3,
+            maxPendingMessages = 3,
+        )
+
+        for (i in 1..5) {
+            val (meta, wave) = ecg("cap-$i", i.toLong())
+            cappedStore.add(meta, wave)
+        }
+        assertEquals(listOf("cap-3", "cap-4", "cap-5"), cappedStore.pending().map { it.meta.id })
+        assertFalse(File(root, "outbox/cap-1.bin").exists())
+        assertFalse(File(root, "outbox/cap-2.bin").exists())
+        assertTrue(File(root, "outbox/cap-3.bin").exists())
+
+        cappedStore.enqueueMessage("alert-1", com.heartline.shared.sync.Protocol.ALERT, byteArrayOf(1))
+        for (i in 1..5) {
+            nowMs += 10L
+            cappedStore.enqueueMessage("batch-$i", com.heartline.shared.sync.Protocol.HR_BATCH, byteArrayOf(i.toByte()))
+        }
+        val queuedIds = cappedStore.pendingMessages().map { it.id }.toSet()
+        assertEquals(setOf("alert-1", "batch-3", "batch-4", "batch-5"), queuedIds)
+    }
+
+    @Test
+    fun markDeliveredAndSweepOrphansCleanFilesSafely() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val root = File(context.cacheDir, "store-orphan-test").apply { deleteRecursively(); mkdirs() }
+        val nowMs = 1_000_000_000L
+        val txStore = WatchRecordStore(db.records(), root, db.messages(), now = { nowMs }, db = db)
+        val (meta, wave) = ecg("tx-1", 10L)
+        txStore.add(meta, wave)
+        txStore.enqueueMessage("tx-1", com.heartline.shared.sync.Protocol.HR_BATCH, byteArrayOf(7))
+        val sessDir = File(root, WatchRecordStore.SESSIONS).apply { mkdirs() }
+        val sessFile = File(sessDir, "tx-1.hlbp").apply { writeBytes(byteArrayOf(9)) }
+
+        txStore.markDelivered("tx-1")
+        assertTrue(db.records().get("tx-1")!!.delivered)
+        assertNull(db.records().get("tx-1")!!.wavePath)
+        assertTrue(txStore.pendingMessages().isEmpty())
+        assertFalse(sessFile.exists())
+        assertFalse(File(root, "outbox/tx-1.bin").exists())
+
+        // Re-add a referenced wave plus stale & fresh orphan files.
+        val (keptMeta, keptWave) = ecg("kept-1", 20L)
+        txStore.add(keptMeta, keptWave)
+        val outboxDir = File(root, "outbox").apply { mkdirs() }
+        val staleTmp = File(outboxDir, "aborted.tmp").apply {
+            writeBytes(byteArrayOf(1))
+            setLastModified(nowMs - WatchRecordStore.ORPHAN_TMP_AGE_MS - 60_000L)
+        }
+        val staleSessionTmp = File(sessDir, "aborted.tmp").apply {
+            writeBytes(byteArrayOf(2))
+            setLastModified(nowMs - WatchRecordStore.ORPHAN_TMP_AGE_MS - 60_000L)
+        }
+        val unreferencedOldBin = File(outboxDir, "orphan.bin").apply {
+            writeBytes(byteArrayOf(3))
+            setLastModified(nowMs - WatchRecordStore.ORPHAN_BIN_AGE_MS - 60_000L)
+        }
+        val unreferencedFreshBin = File(outboxDir, "in-flight.bin").apply {
+            writeBytes(byteArrayOf(4))
+            setLastModified(nowMs - 1_000L)
+        }
+        File(outboxDir, "kept-1.bin").setLastModified(nowMs - WatchRecordStore.ORPHAN_BIN_AGE_MS - 60_000L)
+
+        txStore.sweepOrphans()
+        assertFalse(staleTmp.exists())
+        assertFalse(staleSessionTmp.exists())
+        assertFalse(unreferencedOldBin.exists())
+        assertTrue(unreferencedFreshBin.exists())
+        assertTrue(File(outboxDir, "kept-1.bin").exists())
     }
 }

@@ -40,6 +40,7 @@ import com.heartline.wear.ui.components.GoodResult
 import com.heartline.wear.ui.components.PersonalNote
 import kotlin.math.roundToInt
 import com.heartline.wear.sensor.QuickHint
+import com.heartline.wear.format.WatchRecordFormat
 import com.heartline.wear.format.label
 import com.heartline.wear.ui.components.ActionScreen
 import com.heartline.wear.ui.components.icon
@@ -164,7 +165,7 @@ fun FromPhoneLabel(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun QuickResultScreen(metric: Metric, summary: RecordSummary, onDone: () -> Unit = {}) {
+fun QuickResultScreen(metric: Metric, summary: RecordSummary, onDone: () -> Unit = {}, fahrenheit: Boolean = false) {
     val small = isSmallRound()
     val good = (summary is RecordSummary.Spo2 && summary.percent >= 95 && !summary.lowConfidence) ||
         (summary is RecordSummary.Stress && StressIndex.level(summary.score) == StressLevel.LOW)
@@ -180,8 +181,11 @@ fun QuickResultScreen(metric: Metric, summary: RecordSummary, onDone: () -> Unit
                 if (summary.percent >= 95 && !summary.lowConfidence) PersonalNote(GoodResult.SPO2)
             }
             is RecordSummary.SkinTemperature -> {
-                BigValue("%.1f".format(summary.skinCelsius), "°C")
-                summary.ambientCelsius?.let { Detail(stringResource(R.string.temp_ambient, "%.1f".format(it))) }
+                BigValue("%.1f".format(WatchRecordFormat.toDisplayTemp(summary.skinCelsius, fahrenheit)), WatchRecordFormat.tempUnit(fahrenheit))
+                summary.ambientCelsius?.let {
+                    val ambient = "%.1f".format(WatchRecordFormat.toDisplayTemp(it, fahrenheit))
+                    Detail(stringResource(if (fahrenheit) R.string.temp_ambient_f else R.string.temp_ambient, ambient))
+                }
             }
             is RecordSummary.BodyComposition -> {
                 BigValue("%.1f".format(summary.bodyFatPercent), "%")

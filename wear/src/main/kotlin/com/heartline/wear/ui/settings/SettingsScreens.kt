@@ -67,6 +67,8 @@ data class WatchSettingsUi(
     val stressPart: Boolean = true,
     /** The monitoring setup's questions are still unanswered on the phone. */
     val setupNeeded: Boolean = false,
+    /** Background sensor permission is needed for passive or background checks. */
+    val needsBackgroundPermission: Boolean = false,
     /** The personal limits in use (null before the first background minute). */
     val limits: HeartLimits? = null,
     val diagnosticLogs: Boolean = false,
@@ -132,7 +134,8 @@ fun WatchSettingsScreen(
     initialConfirmStep: Int = 0,
     /** The confirmation is for all-day heart rate (off while monitoring is on stops monitoring too). */
     initialConfirmAllDay: Boolean = false,
-    onUpdates: () -> Unit = {}
+    onUpdates: () -> Unit = {},
+    onAllowBackground: () -> Unit = {},
 ) {
     var confirm by rememberSaveable { mutableIntStateOf(initialConfirmStep) }
     var target by rememberSaveable { mutableStateOf(if (initialConfirmAllDay) OffTarget.ALL_DAY else OffTarget.MASTER) }
@@ -169,6 +172,16 @@ fun WatchSettingsScreen(
                         color = WearColors.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            if (state.needsBackgroundPermission) {
+                item {
+                    Row(
+                        Icons.Rounded.NotificationsActive,
+                        stringResource(R.string.settings_bg_permission_title),
+                        stringResource(R.string.settings_bg_permission_body),
+                        onAllowBackground,
                     )
                 }
             }

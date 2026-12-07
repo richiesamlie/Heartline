@@ -312,6 +312,26 @@ private fun AppNavHost(nav: NavHostController, gate: SetupGateViewModel, haptics
         composable(Routes.SETTINGS) {
             val vm: WatchSettingsViewModel = koinViewModel()
             val state by vm.state.collectAsStateWithLifecycle()
+            val context = LocalContext.current
+            var bgDenials by rememberSaveable { mutableIntStateOf(0) }
+            var hadBgPerm by remember { mutableStateOf(BackgroundMonitoring.hasBackgroundPermission(context)) }
+            val bgPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                if (granted) {
+                    hadBgPerm = true
+                    onApplyMonitoring()
+                } else {
+                    bgDenials++
+                }
+                vm.refreshPermission()
+            }
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                val nowHas = BackgroundMonitoring.hasBackgroundPermission(context)
+                if (nowHas && !hadBgPerm) {
+                    hadBgPerm = true
+                    onApplyMonitoring()
+                }
+                vm.refreshPermission()
+            }
             WatchSettingsScreen(
                 state,
                 onToggle = { toggle, on ->
@@ -334,6 +354,16 @@ private fun AppNavHost(nav: NavHostController, gate: SetupGateViewModel, haptics
                 onSourceCode = { vm.openUrl(AppInfo.REPO_URL) },
                 onCommunity = { vm.openUrl(AppInfo.COMMUNITY_URL) },
                 onUpdates = { nav.navigate(Routes.UPDATES) },
+                onAllowBackground = {
+                    if (bgDenials >= 1) {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    } else {
+                        bgPermission.launch(BackgroundMonitoring.backgroundPermission)
+                    }
+                },
             )
         }
         composable(Routes.UPDATES) {

@@ -83,10 +83,10 @@ enum class CardSize {
 abstract class HeartlineCard(private val kind: CardKind, private val sample: TileData? = null) : GlanceWearWidget() {
     override suspend fun provideWidgetData(context: Context, params: WearWidgetParams): WearWidgetData {
         val data = sample
-            ?: if (kind == CardKind.MEASURE) {
-                TileData(null, null, null, null)
-            } else {
-                runCatching { KoinPlatform.getKoin().get<TileDataLoader>().load() }.getOrNull() ?: TileData(null, null, null, null)
+            ?: when (kind) {
+                CardKind.MEASURE -> TileData(null, null, null, null)
+                CardKind.HEART -> runCatching { KoinPlatform.getKoin().get<TileDataLoader>().loadHeart(includeLastEcg = true) }.getOrNull() ?: TileData(null, null, null, null)
+                else -> runCatching { KoinPlatform.getKoin().get<TileDataLoader>().load() }.getOrNull() ?: TileData(null, null, null, null)
             }
         val model = CardModels.of(context, kind, data)
         val icons = Metric.entries.associateWith { ImageVector.vectorResource(null, context.resources, TileIcons.card(it)).toRemoteImageVector() }

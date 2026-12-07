@@ -38,7 +38,11 @@ class TileUpdates(
     @OptIn(FlowPreview::class)
     fun start(scope: CoroutineScope) {
         this.scope = scope
-        combine(records.recent.map { list -> list.firstOrNull()?.id }, bp.calibration.map { it?.id }) { a, b -> a to b }
+        combine(
+            records.recent.map { list -> list.firstOrNull()?.id },
+            bp.calibration.map { it?.id },
+            settings.settings.map { it.temperatureFahrenheit }.distinctUntilChanged(),
+        ) { a, b, c -> Triple(a, b, c) }
             .distinctUntilChanged()
             .drop(1)
             .debounce(1_000)

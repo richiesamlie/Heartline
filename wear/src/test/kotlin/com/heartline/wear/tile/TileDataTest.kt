@@ -49,6 +49,49 @@ class TileDataTest {
         // 33.4 against the median of the previous readings (33.1).
         assertEquals("+0.3°", data.temperature)
     }
+
+    @Test
+    fun formatsTemperaturesAndAlertsInFahrenheitWhenEnabled() {
+        val tempMeta = RecordMeta("t", RecordKind.SKIN_TEMPERATURE, 10, 0, 0, 0, RecordSummary.SkinTemperature(35.0f, 20.0f))
+        assertEquals("35.0 °C", com.heartline.wear.format.WatchRecordFormat.lastValue(tempMeta, fahrenheit = false))
+        assertEquals("95.0 °F", com.heartline.wear.format.WatchRecordFormat.lastValue(tempMeta, fahrenheit = true))
+
+        val singleTile = TileData.from(listOf(tempMeta), 64, null, fahrenheit = true) { null }
+        assertEquals("95.0°", singleTile.temperature)
+
+        val deltaTile = TileData.from(
+            listOf(
+                RecordMeta("t3", RecordKind.SKIN_TEMPERATURE, 7, 0, 0, 0, RecordSummary.SkinTemperature(33.4f, null)),
+                RecordMeta("t2", RecordKind.SKIN_TEMPERATURE, 6, 0, 0, 0, RecordSummary.SkinTemperature(33.0f, null)),
+                RecordMeta("t1", RecordKind.SKIN_TEMPERATURE, 5, 0, 0, 0, RecordSummary.SkinTemperature(33.1f, null)),
+                RecordMeta("t0", RecordKind.SKIN_TEMPERATURE, 4, 0, 0, 0, RecordSummary.SkinTemperature(33.2f, null)),
+            ),
+            64,
+            null,
+            fahrenheit = true,
+        ) { null }
+        assertEquals("+0.5°", deltaTile.temperature)
+
+        val strings = mapOf(
+            com.heartline.wear.R.string.alert_temp_title to "Warmer",
+            com.heartline.wear.R.string.alert_temp_text to "C:%1\$s",
+            com.heartline.wear.R.string.alert_temp_text_f to "F:%1\$s",
+            com.heartline.wear.R.string.alert_combined_title to "Combined",
+            com.heartline.wear.R.string.alert_combined_text to "CC:%1\$s",
+            com.heartline.wear.R.string.alert_combined_text_f to "CF:%1\$s",
+        )
+        val tempAlert = com.heartline.shared.hr.HealthAlert(
+            id = "a1",
+            kind = com.heartline.shared.hr.AlertKind.HIGH_HEART_RATE,
+            atMs = 100L,
+            bpm = null,
+            vital = com.heartline.shared.hr.VitalAlert.TEMPERATURE,
+            value = 1.0f,
+        )
+        assertEquals("F:1.8", com.heartline.wear.monitor.AlertText.of(tempAlert, { strings.getValue(it) }, fahrenheit = true).second)
+        val combinedAlert = tempAlert.copy(vital = com.heartline.shared.hr.VitalAlert.COMBINED)
+        assertEquals("CF:1.8", com.heartline.wear.monitor.AlertText.of(combinedAlert, { strings.getValue(it) }, fahrenheit = true).second)
+    }
 }
 
 @org.junit.runner.RunWith(androidx.test.ext.junit.runners.AndroidJUnit4::class)
@@ -66,6 +109,16 @@ class TileDataLoaderTest {
             val bp = com.heartline.wear.bp.WatchBpStore(context)
             val loaded = TileDataLoader(context, records, settings, bp, now = { nowMs }).load()
             assertEquals(EcgResult.SINUS_RHYTHM, loaded.ecgResult)
+
+            settings.recordHeartRate(68)
+            val loader = TileDataLoader(context, records, settings, bp, now = { nowMs })
+            val lightComplication = loader.loadHeart(includeLastEcg = false)
+            assertEquals(68, lightComplication.heartRate)
+            assertNull(lightComplication.lastEcg)
+
+            val lightCard = loader.loadHeart(includeLastEcg = true)
+            assertEquals(68, lightCard.heartRate)
+            assertEquals(EcgResult.SINUS_RHYTHM, lightCard.ecgResult)
         } finally {
             db.close()
         }

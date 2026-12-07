@@ -92,7 +92,7 @@ val wearModule = module {
     single { WatchDatabase.create(androidContext()) }
     single { get<WatchDatabase>().records() }
     single { get<WatchDatabase>().messages() }
-    single { WatchRecordStore(get(), androidContext().filesDir, get()) }
+    single { WatchRecordStore(get(), androidContext().filesDir, get(), db = get()) }
     single { WatchSettingsStore(androidContext()) }
     single { WatchNotifier(androidContext()) }
     single { com.heartline.wear.monitor.SleepEpochCollector() }
@@ -159,7 +159,18 @@ val wearModule = module {
                     }
                 }
             },
-            onStatus = { get<WatchLinkStore>().update(it) },
+            onStatus = {
+                get<WatchLinkStore>().update(it)
+                get<CoroutineScope>(APP_SCOPE).launch {
+                    val store = get<WatchSettingsStore>()
+                    val resend = store.reconnectActivitiesToSend()
+                    if (resend.isNotEmpty()) {
+                        get<WatchMonitorOutput>().enqueueActivities(resend)
+                    } else {
+                        store.requestActivityResend()
+                    }
+                }
+            },
             // The phone's Export logs: answer on a channel, off the listener's thread.
             onLogRequest = { request ->
                 get<CoroutineScope>(APP_SCOPE).launch(Dispatchers.IO) {
@@ -236,13 +247,15 @@ val wearModule = module {
             get(),
             get<WatchLinkStore>().latest,
             hello = {
+                val settingsStore = get<WatchSettingsStore>()
+                settingsStore.requestActivityResend()
                 Hello(
                     appVersion = BuildConfig.VERSION_NAME,
                     capabilities = (get<SensorGateway>().state.value as? GatewayState.Connected)?.trackers
                         ?.let { com.heartline.shared.sensor.MetricRequirements.supportedMetrics(it) }.orEmpty(),
                     sensorServiceVersion = (get<SensorGateway>().state.value as? GatewayState.Connected)?.serviceVersion,
                     deviceName = Build.MODEL,
-                    settings = get<WatchSettingsStore>().settings.value,
+                    settings = settingsStore.settings.value,
                     features = listOf(
                         com.heartline.shared.sync.Features.REMOTE_MEASURE,
                         com.heartline.shared.sync.Features.REMOTE_CALIBRATION,
@@ -323,7 +336,7 @@ val wearModule = module {
             SetupPermissions.required.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
         }
     }
-    viewModel { HistoryViewModel(get()) }
+    viewModel { HistoryViewModel(get(), get()) }
     viewModel {
         val ctx = androidContext()
         com.heartline.wear.ui.sleep.WatchSleepViewModel(
@@ -334,8 +347,14 @@ val wearModule = module {
     viewModel { HeartRateViewModel(get()) }
     viewModel { com.heartline.wear.ui.heart.HeartRateCheckViewModel(get(), get(), get(), coordinator = get()) }
     viewModel {
-        WatchSettingsViewModel(get(), get(), remote = get()) { changed ->
-            BackgroundMonitoring.sync(androidContext(), changed)
+        val ctx = androidContext()
+        WatchSettingsViewModel(
+            get(),
+            get(),
+            remote = get(),
+            hasBackgroundPermission = { BackgroundMonitoring.hasBackgroundPermission(ctx) },
+        ) { changed ->
+            BackgroundMonitoring.sync(ctx, changed)
             get<WatchSyncEngine>().sendSettings(changed)
         }
     }
