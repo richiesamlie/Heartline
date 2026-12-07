@@ -32,10 +32,13 @@ interface MonitorOutput {
 
     suspend fun saveIrnState(state: IrnState)
 
-    /** Recent minutes and alert times; kept in memory only unless overridden. */
-    suspend fun loadMonitorState(): MonitorState = MonitorState()
+    /** Recent minutes and alert times; kept in memory only when null. */
+    suspend fun loadMonitorState(): MonitorState? = null
 
     suspend fun saveMonitorState(state: MonitorState) {}
+
+    /** Atomically transforms persisted monitor state when supported; returns null to fall back to load/save. */
+    suspend fun updatePersistedMonitorState(transform: (MonitorState) -> MonitorState): MonitorState? = null
 
     suspend fun enqueueBatch(batch: HrBatch)
 
@@ -151,57 +154,79 @@ class HeartMonitor(
         val closing = BackgroundWindow.unpack(rawClosing.sortedBy { it.tsMs })
         val closed = MinuteAggregator.aggregate(closing, activity, steps)
         if (closed.isEmpty()) return
-        val current = loadState()
-        val prevByStart = current.minutes.associateBy { it.minuteStartMs }
-        val byStart = prevByStart.toMutableMap()
-        val touched = mutableListOf<Pair<HrMinute, HrMinute?>>()
-        closed.forEach { minute ->
-            val prev = prevByStart[minute.minuteStartMs]
-            val merged = prev?.let { MinuteAggregator.merge(it, minute) } ?: minute
-            byStart[minute.minuteStartMs] = merged
-            unsent[minute.minuteStartMs] = merged
-            touched += merged to prev
-        }
-        val newest = byStart.keys.max()
-        val kept = byStart.values.filter { newest - it.minuteStartMs <= KEEP_MS }.sortedBy { it.minuteStartMs }
-        if (closed.any { it.minuteStartMs == newest }) output.latestMinute(byStart.getValue(newest).avgBpm)
-
-        // Learn the wearer's normal from minutes within the current limits (never from an episode).
         val z = zoneId()
         val cfg = settings()
-        val today = HeartBaseline.dayOf(newest, HrContext.REST, z)
-        val beforeLimits = limitsFor(current.history, today, cfg, age(), sex())
-        // Nor from recovery: a "still" minute soon after moving or a workout is still raised.
-        val movedAt = kept.filter { it.activity == HrContext.EXERCISE || it.activity == HrContext.ACTIVE }.map { it.minuteStartMs }
-        fun recovering(m: HrMinute) = m.activity == HrContext.REST && movedAt.any { it < m.minuteStartMs && m.minuteStartMs - it <= LEARN_AFTER_MOVING_MS }
-        var history = touched.fold(current.history) { h, (merged, prev) ->
-            val prevRecorded = prev?.takeIf { it.withinLimits(beforeLimits) && !recovering(it) }
-            val nextRecorded = merged.takeIf { it.withinLimits(beforeLimits) && !recovering(it) }
-            when {
-                nextRecorded != null -> h.record(nextRecorded, z, previous = prevRecorded)
-                prevRecorded != null -> h.record(merged.copy(activity = HrContext.ACTIVE), z, previous = prevRecorded)
-                else -> h
+        val wearerAge = age()
+        val wearerSex = sex()
+        fun applyClosed(current: MonitorState): CloseResult {
+            val prevByStart = current.minutes.associateBy { it.minuteStartMs }
+            val byStart = prevByStart.toMutableMap()
+            val touched = mutableListOf<Pair<HrMinute, HrMinute?>>()
+            val mergedMinutes = mutableListOf<HrMinute>()
+            closed.forEach { minute ->
+                val prev = prevByStart[minute.minuteStartMs]
+                val merged = prev?.let { MinuteAggregator.merge(it, minute) } ?: minute
+                byStart[minute.minuteStartMs] = merged
+                mergedMinutes += merged
+                touched += merged to prev
             }
-        }
-        val now = limitsFor(history, today, cfg, age(), sex())
-        limits = now
+            val newest = byStart.keys.max()
+            val kept = byStart.values.filter { newest - it.minuteStartMs <= KEEP_MS }.sortedBy { it.minuteStartMs }
+            val latestBpm = byStart.getValue(newest).avgBpm.takeIf { closed.any { it.minuteStartMs == newest } }
 
-        val alerts = rules.evaluate(kept, cfg, now, current.lastAlerts, newId).toMutableList()
-        val local = Instant.ofEpochMilli(newest).atZone(z)
-        if (cfg.heartMonitoring &&
-            cfg.heartRateAlertsEnabled &&
-            history.lastTrendDay != today &&
-            local.hour >= TREND_HOUR &&
-            !cfg.isQuiet(local.hour * 60 + local.minute)
-        ) {
-            trendAlerts(history, today, now, current.lastAlerts, newest + MINUTE, cfg.health).let { (h, found) ->
-                history = h
-                alerts += found
+            // Learn the wearer's normal from minutes within the current limits (never from an episode).
+            val today = HeartBaseline.dayOf(newest, HrContext.REST, z)
+            val beforeLimits = limitsFor(current.history, today, cfg, wearerAge, wearerSex)
+            // Nor from recovery: a "still" minute soon after moving or a workout is still raised.
+            val movedAt = kept.filter { it.activity == HrContext.EXERCISE || it.activity == HrContext.ACTIVE }.map { it.minuteStartMs }
+            fun recovering(m: HrMinute) = m.activity == HrContext.REST && movedAt.any { it < m.minuteStartMs && m.minuteStartMs - it <= LEARN_AFTER_MOVING_MS }
+            var history = touched.fold(current.history) { h, (merged, prev) ->
+                val prevRecorded = prev?.takeIf { it.withinLimits(beforeLimits) && !recovering(it) }
+                val nextRecorded = merged.takeIf { it.withinLimits(beforeLimits) && !recovering(it) }
+                when {
+                    nextRecorded != null -> h.record(nextRecorded, z, previous = prevRecorded)
+                    prevRecorded != null -> h.record(merged.copy(activity = HrContext.ACTIVE), z, previous = prevRecorded)
+                    else -> h
+                }
             }
+            val now = limitsFor(history, today, cfg, wearerAge, wearerSex)
+            val alerts = rules.evaluate(kept, cfg, now, current.lastAlerts, newId).toMutableList()
+            val local = Instant.ofEpochMilli(newest).atZone(z)
+            if (cfg.heartMonitoring &&
+                cfg.heartRateAlertsEnabled &&
+                history.lastTrendDay != today &&
+                local.hour >= TREND_HOUR &&
+                !cfg.isQuiet(local.hour * 60 + local.minute)
+            ) {
+                trendAlerts(history, today, now, current.lastAlerts, newest + MINUTE, cfg.health).let { (h, found) ->
+                    history = h
+                    alerts += found
+                }
+            }
+            val lastAlerts = current.lastAlerts + alerts.associate { HeartRateAlertRules.key(it) to it.atMs }
+            return CloseResult(
+                next = current.copy(minutes = kept, lastAlerts = lastAlerts, history = history),
+                merged = mergedMinutes,
+                latestBpm = latestBpm,
+                limits = now,
+                alerts = alerts,
+            )
         }
-        val lastAlerts = current.lastAlerts + alerts.associate { HeartRateAlertRules.key(it) to it.atMs }
-        save(current.copy(minutes = kept, lastAlerts = lastAlerts, history = history))
-        alerts.forEach { emit(it) }
+        var applied: CloseResult? = null
+        val persisted = output.updatePersistedMonitorState { current ->
+            applyClosed(current).also { applied = it }.next
+        }
+        val result = if (persisted != null) {
+            state = persisted
+            applied!!
+        } else {
+            val current = output.loadMonitorState() ?: state ?: MonitorState()
+            applyClosed(current).also { save(it.next) }
+        }
+        result.merged.forEach { unsent[it.minuteStartMs] = it }
+        result.latestBpm?.let { output.latestMinute(it) }
+        limits = result.limits
+        result.alerts.forEach { emit(it) }
         if (unsent.size >= batchEveryMinutes) flushBatch()
     }
 
@@ -248,7 +273,13 @@ class HeartMonitor(
         unsent.clear()
     }
 
-    private suspend fun loadState(): MonitorState = state ?: output.loadMonitorState().also { state = it }
+    private class CloseResult(
+        val next: MonitorState,
+        val merged: List<HrMinute>,
+        val latestBpm: Int?,
+        val limits: HeartLimits,
+        val alerts: List<HealthAlert>,
+    )
 
     private suspend fun save(next: MonitorState) {
         state = next

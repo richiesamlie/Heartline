@@ -6,6 +6,7 @@ package com.heartline.wear.tile
 import android.content.Context
 import com.heartline.shared.bp.BpCategory
 import com.heartline.shared.model.Metric
+import com.heartline.shared.model.RecordSummary
 import com.heartline.shared.model.Severity
 import com.heartline.shared.profile.StressLevel
 import com.heartline.wear.R
@@ -16,7 +17,6 @@ import com.heartline.wear.monitor.WatchSettingsStore
 import com.heartline.wear.nav.WatchRoutes
 import com.heartline.wear.quick.WatchProfileStore
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 /** Watch routes the tiles open (MainActivity.EXTRA_ROUTE); must match the watch nav graph. */
@@ -75,7 +75,7 @@ class TileDataLoader(
         val monitor = settings.settings.value
         val showName = monitor.showNameOnWatch
         val zone = java.time.ZoneId.systemDefault()
-        val history = records.history.first()
+        val history = records.historyOnce()
         val streak = com.heartline.shared.profile.Streak.of(
             com.heartline.shared.profile.DailyGoal.byDay(history, zone),
             monitor.dailyGoal,
@@ -88,7 +88,36 @@ class TileDataLoader(
             settings.heartToday(),
             nowMs = nowMs,
             name = profiles?.profile?.value?.displayName?.takeIf { showName },
+            fahrenheit = monitor.temperatureFahrenheit,
         ) { ecg -> ecg.result?.let { context.getString(it.label) } }.copy(goal = monitor.dailyGoal, streak = streak, accent = monitor.accent)
+    }
+
+    /** Lightweight loader for heart-rate cards and complications (skips full 400-row history and streak work). */
+    suspend fun loadHeart(includeLastEcg: Boolean = true): TileData = withContext(Dispatchers.Default) {
+        val monitor = settings.settings.value
+        val ecg = if (includeLastEcg) {
+            records.latestOnce(RECENT_LIMIT).firstOrNull { it.summary is RecordSummary.Ecg }
+        } else {
+            null
+        }
+        val ecgSummary = ecg?.summary as? RecordSummary.Ecg
+        val heart = settings.heartToday()
+        val now = java.time.Instant.ofEpochMilli(now()).atZone(java.time.ZoneId.systemDefault())
+        val hours = heart?.hours.orEmpty().let { h ->
+            if (h.isEmpty()) h else h.subList((now.hour - 11).coerceAtLeast(0), now.hour + 1)
+        }
+        TileData(
+            heartRate = heart?.bpm ?: settings.latestHeartRate,
+            lastEcg = ecgSummary?.result?.let { context.getString(it.label) },
+            lastBp = null,
+            bpDaysLeft = null,
+            heartMin = heart?.min,
+            heartMax = heart?.max,
+            ecgResult = ecgSummary?.result,
+            ecgAtMs = ecg?.startedAtMs,
+            heartHours = hours,
+            accent = monitor.accent,
+        )
     }
 
     private companion object {

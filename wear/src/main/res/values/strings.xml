@@ -85,6 +85,7 @@
     <string name="alert_spo2_nights_text">Your blood oxygen in sleep has been lower than usual. This can come with an illness, high altitude or breathing problems in sleep. Talk to a doctor if it continues.</string>
     <string name="alert_temp_title">Warmer nights than usual</string>
     <string name="alert_temp_text">Your skin temperature in sleep has been about %1$s °C higher than usual for two nights. Rest, and if you feel unwell, measure your body temperature with a thermometer.</string>
+    <string name="alert_temp_text_f">Your skin temperature in sleep has been about %1$s °F higher than usual for two nights. Rest, and if you feel unwell, measure your body temperature with a thermometer.</string>
     <string name="alert_stress_title">Signs of stress for a while</string>
     <string name="alert_stress_text">For about an hour your heart rate and its variability have looked stressed. A minute of slow breathing can help.</string>
     <string name="alert_breathe">Breathe for a minute</string>
@@ -95,6 +96,7 @@
     <string name="breathe_close">Close</string>
     <string name="alert_combined_title">Warmer skin and higher sleeping heart rate</string>
     <string name="alert_combined_text">Last night your skin temperature was about %1$s °C higher than usual and your heart rate in sleep was higher too. Consider resting, drinking enough, and checking your body temperature with a thermometer if you feel unwell.</string>
+    <string name="alert_combined_text_f">Last night your skin temperature was about %1$s °F higher than usual and your heart rate in sleep was higher too. Consider resting, drinking enough, and checking your body temperature with a thermometer if you feel unwell.</string>
     <string name="alert_high_rest_normal_text">While you were resting, your heart rate stayed high for over 10 minutes: up to %1$d bpm, %2$d%% above your usual %3$d bpm.</string>
     <string name="alert_high_sleep_normal_text">While you were asleep, your heart rate stayed high for over 10 minutes: up to %1$d bpm, %2$d%% above your usual %3$d bpm.</string>
     <string name="alert_low_rest_normal_text">While you were resting, your heart rate stayed low for over 10 minutes: down to %1$d bpm, %2$d%% below your usual %3$d bpm.</string>
@@ -150,6 +152,7 @@
     <string name="quick_failed_title">Couldn\'t measure</string>
     <string name="quick_measuring_again">Measuring again. Keep your arm still</string>
     <string name="temp_ambient">Ambient %1$s °C</string>
+    <string name="temp_ambient_f">Ambient %1$s °F</string>
     <string name="body_fat">Body fat</string>
     <string name="action_continue">Continue</string>
     <string name="body_weight_title">Today\'s weight</string>
@@ -426,6 +429,8 @@
     <string name="settings_part_temp">Skin temperature</string>
     <string name="settings_part_stress">Stress</string>
     <string name="settings_setup_on_phone">Finish setting up health monitoring in Heartline on your phone</string>
+    <string name="settings_bg_permission_title">Allow background sensors</string>
+    <string name="settings_bg_permission_body">Needed for automatic checks while the screen is off</string>
     <string name="heart_part_off_title">Turn off heart notifications?</string>
     <string name="heart_part_off_text">No more notices about high or low heart rate, irregular rhythm or resting trend. All-day heart rate keeps recording.</string>
     <string name="settings_heart_monitoring_learning">Learning your normal</string>

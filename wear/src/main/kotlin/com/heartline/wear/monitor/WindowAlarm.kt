@@ -22,9 +22,12 @@ import kotlinx.coroutines.CompletableDeferred
  */
 object WindowAlarm {
     private const val TAG = "Heartline/Monitor"
+    private const val DOZE_ALARM_MIN_GAP_MS = 9 * 60_000L
     const val DEFAULT_OWNER = "default"
     const val OWNER_VITALS_RECHECK = "vitals-recheck"
     const val EXTRA_OWNER = "owner"
+    internal var elapsedRealtime: () -> Long = SystemClock::elapsedRealtime
+    private var lastIdleAlarmElapsedMs: Long = Long.MIN_VALUE / 2
 
     private class Entry(var stop: CompletableDeferred<String>? = null, var wakeLock: PowerManager.WakeLock? = null)
 
@@ -69,10 +72,20 @@ object WindowAlarm {
         entry.wakeLock = null
     }
 
-    fun schedule(context: Context, afterMs: Long, owner: String = DEFAULT_OWNER) {
+    @Synchronized
+    fun canScheduleIdleAlarm(minGapMs: Long = DOZE_ALARM_MIN_GAP_MS): Boolean =
+        elapsedRealtime() - lastIdleAlarmElapsedMs >= minGapMs
+
+    fun schedule(context: Context, afterMs: Long, owner: String = DEFAULT_OWNER, allowWhileIdle: Boolean = true) {
         val alarms = context.getSystemService(AlarmManager::class.java) ?: return
+        val triggerAt = elapsedRealtime() + afterMs
         runCatching {
-            alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + afterMs, intent(context, owner))
+            if (allowWhileIdle) {
+                alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, intent(context, owner))
+                synchronized(this) { lastIdleAlarmElapsedMs = elapsedRealtime() }
+            } else {
+                alarms.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, intent(context, owner))
+            }
         }.onFailure { HLog.w(TAG, "window alarm not set", it) }
     }
 

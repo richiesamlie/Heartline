@@ -214,18 +214,25 @@ class StandProbeWorker(context: Context, params: WorkerParameters) :
             RawCapture.end(raw, mapOf("samples" to samples.size.toDouble()))
         }
         val minutes = (startMs / 60_000 * 60_000..System.currentTimeMillis() step 60_000).mapNotNull { store.stepsAt(it) }
-        val probe = StandProbe.of(startMs, samples, minutes.takeIf { it.isNotEmpty() }?.average()?.toInt())
-        HLog.i(TAG, "stand probe from ${LogLine.at(startMs)}: ${samples.size} readings, slices ${probe.sliceMedians().joinToString { "${(it.tsMs - startMs) / 1_000} s ${it.bpm}" }}, steps/min ${probe.stepsPerMinute}")
+        val ordered = samples.sortedBy { it.tsMs }
+        val probe = StandProbe.of(startMs, ordered, minutes.takeIf { it.isNotEmpty() }?.average()?.toInt())
+        HLog.i(TAG, "stand probe from ${LogLine.at(startMs)}: ${ordered.size} readings, slices ${probe.sliceMedians().joinToString { "${(it.tsMs - startMs) / 1_000} s ${it.bpm}" }}, steps/min ${probe.stepsPerMinute}")
         if (probe.readings.isNotEmpty()) output.enqueueBatch(HrBatch(UUID.randomUUID().toString(), emptyList(), stands = listOf(probe)))
     }
 
-    /** Waits until [wallMs], woken by an alarm if the watch sleeps through the timer. */
+    /** Waits until [wallMs], sleeping directly on short waits or scheduling a wake alarm on longer waits. */
     private suspend fun waitUntil(wallMs: Long) {
         val ms = wallMs - System.currentTimeMillis()
         if (ms <= 0) return
+        if (ms <= SHORT_WAIT_MS) {
+            delay(ms)
+            return
+        }
         val woke = CompletableDeferred<String>()
+        val inDoze = applicationContext.getSystemService(PowerManager::class.java)?.isDeviceIdleMode == true
+        val useIdle = inDoze && WindowAlarm.canScheduleIdleAlarm()
         WindowAlarm.begin(woke, OWNER_WAIT)
-        WindowAlarm.schedule(applicationContext, ms, OWNER_WAIT)
+        WindowAlarm.schedule(applicationContext, ms, OWNER_WAIT, allowWhileIdle = useIdle)
         try {
             withTimeoutOrNull(ms) { woke.await() }
         } finally {
@@ -239,8 +246,6 @@ class StandProbeWorker(context: Context, params: WorkerParameters) :
         val sliceStartMs = System.currentTimeMillis() - 1_000L
         val samples = mutableListOf<HrSample>()
         val stop = CompletableDeferred<String>()
-        WindowAlarm.begin(stop, OWNER_SLICE)
-        WindowAlarm.schedule(applicationContext, StandProbePolicy.SLICE_MAX_MS, OWNER_SLICE)
         val wake = applicationContext.getSystemService(PowerManager::class.java)
             ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "heartline:stand-probe")
             ?.apply {
@@ -257,22 +262,22 @@ class StandProbeWorker(context: Context, params: WorkerParameters) :
                                 if (sample.tsMs < sliceStartMs) return@collect
                                 samples += sample
                                 val good = samples.filter { it.reliable && it.onBody }
-                                if (good.size >= MIN_SLICE_SAMPLES && good.last().tsMs - good.first().tsMs >= StandProbePolicy.SLICE_MS) stop.complete("covered")
+                                if (good.size >= MIN_SLICE_SAMPLES && good.maxOf { it.tsMs } - good.minOf { it.tsMs } >= StandProbePolicy.SLICE_MS) {
+                                    stop.complete("covered")
+                                }
                             }
                     }
                     withTimeoutOrNull(StandProbePolicy.SLICE_MAX_MS) { stop.await() }
-                    source.flush()
+                    withTimeoutOrNull(FLUSH_TIMEOUT_MS) { source.flush() }
                     // Readings sent with the flush are still being handed over.
                     delay(1_000)
                     listening.cancel()
                 }
             }
         } finally {
-            WindowAlarm.end(stop, OWNER_SLICE)
-            WindowAlarm.cancel(applicationContext, OWNER_SLICE)
             runCatching { wake?.takeIf { it.isHeld }?.release() }
         }
-        return samples
+        return samples.sortedBy { it.tsMs }
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo = foregroundInfo()
@@ -286,11 +291,12 @@ class StandProbeWorker(context: Context, params: WorkerParameters) :
     companion object {
         private const val TAG = "Heartline/Stand"
         private const val OWNER_WAIT = "stand-wait"
-        private const val OWNER_SLICE = "stand-slice"
         internal const val START_MS = "start_ms"
         const val SLICES_MS = "slices_ms"
         private const val MIN_SLICE_SAMPLES = 15
+        private const val SHORT_WAIT_MS = 30_000L
         private const val FLUSH_MS = 20_000L
+        private const val FLUSH_TIMEOUT_MS = 10_000L
         private const val SLICE_WAKE_MS = StandProbePolicy.SLICE_MAX_MS + FLUSH_MS + 10_000L
 
         /** True while a probe runs: the rhythm windows wait for the next one instead of sharing the tracker. */

@@ -14,6 +14,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
@@ -51,6 +52,18 @@ internal interface WatchRecordDao {
     @Query("SELECT * FROM records ORDER BY startedAtMs DESC LIMIT :limit")
     fun recent(limit: Int = 50): Flow<List<WatchRecordEntity>>
 
+    @Query("SELECT * FROM records ORDER BY startedAtMs DESC LIMIT :limit")
+    suspend fun latestOnce(limit: Int): List<WatchRecordEntity>
+
+    @Query("SELECT COUNT(*) FROM records WHERE delivered = 0")
+    suspend fun pendingCount(): Int
+
+    @Query("SELECT * FROM records WHERE delivered = 0 ORDER BY startedAtMs ASC LIMIT :limit")
+    suspend fun oldestPending(limit: Int): List<WatchRecordEntity>
+
+    @Query("SELECT wavePath FROM records WHERE wavePath IS NOT NULL")
+    suspend fun allWavePaths(): List<String>
+
     @Query("DELETE FROM records WHERE id = :id")
     suspend fun delete(id: String)
 
@@ -60,6 +73,12 @@ internal interface WatchRecordDao {
      */
     @Query("DELETE FROM records WHERE delivered = 1 AND id NOT IN (SELECT id FROM records ORDER BY startedAtMs DESC LIMIT :keep)")
     suspend fun prune(keep: Int = WatchRecordStore.HISTORY)
+
+    @Transaction
+    suspend fun markDeliveredAndPrune(id: String, keep: Int = WatchRecordStore.HISTORY) {
+        markDelivered(id)
+        prune(keep)
+    }
 }
 
 /** A small message (HR batch, alert) waiting for the phone's ack. */
@@ -96,6 +115,10 @@ internal interface MessageDao {
     /** Keeps the queue bounded if the phone is away for days; messages on [keepPath] (alerts) until [keepBeforeMs]. */
     @Query("DELETE FROM messages WHERE (path != :keepPath AND createdAtMs < :beforeMs) OR createdAtMs < :keepBeforeMs")
     suspend fun deleteOlderThan(beforeMs: Long, keepPath: String, keepBeforeMs: Long): Int
+
+    /** Caps non-alert messages to the newest [maxCount] rows so outbox growth stays bounded. */
+    @Query("DELETE FROM messages WHERE path != :keepPath AND id NOT IN (SELECT id FROM messages WHERE path != :keepPath ORDER BY createdAtMs DESC LIMIT :maxCount)")
+    suspend fun capCount(maxCount: Int, keepPath: String): Int
 }
 
 @Database(entities = [WatchRecordEntity::class, MessageEntity::class], version = 3, exportSchema = true)

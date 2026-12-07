@@ -156,4 +156,45 @@ class StandProbeWorkerTest {
         assertTrue(batches.isEmpty())
         assertTrue(store.standProbes.isEmpty())
     }
+
+    @Test
+    fun outOfOrderTimestampsSortCleanlyWithoutIdleAlarmsForShortSlices() = runBlocking {
+        var sliceOffset = 0L
+        val oooSource = object : HrSource {
+            override fun stream(): kotlinx.coroutines.flow.Flow<com.heartline.shared.hr.HrSample> =
+                kotlinx.coroutines.flow.flow {
+                    val sliceBase = System.currentTimeMillis() + 1_000L + sliceOffset
+                    sliceOffset += 120_000L
+                    (0 until 45).map { i ->
+                        com.heartline.shared.hr.HrSample(
+                            tsMs = sliceBase + i * 1_000L,
+                            bpm = 98 + (i % 5),
+                            ibiMs = emptyList(),
+                            onBody = true,
+                            reliable = true,
+                        )
+                    }.reversed().forEach { emit(it) }
+                }
+        }
+        stopKoin()
+        val coordinator = RemoteMeasureCoordinator({ true }, {}, CoroutineScope(Dispatchers.Unconfined))
+        startKoin {
+            modules(
+                module {
+                    single<HrSource> { oooSource }
+                    single { store }
+                    single<MonitorOutput> { output }
+                    single { WatchNotifier(context) }
+                    single { coordinator }
+                },
+            )
+        }
+
+        val alarms = shadowOf(context.getSystemService(android.app.AlarmManager::class.java))
+        assertEquals(ListenableWorker.Result.success(), worker(System.currentTimeMillis()).doWork())
+        assertTrue(alarms.scheduledAlarms.isEmpty())
+        val readings = batches.single().stands.single().readings
+        assertTrue(readings.isNotEmpty())
+        assertEquals(readings.sortedBy { it.tsMs }, readings)
+    }
 }

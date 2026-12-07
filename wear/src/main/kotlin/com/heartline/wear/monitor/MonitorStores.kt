@@ -38,6 +38,7 @@ import com.heartline.shared.sync.Protocol
 import com.heartline.wear.MainActivity
 import com.heartline.wear.R
 import com.heartline.wear.data.WatchRecordStore
+import com.heartline.wear.format.WatchRecordFormat
 import com.heartline.wear.sensor.SyncScheduler
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -161,13 +162,13 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
 
     /** Sleep, workouts and steps as the watch recognised them. */
     var activity: ActivityTimeline
-        get() = cachedActivity
+        @Synchronized get() = cachedActivity
             ?: (decodePref<ActivityTimeline>(KEY_ACTIVITY) ?: ActivityTimeline())
                 .also {
                     cachedActivity = it
                     activityMutable.value = it
                 }
-        private set(value) {
+        @Synchronized private set(value) {
             cachedActivity = value
             activityMutable.value = value
             prefs.edit().putString(KEY_ACTIVITY, Protocol.json.encodeToString(value)).apply()
@@ -175,7 +176,9 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
 
     /** Observable activity timeline for watch UI (read-only sleep card). */
     val activityFlow: StateFlow<ActivityTimeline> by lazy {
-        if (activityMutable.value == null) activityMutable.value = activity
+        synchronized(this) {
+            if (activityMutable.value == null) activityMutable.value = activity
+        }
         @Suppress("UNCHECKED_CAST")
         activityMutable as StateFlow<ActivityTimeline>
     }
@@ -195,9 +198,78 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
 
     /** Steps in a minute, or null when the watch has no step counts covering that minute yet. */
     fun stepsAt(minuteStartMs: Long): Int? {
-        val latestStepEnd = activity.steps.maxOfOrNull { it.endMs } ?: return null
+        val timeline = activity
+        val latestStepEnd = timeline.steps.maxOfOrNull { it.endMs } ?: return null
         if (minuteStartMs >= latestStepEnd) return null
-        return kotlin.math.round(activity.stepsPerMinute(minuteStartMs)).toInt()
+        return kotlin.math.round(timeline.stepsPerMinute(minuteStartMs)).toInt()
+    }
+
+    @Volatile private var activitySigLoaded = false
+    @Volatile private var cachedActivitySig: String? = null
+
+    private fun getLastSentActivitySig(): String? {
+        if (!activitySigLoaded) {
+            cachedActivitySig = prefs.getString(KEY_LAST_SENT_ACT_SIG, null)
+            activitySigLoaded = true
+        }
+        return cachedActivitySig
+    }
+
+    private fun setLastSentActivitySig(sig: String?) {
+        cachedActivitySig = sig
+        activitySigLoaded = true
+        prefs.edit().apply {
+            if (sig == null) remove(KEY_LAST_SENT_ACT_SIG) else putString(KEY_LAST_SENT_ACT_SIG, sig)
+        }.apply()
+    }
+
+    private fun activitySignature(changes: List<ActivityChange>): String {
+        if (changes.isEmpty()) return ""
+        var hash = 1_125_899_906_842_597L
+        for (c in changes) {
+            hash = hash * 31L + c.atMs
+            hash = hash * 31L + c.activity.ordinal
+        }
+        return "${changes.size}:${changes.first().atMs}:${changes.last().atMs}:$hash"
+    }
+
+    /**
+     * Returns activities to attach to an [HrBatch]: preserves explicit batches, attaches stored
+     * activities only when changed or a resend was requested, and avoids repeating the full 48h list.
+     */
+    @Synchronized
+    fun activitiesToAttach(explicit: List<ActivityChange>): List<ActivityChange> {
+        val current = activity.changes
+        if (explicit.isNotEmpty()) {
+            if (explicit == current) setLastSentActivitySig(activitySignature(explicit))
+            return explicit
+        }
+        if (current.isEmpty()) return emptyList()
+        val sig = activitySignature(current)
+        if (sig == getLastSentActivitySig()) return emptyList()
+        setLastSentActivitySig(sig)
+        return current
+    }
+
+    /** Forces the next [HrBatch] to carry stored activities (on HELLO or reconnect). */
+    @Synchronized
+    fun requestActivityResend() {
+        setLastSentActivitySig(null)
+    }
+
+    /**
+     * Returns stored activities to push right after phone reconnect (throttled to avoid flapping
+     * bursts); when throttled, the caller should call [requestActivityResend].
+     */
+    @Synchronized
+    fun reconnectActivitiesToSend(nowMs: Long = now()): List<ActivityChange> {
+        val current = activity.changes
+        if (current.isEmpty()) return emptyList()
+        val lastPush = prefs.getLong(KEY_LAST_RECONNECT_ACT_PUSH, 0L)
+        if (lastPush > 0L && nowMs - lastPush < RECONNECT_ACTIVITY_PUSH_MIN_MS) return emptyList()
+        prefs.edit().putLong(KEY_LAST_RECONNECT_ACT_PUSH, nowMs).apply()
+        setLastSentActivitySig(activitySignature(current))
+        return current
     }
 
     @Volatile private var cachedVitals: VitalsHistory? = null
@@ -341,7 +413,7 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
 
     /** When the recent stand probes started (the last two days), to ration them. */
     val standProbes: List<Long>
-        get() = prefs.getString(KEY_STAND_PROBES, null)?.split(',')?.mapNotNull { it.toLongOrNull() }.orEmpty()
+        @Synchronized get() = prefs.getString(KEY_STAND_PROBES, null)?.split(',')?.mapNotNull { it.toLongOrNull() }.orEmpty()
 
     @Synchronized
     fun recordStandProbe(atMs: Long) {
@@ -386,7 +458,10 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
         const val KEY_HR_MAX = "hr_max"
         const val KEY_HR_HOURS = "hr_hours"
         const val KEY_LAST_HEART_PUSH = "last_heart_tile_push"
+        const val KEY_LAST_SENT_ACT_SIG = "last_sent_activity_sig"
+        const val KEY_LAST_RECONNECT_ACT_PUSH = "last_reconnect_activity_push"
         const val SLEEP_GAP_MS = 20 * 60_000L
+        const val RECONNECT_ACTIVITY_PUSH_MIN_MS = 30 * 60_000L
     }
 }
 
@@ -446,8 +521,8 @@ class WatchNotifier(private val context: Context) {
         .setContentIntent(openApp())
         .build()
 
-    fun alert(alert: HealthAlert) {
-        val (title, text) = AlertText.of(alert, context::getString)
+    fun alert(alert: HealthAlert, fahrenheit: Boolean = false) {
+        val (title, text) = AlertText.of(alert, context::getString, fahrenheit = fahrenheit)
         val publicAlert = NotificationCompat.Builder(context, CHANNEL_ALERTS)
             .setSmallIcon(R.drawable.ic_heart)
             .setContentTitle(context.getString(R.string.channel_alerts))
@@ -554,11 +629,8 @@ class WatchMonitorOutput(
 
     override suspend fun enqueueBatch(batch: HrBatch) {
         batch.limits?.let { settings.limits = it }
-        val payload = if (batch.activities.isEmpty() && settings.activity.changes.isNotEmpty()) {
-            batch.copy(activities = settings.activity.changes)
-        } else {
-            batch
-        }
+        val attached = settings.activitiesToAttach(batch.activities)
+        val payload = if (attached !== batch.activities) batch.copy(activities = attached) else batch
         val epochs = if (payload.sleepEpochs.isEmpty()) drainSleepEpochs() else payload.sleepEpochs
         if (epochs.isEmpty()) {
             store.enqueueMessage(payload.id, Protocol.HR_BATCH, Protocol.json.encodeToString(payload).encodeToByteArray())
@@ -605,7 +677,10 @@ class WatchMonitorOutput(
         settings.monitorState = state
     }
 
-    override fun notify(alert: HealthAlert) = notifier.alert(alert)
+    override suspend fun updatePersistedMonitorState(transform: (MonitorState) -> MonitorState): MonitorState =
+        settings.updateMonitorState(transform)
+
+    override fun notify(alert: HealthAlert) = notifier.alert(alert, fahrenheit = settings.settings.value.temperatureFahrenheit)
 
     override fun latestMinute(bpm: Int) {
         settings.recordHeartRate(bpm)
@@ -619,11 +694,11 @@ class WatchMonitorOutput(
 
 /** Title and text of a heart alert, naming the limit, the wearer's normal and what they were doing (watch strings). */
 object AlertText {
-    fun of(alert: HealthAlert, string: (Int) -> String): Pair<String, String> {
+    fun of(alert: HealthAlert, string: (Int) -> String, fahrenheit: Boolean = false): Pair<String, String> {
         val bpm = alert.bpm
         val limit = alert.threshold
         val normal = alert.normal
-        val change = alert.value?.let { "%.1f".format(it) } ?: ""
+        val change = alert.value?.let { "%.1f".format(WatchRecordFormat.toDisplayDelta(it, fahrenheit)) } ?: ""
         return when {
             alert.vital == VitalAlert.SPO2_LOW -> string(R.string.alert_spo2_low_title) to if (bpm != null && limit != null) {
                 string(R.string.alert_spo2_low_text).format(bpm, limit)
@@ -632,8 +707,10 @@ object AlertText {
             }
             alert.vital == VitalAlert.STRESS -> string(R.string.alert_stress_title) to string(R.string.alert_stress_text)
             alert.vital == VitalAlert.SPO2_NIGHTS -> string(R.string.alert_spo2_nights_title) to string(R.string.alert_spo2_nights_text)
-            alert.vital == VitalAlert.TEMPERATURE -> string(R.string.alert_temp_title) to string(R.string.alert_temp_text).format(change)
-            alert.vital == VitalAlert.COMBINED -> string(R.string.alert_combined_title) to string(R.string.alert_combined_text).format(change)
+            alert.vital == VitalAlert.TEMPERATURE -> string(R.string.alert_temp_title) to
+                string(if (fahrenheit) R.string.alert_temp_text_f else R.string.alert_temp_text).format(change)
+            alert.vital == VitalAlert.COMBINED -> string(R.string.alert_combined_title) to
+                string(if (fahrenheit) R.string.alert_combined_text_f else R.string.alert_combined_text).format(change)
             alert.trend == HeartTrend.ELEVATED_RESTING -> string(R.string.alert_trend_title) to if (bpm != null && normal != null) {
                 string(R.string.alert_trend_text).format(bpm, normal)
             } else {

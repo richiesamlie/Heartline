@@ -64,6 +64,7 @@ data class TileData(
             nowMs: Long = System.currentTimeMillis(),
             zone: ZoneId = ZoneId.systemDefault(),
             name: String? = null,
+            fahrenheit: Boolean = false,
             ecgLabel: (RecordSummary.Ecg) -> String?,
         ): TileData {
             val now = Instant.ofEpochMilli(nowMs).atZone(zone)
@@ -77,13 +78,14 @@ data class TileData(
             val stress = recent.firstNotNullOfOrNull { it.summary as? RecordSummary.Stress }
             val temps = recent.mapNotNull { (it.summary as? RecordSummary.SkinTemperature)?.skinCelsius }
             val temperature = temps.firstOrNull()?.let { latest ->
-                TemperatureBaseline.deviation(latest, temps.drop(1))?.let { String.format(Locale.US, "%+.1f°", it) }
-                    ?: String.format(Locale.US, "%.1f°", latest)
+                TemperatureBaseline.deviation(latest, temps.drop(1))?.let {
+                    String.format(Locale.US, "%+.1f°", WatchRecordFormat.toDisplayDelta(it, fahrenheit))
+                } ?: String.format(Locale.US, "%.1f°", WatchRecordFormat.toDisplayTemp(latest, fahrenheit))
             }
             return TileData(
                 heartRate = heart?.bpm ?: heartRate,
                 lastEcg = ecg?.let { ecgLabel(it.summary as RecordSummary.Ecg) },
-                lastBp = bp?.let(WatchRecordFormat::lastValue),
+                lastBp = bp?.let { WatchRecordFormat.lastValue(it) },
                 bpDaysLeft = bpDaysLeft,
                 heartMin = heart?.min,
                 heartMax = heart?.max,

@@ -3,6 +3,7 @@
 
 package com.heartline.wear.data
 
+import androidx.room.withTransaction
 import com.heartline.logging.HLog
 import com.heartline.shared.bp.BpSessionLog
 import com.heartline.shared.model.RecordMeta
@@ -35,21 +36,37 @@ class WatchRecordStore internal constructor(
     private val root: File,
     private val messages: MessageDao? = null,
     private val now: () -> Long = System::currentTimeMillis,
+    private val db: WatchDatabase? = null,
+    private val maxPendingRecords: Int = MAX_PENDING_RECORDS,
+    private val maxPendingMessages: Int = MAX_PENDING_MESSAGES,
 ) : Outbox {
     private val delivered = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /** Emits whenever an item is acknowledged and removed from the outbox. */
     val deliveries: Flow<Unit> = delivered.asSharedFlow()
 
-    val recent: Flow<List<RecordMeta>> = dao.recent().map { list -> list.map { Protocol.json.decodeFromString<RecordMeta>(it.metaJson) } }
+    val recent: Flow<List<RecordMeta>> = dao.recent().map { list -> list.mapNotNull { decodeMeta(it.id, it.metaJson) } }
 
     /** Recent watch history entries with delivery status, for launcher history UI. */
     val historyEntries: Flow<List<WatchRecordEntry>> = dao.recent().map { list ->
-        list.map { WatchRecordEntry(Protocol.json.decodeFromString<RecordMeta>(it.metaJson), it.delivered) }
+        list.mapNotNull { entity -> decodeMeta(entity.id, entity.metaJson)?.let { WatchRecordEntry(it, entity.delivered) } }
     }
 
     /** A longer history (newest first) for streaks and the user's usual ranges. */
-    val history: Flow<List<RecordMeta>> = dao.recent(HISTORY).map { list -> list.map { Protocol.json.decodeFromString<RecordMeta>(it.metaJson) } }
+    val history: Flow<List<RecordMeta>> = dao.recent(HISTORY).map { list -> list.mapNotNull { decodeMeta(it.id, it.metaJson) } }
+
+    /** One-shot read of the latest [limit] summaries without registering a Room Flow observer. */
+    suspend fun latestOnce(limit: Int = 50): List<RecordMeta> =
+        dao.latestOnce(limit).mapNotNull { decodeMeta(it.id, it.metaJson) }
+
+    /** One-shot read of history summaries up to [HISTORY]. */
+    suspend fun historyOnce(): List<RecordMeta> = latestOnce(HISTORY)
+
+    private fun decodeMeta(id: String, json: String): RecordMeta? = runCatching {
+        Protocol.json.decodeFromString<RecordMeta>(json)
+    }.onFailure {
+        HLog.w(TAG, "skipping corrupt watch record $id", it)
+    }.getOrNull()
 
     private fun resolveUnder(subDir: String, relativeOrChild: File): File? {
         val base = File(root, subDir).canonicalFile.toPath()
@@ -84,6 +101,19 @@ class WatchRecordStore internal constructor(
             writtenFile?.let { file -> withContext(Dispatchers.IO) { file.delete() } }
             throw t
         }
+        val pending = dao.pendingCount()
+        if (pending > maxPendingRecords) {
+            val excess = dao.oldestPending(pending - maxPendingRecords)
+            excess.forEach { old ->
+                dao.delete(old.id)
+                old.wavePath?.let { wp ->
+                    withContext(Dispatchers.IO) { resolveUnder("outbox", File(root, wp))?.delete() }
+                }
+            }
+            if (excess.isNotEmpty()) {
+                HLog.w(TAG, "outbox: dropped ${excess.size} oldest pending records over cap ($maxPendingRecords)")
+            }
+        }
     }
 
     override suspend fun hasPending(): Boolean =
@@ -93,16 +123,22 @@ class WatchRecordStore internal constructor(
         File(root, SESSIONS).listFiles { f -> f.extension == "hlbp" }?.isNotEmpty() == true
     }
 
-    override suspend fun pending(): List<OutboxItem> = dao.pending().map { entity ->
+    override suspend fun pending(): List<OutboxItem> = dao.pending().mapNotNull { entity ->
+        val meta = decodeMeta(entity.id, entity.metaJson) ?: return@mapNotNull null
         val wave = entity.wavePath?.let { path ->
             withContext(Dispatchers.IO) {
-                resolveUnder("outbox", File(root, path))?.takeIf { it.exists() }?.let { WaveCodec.decode(it.readBytes()).samples }
+                resolveUnder("outbox", File(root, path))?.takeIf { it.exists() }?.let { file ->
+                    runCatching { WaveCodec.decode(file.readBytes()).samples }
+                        .onFailure { HLog.w(TAG, "skipping corrupt wave for ${entity.id}", it) }
+                        .getOrNull()
+                }
             }
         }
-        OutboxItem(Protocol.json.decodeFromString(entity.metaJson), wave)
+        OutboxItem(meta, wave)
     }
 
-    override suspend fun pendingRecords(): List<PendingRecord> = dao.pending().map { entity ->
+    override suspend fun pendingRecords(): List<PendingRecord> = dao.pending().mapNotNull { entity ->
+        val meta = decodeMeta(entity.id, entity.metaJson) ?: return@mapNotNull null
         val openWave: (suspend () -> InputStream?)? = entity.wavePath?.let { path ->
             suspend {
                 withContext(Dispatchers.IO) {
@@ -110,14 +146,16 @@ class WatchRecordStore internal constructor(
                 }
             }
         }
-        PendingRecord(Protocol.json.decodeFromString(entity.metaJson), openWave)
+        PendingRecord(meta, openWave)
     }
 
     suspend fun enqueueMessage(id: String, path: String, payload: ByteArray) {
         messages?.insert(MessageEntity(id, path, payload, now()))
         // Heart-rate batches go after 7 days; an alert the phone never got is kept for 30.
         val dropped = messages?.deleteOlderThan(now() - 7 * DAY_MS, Protocol.ALERT, now() - 30 * DAY_MS) ?: 0
-        if (dropped > 0) HLog.w("Heartline/Sync", "outbox: $dropped old messages dropped (the phone was away)")
+        if (dropped > 0) HLog.w(TAG, "outbox: $dropped old messages dropped (the phone was away)")
+        val capped = messages?.capCount(maxPendingMessages, Protocol.ALERT) ?: 0
+        if (capped > 0) HLog.w(TAG, "outbox: $capped excess pending messages dropped")
     }
 
     override suspend fun pendingMessages(): List<PendingMessage> =
@@ -168,10 +206,19 @@ class WatchRecordStore internal constructor(
     }
 
     override suspend fun markDelivered(id: String) {
-        val wavePath = dao.get(id)?.wavePath
-        messages?.delete(id)
-        dao.markDelivered(id)
-        dao.prune()
+        val wavePath: String? = if (db != null) {
+            db.withTransaction {
+                val path = dao.get(id)?.wavePath
+                messages?.delete(id)
+                dao.markDeliveredAndPrune(id)
+                path
+            }
+        } else {
+            val path = dao.get(id)?.wavePath
+            messages?.delete(id)
+            dao.markDeliveredAndPrune(id)
+            path
+        }
         withContext(Dispatchers.IO) {
             if (Protocol.isSafeId(id)) {
                 resolveUnder(SESSIONS, File(File(root, SESSIONS), "$id.hlbp"))?.delete()
@@ -179,6 +226,32 @@ class WatchRecordStore internal constructor(
             wavePath?.let { path -> resolveUnder("outbox", File(root, path))?.delete() }
         }
         delivered.tryEmit(Unit)
+    }
+
+    /** Removes stale `.tmp` files and unreferenced wave files left behind by interrupted writes/deletes. */
+    suspend fun sweepOrphans() {
+        val referencedPaths = dao.allWavePaths().mapNotNull { wp ->
+            resolveUnder("outbox", File(root, wp))?.canonicalFile?.toPath()
+        }.toSet()
+        val nowMs = now()
+        val removed = withContext(Dispatchers.IO) {
+            var count = 0
+            File(root, "outbox").takeIf { it.isDirectory }?.listFiles()?.forEach { file ->
+                val ageMs = nowMs - file.lastModified()
+                when {
+                    file.extension == "tmp" && ageMs > ORPHAN_TMP_AGE_MS -> if (file.delete()) count++
+                    file.extension == "bin" && ageMs > ORPHAN_BIN_AGE_MS && file.canonicalFile.toPath() !in referencedPaths ->
+                        if (file.delete()) count++
+                }
+            }
+            File(root, SESSIONS).takeIf { it.isDirectory }?.listFiles()?.forEach { file ->
+                if (file.extension == "tmp" && nowMs - file.lastModified() > ORPHAN_TMP_AGE_MS && file.delete()) {
+                    count++
+                }
+            }
+            count
+        }
+        if (removed > 0) HLog.i(TAG, "outbox: swept $removed orphan files")
     }
 
     suspend fun delete(id: String) {
@@ -193,6 +266,11 @@ class WatchRecordStore internal constructor(
         const val HISTORY = 400
         const val SESSIONS = "bp-sessions"
         const val MAX_SESSION_BYTES = 64L * 1024 * 1024
+        const val MAX_PENDING_RECORDS = 500
+        const val MAX_PENDING_MESSAGES = 1_000
+        private const val TAG = "Heartline/Sync"
         private const val DAY_MS = 86_400_000L
+        internal const val ORPHAN_TMP_AGE_MS = 3_600_000L
+        internal const val ORPHAN_BIN_AGE_MS = 5 * 60_000L
     }
 }

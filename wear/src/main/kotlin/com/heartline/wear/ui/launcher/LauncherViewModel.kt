@@ -92,7 +92,7 @@ class LauncherViewModel(
                 LauncherState.Ready(
                     order(MetricRequirements.supportedMetrics(gatewayState.trackers), recent, pinned, nowMs).map { metric ->
                         val last = recent.firstOrNull { it.kind.metric == metric }
-                        LauncherEntry(metric, last?.let(WatchRecordFormat::lastValue), last?.startedAtMs, last?.let(::severity), metric in pinned)
+                        LauncherEntry(metric, last?.let { WatchRecordFormat.lastValue(it, monitor.temperatureFahrenheit) }, last?.startedAtMs, last?.let(::severity), metric in pinned)
                     },
                     header(recent, profile, nowMs, z, monitor.dailyGoal),
                     sleepSummary = sleepDuration,

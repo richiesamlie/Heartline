@@ -159,4 +159,71 @@ class BackgroundHeartTest {
         heart.onIrnWindow(samples, BackgroundWindow.rhythm(samples).samples)
         assertEquals(ecgAt, out.irn.regularEcgAtMs)
     }
+
+    @Test
+    fun externalUnusualDayUpdateIsPreservedAcrossPassiveAndIrnRuns() = runBlocking {
+        val out = Recorder()
+        val zone = java.time.ZoneOffset.UTC
+        val heart = BackgroundHeart(out, zone = zone) { MonitorSettings() }
+        heart.onPassive(listOf(HrSample(60_000L, 64, emptyList()), HrSample(120_000L, 65, emptyList())))
+
+        // Simulate VitalsWorker marking that day as unusual outside HeartMonitor.
+        val unusualDay = com.heartline.shared.hr.HeartBaseline.dayOf(60_000L, HrContext.REST, zone)
+        out.state = out.state.copy(history = out.state.history.markUnusual(listOf(unusualDay)))
+        assertTrue(out.state.history.days.any { it.day == unusualDay && it.unusual })
+
+        heart.onPassive(listOf(HrSample(180_000L, 66, emptyList()), HrSample(240_000L, 67, emptyList())))
+        assertTrue(out.state.history.days.any { it.day == unusualDay && it.unusual })
+    }
+
+    @Test
+    fun atomicWatchMonitorOutputPreservesUnusualDaysAcrossIrnAndPassive() = runBlocking {
+        val persistedUpdates = mutableListOf<MonitorState>()
+        var backed = MonitorState()
+        val atomicOutput = object : MonitorOutput {
+            var irn = IrnState()
+
+            override suspend fun loadIrnState() = irn
+
+            override suspend fun saveIrnState(state: IrnState) {
+                irn = state
+            }
+
+            override suspend fun loadMonitorState() = backed
+
+            override suspend fun saveMonitorState(state: MonitorState) {
+                backed = state
+            }
+
+            override suspend fun updatePersistedMonitorState(transform: (MonitorState) -> MonitorState): MonitorState {
+                backed = transform(backed)
+                persistedUpdates += backed
+                return backed
+            }
+
+            override suspend fun enqueueBatch(batch: HrBatch) = Unit
+
+            override suspend fun enqueueAlert(alert: HealthAlert) = Unit
+
+            override fun notify(alert: HealthAlert) = Unit
+        }
+
+        val zone = java.time.ZoneOffset.UTC
+        val heart = BackgroundHeart(atomicOutput, zone = zone) { MonitorSettings() }
+        heart.onPassive(listOf(HrSample(60_000L, 64, emptyList()), HrSample(120_000L, 65, emptyList())))
+        val unusualDay = com.heartline.shared.hr.HeartBaseline.dayOf(60_000L, HrContext.REST, zone)
+        backed = backed.copy(history = backed.history.markUnusual(listOf(unusualDay)))
+        assertTrue(backed.history.days.any { it.day == unusualDay && it.unusual })
+
+        // IRN window must never mutate persisted monitor state.
+        val beforeIrnCount = persistedUpdates.size
+        val irnSamples = SyntheticHr.samples(300_000L, 75, bpm = 70.0)
+        heart.onIrnWindow(irnSamples, BackgroundWindow.rhythm(irnSamples).samples)
+        assertEquals(beforeIrnCount, persistedUpdates.size)
+        assertTrue(backed.history.days.any { it.day == unusualDay && it.unusual })
+
+        // Next passive batch reads fresh atomic state and preserves unusualDay.
+        heart.onPassive(listOf(HrSample(420_000L, 66, emptyList()), HrSample(480_000L, 67, emptyList())))
+        assertTrue(backed.history.days.any { it.day == unusualDay && it.unusual })
+    }
 }

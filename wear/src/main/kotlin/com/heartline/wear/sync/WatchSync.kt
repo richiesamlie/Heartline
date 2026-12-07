@@ -26,6 +26,8 @@ import com.heartline.wear.di.APP_SCOPE
 import com.heartline.wear.diag.RawCapture
 import com.heartline.wear.monitor.Charging
 import com.heartline.wear.monitor.PowerGuard
+import com.heartline.wear.monitor.WatchMonitorOutput
+import com.heartline.wear.monitor.WatchSettingsStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
@@ -152,6 +154,8 @@ class WatchSyncService : WearableListenerService() {
     private val store: WatchRecordStore by inject()
     private val messageQueue: SyncMessageQueue by inject()
     private val scope: CoroutineScope by inject(APP_SCOPE)
+    private val settings: WatchSettingsStore by inject()
+    private val output: WatchMonitorOutput by inject()
 
     override fun onMessageReceived(event: MessageEvent) {
         val envelope = Envelope(event.path, event.data)
@@ -179,7 +183,15 @@ class WatchSyncService : WearableListenerService() {
         HLog.i("Heartline/Sync", "capability '${capabilityInfo.name}' reachable: ${capabilityInfo.nodes.joinToString { it.id }}")
         transport.onPeerReachable()
         scope.launch {
-            runCatching { SyncWorker.enqueueAfterInbound(this@WatchSyncService, store) }.onFailure { e ->
+            runCatching {
+                val resend = settings.reconnectActivitiesToSend()
+                if (resend.isNotEmpty()) {
+                    output.enqueueActivities(resend)
+                } else {
+                    settings.requestActivityResend()
+                }
+                SyncWorker.enqueueAfterInbound(this@WatchSyncService, store)
+            }.onFailure { e ->
                 if (e is CancellationException) throw e
                 HLog.w("Heartline/Sync", "capability wakeup failed", e)
             }

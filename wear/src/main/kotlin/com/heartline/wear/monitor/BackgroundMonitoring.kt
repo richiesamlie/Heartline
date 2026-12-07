@@ -51,13 +51,17 @@ import java.time.ZoneId
 import com.heartline.shared.model.Metric
 import com.heartline.shared.sensor.PermissionPolicy
 import com.heartline.wear.sensor.HrSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -355,6 +359,9 @@ class BackgroundHeart(
 
         override suspend fun saveMonitorState(state: MonitorState) = Unit
 
+        override suspend fun updatePersistedMonitorState(transform: (MonitorState) -> MonitorState): MonitorState =
+            transform(MonitorState())
+
         override fun latestMinute(bpm: Int) = Unit
 
         override suspend fun enqueueBatch(batch: HrBatch) = output.enqueueBatch(batch.copy(limits = null))
@@ -391,30 +398,17 @@ class PassiveHeartRateService :
     private val sleepCollector: SleepEpochCollector by inject()
 
     override fun onNewDataPointsReceived(dataPoints: DataPointContainer) {
-        val boot = Instant.ofEpochMilli(System.currentTimeMillis() - SystemClock.elapsedRealtime())
+        val receivedAtMs = System.currentTimeMillis()
+        val boot = Instant.ofEpochMilli(receivedAtMs - SystemClock.elapsedRealtime())
         val steps = dataPoints.getData(DataType.STEPS).map {
             StepSpan(it.getStartInstant(boot).toEpochMilli(), it.getEndInstant(boot).toEpochMilli(), it.value)
         }
-        if (steps.isNotEmpty()) store.recordSteps(steps)
         val samples = dataPoints.getData(DataType.HEART_RATE_BPM).mapNotNull { point ->
             val bpm = sanitizePassiveBpm(point.value) ?: return@mapNotNull null
             HrSample(tsMs = point.getTimeInstant(boot).toEpochMilli(), bpm = bpm, ibiMs = emptyList(), onBody = true)
         }
-        if (samples.isNotEmpty()) {
-            val newestSampleMs = samples.maxOf { it.tsMs }
-            store.lastPassiveHeartRateMs = maxOf(store.lastPassiveHeartRateMs ?: Long.MIN_VALUE, newestSampleMs)
-        }
-        // A new process forgets the motion sensor's trigger: arm it again on every delivery.
-        StandTrigger.sync(this)
-        BackgroundMonitoring.syncSleepCollector(this, store.settings.value.normalized())
-        if (steps.isNotEmpty()) StandTrigger.onSteps(this, System.currentTimeMillis())
-        val battery = PowerGuard.batteryPercent(this)?.let { "$it%" } ?: "?"
-        HLog.i("Heartline/Monitor", "passive HR: ${samples.size} samples, steps: ${steps.sumOf { it.steps }}, battery=$battery")
-        RawCapture.values("healthServices.HEART_RATE_BPM", listOf("bpm"), samples.map { it.tsMs to floatArrayOf(it.bpm.toFloat()) })
-        if (samples.isNotEmpty()) {
-            if (sleepCollector.isCollectingWindow) sleepCollector.recordHrSamples(samples)
-            runBlocking { heart.onPassive(samples) }
-        }
+        val app = applicationContext
+        submit(app) { processDataPoints(app, steps, samples, receivedAtMs) }
     }
 
     override fun onUserActivityInfoReceived(info: UserActivityInfo) {
@@ -424,18 +418,88 @@ class PassiveHeartRateService :
             UserActivityState.USER_ACTIVITY_PASSIVE -> WatchActivity.PASSIVE
             else -> WatchActivity.UNKNOWN
         }
+        val stateChangeMs = info.stateChangeTime.toEpochMilli()
+        val app = applicationContext
+        submit(app) { processUserActivity(app, activity, stateChangeMs) }
+    }
+
+    private suspend fun processDataPoints(
+        app: Context,
+        steps: List<StepSpan>,
+        samples: List<HrSample>,
+        receivedAtMs: Long,
+    ) {
+        if (steps.isNotEmpty()) store.recordSteps(steps)
+        if (samples.isNotEmpty()) {
+            val newestSampleMs = samples.maxOf { it.tsMs }
+            store.lastPassiveHeartRateMs = maxOf(store.lastPassiveHeartRateMs ?: Long.MIN_VALUE, newestSampleMs)
+        }
+        // A new process forgets the motion sensor's trigger: arm it again on every delivery.
+        StandTrigger.sync(app)
+        BackgroundMonitoring.syncSleepCollector(app, store.settings.value.normalized())
+        if (steps.isNotEmpty()) StandTrigger.onSteps(app, receivedAtMs)
+        val battery = PowerGuard.batteryPercent(app)?.let { "$it%" } ?: "?"
+        HLog.i("Heartline/Monitor", "passive HR: ${samples.size} samples, steps: ${steps.sumOf { it.steps }}, battery=$battery")
+        RawCapture.values("healthServices.HEART_RATE_BPM", listOf("bpm"), samples.map { it.tsMs to floatArrayOf(it.bpm.toFloat()) })
+        if (samples.isNotEmpty()) {
+            if (sleepCollector.isCollectingWindow) sleepCollector.recordHrSamples(samples)
+            heart.onPassive(samples)
+        }
+    }
+
+    private suspend fun processUserActivity(app: Context, activity: WatchActivity, stateChangeMs: Long) {
         val prev = store.activity.changes.lastOrNull()?.activity
-        val battery = PowerGuard.batteryPercent(this)?.let { "$it%" } ?: "?"
-        HLog.i("Heartline/Monitor", "activity: $activity since ${LogLine.at(info.stateChangeTime.toEpochMilli())}, battery=$battery")
-        store.recordActivity(ActivityChange(info.stateChangeTime.toEpochMilli(), activity))
-        BackgroundMonitoring.syncSleepCollector(this, store.settings.value.normalized())
+        val battery = PowerGuard.batteryPercent(app)?.let { "$it%" } ?: "?"
+        HLog.i("Heartline/Monitor", "activity: $activity since ${LogLine.at(stateChangeMs)}, battery=$battery")
+        store.recordActivity(ActivityChange(stateChangeMs, activity))
+        BackgroundMonitoring.syncSleepCollector(app, store.settings.value.normalized())
         if (activity == WatchActivity.ASLEEP || prev == WatchActivity.ASLEEP) {
-            runBlocking { output.enqueueActivities(store.activity.changes) }
+            output.enqueueActivities(store.activity.changes)
         }
     }
 
     internal companion object {
         val VALID_BPM = 25..230
+        private const val PASSIVE_WAKE_MS = 30_000L
+        private val workQueue = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+        private val workScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        init {
+            workScope.launch {
+                for (task in workQueue) {
+                    runCatching { task() }.onFailure { e ->
+                        if (e is CancellationException) throw e
+                        HLog.w("Heartline/Monitor", "passive delivery work failed", e)
+                    }
+                }
+            }
+        }
+
+        internal fun submit(context: Context, block: suspend () -> Unit) {
+            val wake = context.getSystemService(PowerManager::class.java)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "heartline:passive-hr")
+                ?.apply {
+                    setReferenceCounted(false)
+                    acquire(PASSIVE_WAKE_MS)
+                }
+            val queued = workQueue.trySend {
+                try {
+                    block()
+                } finally {
+                    runCatching { wake?.takeIf { it.isHeld }?.release() }
+                }
+            }
+            if (!queued.isSuccess) {
+                runCatching { wake?.takeIf { it.isHeld }?.release() }
+            }
+        }
+
+        internal suspend fun awaitIdle() {
+            val done = CompletableDeferred<Unit>()
+            if (workQueue.trySend { done.complete(Unit) }.isSuccess) {
+                done.await()
+            }
+        }
 
         internal fun sanitizePassiveBpm(value: Double): Int? = value.toInt().takeIf { it in VALID_BPM }
     }

@@ -171,7 +171,7 @@ fun QuickFlow(
                 val previous = (s.previous as? RecordSummary.BodyComposition)?.let { BodyComposition.report(it, sex, age, s.profile?.weightKg, s.profile?.heightCm) }
                 BodyResultScreen(report, previous, onDone = done)
             } else {
-                QuickResultScreen(metric, s.summary, onDone = done)
+                QuickResultScreen(metric, s.summary, onDone = done, fahrenheit = prefs.temperatureFahrenheit)
             }
         }
         is QuickState.Failed -> when (val problem = s.problem) {

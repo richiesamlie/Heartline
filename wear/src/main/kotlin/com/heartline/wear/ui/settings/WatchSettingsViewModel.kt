@@ -13,6 +13,7 @@ import com.heartline.wear.diag.RawCapture
 import com.heartline.wear.monitor.WatchSettingsStore
 import com.heartline.wear.sensor.GatewayState
 import com.heartline.wear.sensor.SensorGateway
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import com.heartline.logging.HLog
@@ -25,9 +26,12 @@ class WatchSettingsViewModel(
     gateway: SensorGateway,
     private val settings: WatchSettingsStore,
     private val remote: RemoteOpener? = null,
+    private val hasBackgroundPermission: () -> Boolean = { true },
     private val onChanged: suspend (MonitorSettings) -> Unit = {},
 ) : ViewModel() {
-    val state: StateFlow<WatchSettingsUi> = combine(gateway.state, settings.settings) { g, s ->
+    private val permissionChecks = MutableStateFlow(0)
+
+    val state: StateFlow<WatchSettingsUi> = combine(gateway.state, settings.settings, permissionChecks) { g, s, _ ->
         val connected = g as? GatewayState.Connected
         WatchSettingsUi(
             heartMonitoring = s.heartMonitoring,
@@ -37,6 +41,7 @@ class WatchSettingsViewModel(
             tempPart = s.skinTempMonitoring,
             stressPart = s.stressMonitoring,
             setupNeeded = !s.health.answered,
+            needsBackgroundPermission = (s.passiveHeartRate || s.heartMonitoring) && !hasBackgroundPermission(),
             sensitivity = s.alertSensitivity,
             serviceVersion = connected?.serviceVersion,
             trackers = connected?.trackers?.map { it.name }?.sorted().orEmpty(),
@@ -48,6 +53,10 @@ class WatchSettingsViewModel(
             logBytes = HLog.sizeBytes() + RawCapture.sizeBytes(),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WatchSettingsUi(true, AlertSensitivity.STANDARD, null, emptyList(), BuildConfig.VERSION_NAME))
+
+    fun refreshPermission() {
+        permissionChecks.value++
+    }
 
     fun change(transform: (MonitorSettings) -> MonitorSettings) {
         val next = settings.change(transform)
