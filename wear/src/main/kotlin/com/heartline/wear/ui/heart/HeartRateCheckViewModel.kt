@@ -16,6 +16,7 @@ import com.heartline.wear.remote.RemoteMeasureCoordinator
 import com.heartline.wear.sensor.HrSource
 import com.heartline.wear.sensor.SyncScheduler
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -51,14 +52,20 @@ class HeartRateCheckViewModel(
     private val mutable = MutableStateFlow<HeartRateCheckState>(HeartRateCheckState.Idle)
     val state: StateFlow<HeartRateCheckState> = mutable.asStateFlow()
     private var job: Job? = null
+    private var activeRelease: (() -> Unit)? = null
 
-    fun start() {
+    fun start(remoteSessionId: String? = null) {
         if (job?.isActive == true) return
         val startedAt = now()
         val check = HeartRateCheck()
         mutable.value = HeartRateCheckState.Measuring(0f, (HeartRateCheck.DURATION_MS / 1000).toInt(), null, offWrist = false)
         val raw = RawCapture.begin("heart_rate_check")
-        coordinator?.recording(true)
+        coordinator?.recording(true, remoteSessionId)
+        val released = AtomicBoolean(false)
+        val release: () -> Unit = {
+            if (released.compareAndSet(false, true)) coordinator?.recording(false, remoteSessionId)
+        }
+        activeRelease = release
         job = try {
             viewModelScope.launch {
                 // The tracker may hand several readings over at once: count time by their own
@@ -103,20 +110,29 @@ class HeartRateCheckViewModel(
                     sync.schedule()
                     mutable.value = HeartRateCheckState.Done(meta.id, summary)
                 } finally {
-                    coordinator?.recording(false)
+                    release()
+                    if (activeRelease === release) activeRelease = null
                     RawCapture.end(raw, notes = mapOf("result" to mutable.value.toString()))
                 }
             }
         } catch (t: Throwable) {
-            coordinator?.recording(false)
+            release()
+            if (activeRelease === release) activeRelease = null
             RawCapture.end(raw, notes = mapOf("result" to mutable.value.toString()))
             throw t
         }
     }
 
     fun cancel() {
+        activeRelease?.invoke()
+        activeRelease = null
         job?.cancel()
         mutable.value = HeartRateCheckState.Idle
+    }
+
+    override fun onCleared() {
+        if (job?.isActive == true || activeRelease != null) cancel()
+        super.onCleared()
     }
 
     companion object {

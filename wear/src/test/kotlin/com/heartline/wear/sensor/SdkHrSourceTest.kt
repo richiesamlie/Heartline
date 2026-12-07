@@ -24,12 +24,14 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -99,6 +101,120 @@ class SdkHrSourceTest {
             assertEquals(1_000, collected.size)
             assertEquals(60, collected.first())
             assertEquals(60 + (999 % 40), collected.last())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun overlappingCollectorRecoversAfterTransientTrackerError() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val attachedListener = java.util.concurrent.atomic.AtomicReference<HealthTracker.TrackerEventListener?>(null)
+        val unsetCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val handle = object : HrTrackerHandle {
+            override fun setEventListener(listener: HealthTracker.TrackerEventListener) {
+                attachedListener.set(listener)
+            }
+
+            override fun unsetEventListener() {
+                unsetCount.incrementAndGet()
+                attachedListener.set(null)
+            }
+
+            override fun flush() = false
+        }
+        try {
+            val gateway = SdkSensorGateway(
+                context = context,
+                heartRateInUse = { false },
+                measurementsBusy = { false },
+                backgroundBusy = { false },
+                isForeground = { true },
+                connectTimeoutMs = 500L,
+                idleDisconnectDelayMs = -1L,
+                scope = scope,
+            ) { listener, _ ->
+                object : SdkServiceHandle {
+                    override fun connectService() = listener.onConnectionSuccess()
+                    override fun disconnectService() = Unit
+                    override fun supportedTrackers(): Pair<Set<TrackerKind>, String?> = setOf(TrackerKind.HEART_RATE_CONTINUOUS) to "1.4.1"
+                    override fun getTracker(type: HealthTrackerType): HealthTracker? = null
+                    override fun getPpgTracker(types: Set<PpgType>): HealthTracker? = null
+                    override fun getTrackerWithProfile(type: HealthTrackerType, profile: TrackerUserProfile): HealthTracker? = null
+                }
+            }
+            val source = SdkHrSource(gateway) { handle }
+            val colAReady = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val colBReady = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val releaseColB = kotlinx.coroutines.CompletableDeferred<Unit>()
+            var errA: Throwable? = null
+            var errB: Throwable? = null
+            val colA = launch {
+                runCatching {
+                    source.stream().collect { colAReady.complete(Unit) }
+                }.onFailure { errA = it }
+            }
+            val colB = launch {
+                runCatching {
+                    source.stream().collect {
+                        colBReady.complete(Unit)
+                        releaseColB.await()
+                    }
+                }.onFailure { errB = it }
+            }
+            withTimeout(5_000) {
+                while (attachedListener.get() == null) delay(10)
+            }
+            val firstListener = attachedListener.get()!!
+            // Wait until both overlapping collectors are actively collecting before triggering onError.
+            withTimeout(5_000) {
+                while (!colAReady.isCompleted || !colBReady.isCompleted) {
+                    firstListener.onDataReceived(
+                        listOf(
+                            DataPoint(
+                                mapOf(
+                                    ValueKey.HeartRateSet.HEART_RATE to Value(65),
+                                    ValueKey.HeartRateSet.HEART_RATE_STATUS to Value(1),
+                                ),
+                            ),
+                        ),
+                    )
+                    delay(10)
+                }
+            }
+
+            firstListener.onError(HealthTracker.TrackerError.PERMISSION_ERROR)
+            withTimeout(5_000) { colA.join() }
+            assertTrue(errA is SensorException)
+
+            // Even while Collector B is still winding down on session 1, Collector C opens a fresh session.
+            val colC = launch {
+                val sample = source.stream().first()
+                assertEquals(74, sample.bpm)
+            }
+            withTimeout(5_000) {
+                while (attachedListener.get() == null || attachedListener.get() === firstListener) delay(10)
+            }
+            val secondListener = attachedListener.get()!!
+            secondListener.onDataReceived(
+                listOf(
+                    DataPoint(
+                        mapOf(
+                            ValueKey.HeartRateSet.HEART_RATE to Value(74),
+                            ValueKey.HeartRateSet.HEART_RATE_STATUS to Value(1),
+                        ),
+                    ),
+                ),
+            )
+            withTimeout(5_000) { colC.join() }
+
+            releaseColB.complete(Unit)
+            withTimeout(5_000) { colB.join() }
+            assertTrue(errB is SensorException)
+            withTimeout(5_000) {
+                while (unsetCount.get() < 2) delay(10)
+            }
+            assertEquals(2, unsetCount.get())
         } finally {
             scope.cancel()
         }

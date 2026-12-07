@@ -205,4 +205,42 @@ class SetupGateTest {
         }
         assertEquals(GateState.Ready(offline = true), settled)
     }
+
+    @Test fun unexpectedProbeExceptionTransitionsToSensorIssueInsteadOfCrashing() = runBlocking {
+        val store = freshStore()
+        store.update(complete)
+        val (watchT, _) = InMemoryTransport.pair()
+        val checker = WatchLinkChecker(Directory(PeerProbe.NO_DEVICE), watchT, store.latest, { Hello(appVersion = "t") }, timeoutMs = 100)
+        val opener = com.heartline.wear.link.PhoneOpener(
+            RemoteOpener(context, com.heartline.datalayer.DataLayerTransport(context, Protocol.CAPABILITY_PHONE)),
+            watchT,
+        )
+        val gateway = object : com.heartline.wear.sensor.SensorGateway {
+            override val state = kotlinx.coroutines.flow.MutableStateFlow<com.heartline.wear.sensor.GatewayState>(
+                com.heartline.wear.sensor.GatewayState.Disconnected,
+            )
+
+            override fun connect() = Unit
+
+            override fun disconnect() = Unit
+
+            override fun resolve(activity: android.app.Activity) = Unit
+
+            override suspend fun probeHealth(): SensorProblem? {
+                throw IllegalStateException("unexpected sdk binder failure")
+            }
+        }
+        val vm = SetupGateViewModel(checker, store, gateway, opener) { true }
+        vm.check()
+        val settled = withTimeout(5_000) {
+            vm.state.first { it !is GateState.CheckingPhone && it !is GateState.CheckingSensors }
+        }
+        assertEquals(GateState.SensorIssue(SensorProblem.NOT_SUPPORTED), settled)
+
+        vm.recheckSensors()
+        val rechecked = withTimeout(5_000) {
+            vm.state.first { it !is GateState.CheckingPhone && it !is GateState.CheckingSensors }
+        }
+        assertEquals(GateState.SensorIssue(SensorProblem.NOT_SUPPORTED), rechecked)
+    }
 }

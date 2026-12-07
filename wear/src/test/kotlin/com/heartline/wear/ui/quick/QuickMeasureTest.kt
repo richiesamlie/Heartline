@@ -20,6 +20,7 @@ import com.heartline.wear.sensor.FakeHrSource
 import com.heartline.wear.sensor.HrSource
 import com.heartline.wear.sensor.QuickHint
 import com.heartline.wear.sensor.FakeQuickSource
+import com.heartline.wear.sensor.SensorProblem
 import com.heartline.wear.sensor.StressSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -305,5 +306,30 @@ class QuickMeasureTest {
         val missingSex = QuickMeasureViewModel(source(Metric.BODY_COMPOSITION), profiles, store, { scheduled++ }, settingsStore = settings)
         missingSex.start()
         assertEquals(QuickState.NeedsProfile, missingSex.state.value)
+    }
+
+    @Test
+    fun streamCompletingWithoutResultTransitionsToFailedLowSignal() = runBlocking {
+        val prematureClose = object : com.heartline.wear.sensor.QuickSource {
+            override val metric = Metric.SKIN_TEMPERATURE
+            override val kind = RecordKind.SKIN_TEMPERATURE
+            override val seconds = 10
+
+            override fun measure(profile: UserProfile?) = kotlinx.coroutines.flow.flow {
+                emit(com.heartline.wear.sensor.QuickEvent.Progress(0.4f))
+            }
+        }
+        val vm = QuickMeasureViewModel(prematureClose, profiles, store, { scheduled++ })
+        vm.start()
+        val failed = withTimeout(5_000) { vm.state.first { it is QuickState.Failed } } as QuickState.Failed
+        assertEquals(null, failed.problem)
+        assertEquals(QuickHint.LOW_SIGNAL, failed.hint)
+    }
+
+    @Test
+    fun onPermissionDeniedSetsFailedPermissionState() {
+        val vm = QuickMeasureViewModel(source(Metric.SPO2), profiles, store, { scheduled++ })
+        vm.onPermissionDenied()
+        assertEquals(QuickState.Failed(SensorProblem.PERMISSION, null), vm.state.value)
     }
 }

@@ -38,6 +38,7 @@ import com.heartline.shared.sync.MeasureOutcome
 import com.heartline.shared.sync.MeasureProblem
 import com.heartline.shared.sync.MeasureStage
 import com.heartline.wear.remote.RemoteMeasureReporter
+import kotlinx.coroutines.flow.collectLatest
 
 /**
  * One SpO2 / skin temperature / body composition / stress measurement. With [remote] the phone
@@ -55,25 +56,30 @@ fun QuickFlow(
     val activity = LocalActivity.current
     val haptics = LocalHapticFeedback.current
     val permissions = PermissionPolicy.permissionsFor(metric, Build.VERSION.SDK_INT).toTypedArray()
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { if (it.values.all { ok -> ok }) vm.start() }
+    fun activeRemoteSessionId(): String? = remote?.takeUnless { it.finished }?.link?.sessionId
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (it.values.all { ok -> ok }) vm.start(activeRemoteSessionId()) else vm.onPermissionDenied()
+    }
     fun start() {
         val missing = permissions.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isEmpty()) vm.start() else launcher.launch(missing.toTypedArray())
+        if (missing.isEmpty()) vm.start(activeRemoteSessionId()) else launcher.launch(missing.toTypedArray())
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         // Started from the phone, it goes on while the watch screen is off (the wrist lowered to
         // look at the phone); leaving the screen (back) still cancels it, below.
         if (remote != null) {
-            if (!remote.finished) vm.logRemoteHidden(remote.link)
-        } else if (state is QuickState.Measuring) {
+            if (activity?.isChangingConfigurations != true && !remote.finished) vm.logRemoteHidden(remote.link)
+        } else if (activity?.isChangingConfigurations != true && state is QuickState.Measuring) {
             vm.cancel()
         }
     }
     DisposableEffect(Unit) {
         onDispose {
-            vm.cancel()
-            remote?.finish(MeasureOutcome.CANCELLED, MeasureProblem.WATCH_LEFT)
+            if (activity?.isChangingConfigurations != true) {
+                vm.cancel()
+                remote?.finish(MeasureOutcome.CANCELLED, MeasureProblem.WATCH_LEFT)
+            }
         }
     }
     if (remote != null) {
@@ -83,8 +89,10 @@ fun QuickFlow(
                 onExit()
                 return@LaunchedEffect
             }
-            remote.report(MeasureStage.ACCEPTED)
-            start()
+            if (vm.state.value is QuickState.Idle) {
+                if (!remote.hasReported) remote.report(MeasureStage.ACCEPTED)
+                start()
+            }
         }
         LaunchedEffect(remote) {
             vm.remoteCancels.collect { id ->
@@ -98,7 +106,7 @@ fun QuickFlow(
         // From the view model, not the screen's state: the phone hears every step even while the
         // watch screen is off and the screen doesn't update.
         LaunchedEffect(remote) {
-            vm.state.collect { s -> when (s) {
+            vm.state.collectLatest { s -> when (s) {
                 QuickState.Idle, is QuickState.ConfirmWeight -> Unit
                 QuickState.NeedsProfile -> {
                     remote.reject(MeasureProblem.NEEDS_PROFILE)

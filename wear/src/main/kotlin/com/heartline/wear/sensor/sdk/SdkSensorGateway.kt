@@ -18,6 +18,7 @@ import com.samsung.android.service.health.tracking.data.HealthTrackerType
 import com.samsung.android.service.health.tracking.data.PpgType
 import com.samsung.android.service.health.tracking.data.TrackerUserProfile
 import com.samsung.android.service.health.tracking.data.DataPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +32,18 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+internal interface SdkTrackerHandle {
+    fun setEventListener(listener: HealthTracker.TrackerEventListener)
+    fun unsetEventListener()
+    fun flush(): Boolean
+}
+
+internal class AndroidSdkTrackerHandle(private val delegate: HealthTracker) : SdkTrackerHandle {
+    override fun setEventListener(listener: HealthTracker.TrackerEventListener) = delegate.setEventListener(listener)
+    override fun unsetEventListener() = delegate.unsetEventListener()
+    override fun flush(): Boolean = delegate.flush()
+}
 
 internal interface SdkServiceHandle {
     fun connectService()
@@ -121,41 +134,48 @@ class SdkSensorGateway internal constructor(
     private var idleDisconnectJob: Job? = null
     internal val hrMonitor = Any()
 
-    @Synchronized
     override fun connect() {
-        idleDisconnectJob?.cancel()
-        idleDisconnectJob = null
-        if (mutable.value is GatewayState.Connected || mutable.value == GatewayState.Connecting) return
-        mutable.value = GatewayState.Connecting
-        val previous = service
-        service = null
-        previous?.let { runCatching { it.disconnectService() } }
-        var handle: SdkServiceHandle? = null
+        val staleHandle = synchronized(this) {
+            idleDisconnectJob?.cancel()
+            idleDisconnectJob = null
+            if (mutable.value is GatewayState.Connected || mutable.value == GatewayState.Connecting) return
+            mutable.value = GatewayState.Connecting
+            val prev = service
+            service = null
+            prev
+        }
+        staleHandle?.let { runCatching { it.disconnectService() } }
+        var newHandle: SdkServiceHandle? = null
         val listener = object : ConnectionListener {
             override fun onConnectionSuccess() {
                 val activeHandle = synchronized(this@SdkSensorGateway) {
-                    if (service == null || service !== handle) return
-                    handle
+                    if (service == null || service !== newHandle) return
+                    newHandle
                 } ?: return
                 val info = runCatching { activeHandle.supportedTrackers() }
                     .onFailure { HLog.w(TAG, "Connected callback failed to read capabilities", it) }
                     .getOrNull()
+                var disconnectOnFailure: SdkServiceHandle? = null
                 synchronized(this@SdkSensorGateway) {
                     if (service !== activeHandle) return
                     if (info == null) {
                         service = null
                         mutable.value = GatewayState.Disconnected
-                        runCatching { activeHandle.disconnectService() }
+                        disconnectOnFailure = activeHandle
                     } else {
                         HLog.i(TAG, "Connected; service=${info.second} trackers=${info.first}")
                         mutable.value = GatewayState.Connected(info.first, info.second)
+                        scheduleIdleDisconnectLocked()
                     }
                 }
+                disconnectOnFailure?.let { runCatching { it.disconnectService() } }
             }
 
             override fun onConnectionEnded() {
                 synchronized(this@SdkSensorGateway) {
-                    if (service !== handle) return
+                    if (service !== newHandle) return
+                    idleDisconnectJob?.cancel()
+                    idleDisconnectJob = null
                     service = null
                     mutable.value = GatewayState.Disconnected
                 }
@@ -163,7 +183,9 @@ class SdkSensorGateway internal constructor(
 
             override fun onConnectionFailed(e: HealthTrackerException) {
                 synchronized(this@SdkSensorGateway) {
-                    if (service !== handle) return
+                    if (service !== newHandle) return
+                    idleDisconnectJob?.cancel()
+                    idleDisconnectJob = null
                     lastException = e
                     service = null
                     val problem = when (e.errorCode) {
@@ -176,26 +198,51 @@ class SdkSensorGateway internal constructor(
                 }
             }
         }
+        newHandle = try {
+            serviceFactory(listener, context.applicationContext)
+        } catch (e: Exception) {
+            HLog.w(TAG, "serviceFactory failed", e)
+            synchronized(this) {
+                if (mutable.value == GatewayState.Connecting && service == null) {
+                    mutable.value = GatewayState.Disconnected
+                }
+            }
+            return
+        }
+        val active = synchronized(this) {
+            if (mutable.value != GatewayState.Connecting || service != null) {
+                null
+            } else {
+                service = newHandle
+                newHandle
+            }
+        }
+        if (active == null) {
+            runCatching { newHandle.disconnectService() }
+            return
+        }
         try {
-            handle = serviceFactory(listener, context.applicationContext)
-            service = handle
-            handle.connectService()
+            active.connectService()
         } catch (e: Exception) {
             HLog.w(TAG, "connectService failed", e)
-            if (service === handle) {
-                service = null
-                mutable.value = GatewayState.Disconnected
+            synchronized(this) {
+                if (service === active) {
+                    service = null
+                    mutable.value = GatewayState.Disconnected
+                }
             }
         }
     }
 
-    @Synchronized
     override fun disconnect() {
-        idleDisconnectJob?.cancel()
-        idleDisconnectJob = null
-        val previous = service
-        service = null
-        mutable.value = GatewayState.Disconnected
+        val previous = synchronized(this) {
+            idleDisconnectJob?.cancel()
+            idleDisconnectJob = null
+            val prev = service
+            service = null
+            mutable.value = GatewayState.Disconnected
+            prev
+        }
         previous?.let { runCatching { it.disconnectService() } }
     }
 
@@ -215,13 +262,24 @@ class SdkSensorGateway internal constructor(
         return result
     }
 
-    @Synchronized
     private fun resetIfConnecting() {
-        if (mutable.value == GatewayState.Connecting) {
-            val stuck = service
+        val stuck = synchronized(this) {
+            if (mutable.value != GatewayState.Connecting) return
+            val current = service
             service = null
             mutable.value = GatewayState.Disconnected
-            stuck?.let { runCatching { it.disconnectService() } }
+            current
+        }
+        stuck?.let { runCatching { it.disconnectService() } }
+    }
+
+    @Synchronized
+    override fun onForegroundChanged(foreground: Boolean) {
+        if (foreground) {
+            idleDisconnectJob?.cancel()
+            idleDisconnectJob = null
+        } else {
+            scheduleIdleDisconnectLocked()
         }
     }
 
@@ -235,7 +293,11 @@ class SdkSensorGateway internal constructor(
     @Synchronized
     internal fun releaseLease() {
         activeLeases = (activeLeases - 1).coerceAtLeast(0)
-        if (activeLeases == 0 && !isForeground() && idleDisconnectDelayMs >= 0) {
+        scheduleIdleDisconnectLocked()
+    }
+
+    private fun scheduleIdleDisconnectLocked() {
+        if (activeLeases == 0 && !isForeground() && idleDisconnectDelayMs >= 0 && service != null) {
             idleDisconnectJob?.cancel()
             idleDisconnectJob = scope.launch {
                 delay(idleDisconnectDelayMs)
@@ -244,11 +306,17 @@ class SdkSensorGateway internal constructor(
         }
     }
 
-    @Synchronized
     private fun disconnectIfIdle() {
-        if (activeLeases == 0 && !isForeground() && mutable.value is GatewayState.Connected) {
-            disconnect()
+        val previous = synchronized(this) {
+            if (activeLeases != 0 || isForeground() || mutable.value !is GatewayState.Connected) return
+            idleDisconnectJob?.cancel()
+            idleDisconnectJob = null
+            val prev = service
+            service = null
+            mutable.value = GatewayState.Disconnected
+            prev
         }
+        previous?.let { runCatching { it.disconnectService() } }
     }
 
     override suspend fun probeHealth(): SensorProblem? {
@@ -280,7 +348,10 @@ class SdkSensorGateway internal constructor(
     }
 
     /** Listens briefly: an error means a problem; data or silence means the tracker is allowed to run. */
-    private suspend fun probe(tracker: HealthTracker, kind: TrackerKind): SensorProblem? {
+    private suspend fun probe(tracker: HealthTracker, kind: TrackerKind): SensorProblem? =
+        probeHandle(AndroidSdkTrackerHandle(tracker), kind)
+
+    internal suspend fun probeHandle(tracker: SdkTrackerHandle, kind: TrackerKind): SensorProblem? {
         acquireLease()
         return try {
             withContext(Dispatchers.Main) {
@@ -297,23 +368,44 @@ class SdkSensorGateway internal constructor(
                         outcome.complete(mapError(error))
                     }
                 }
-                if (kind == TrackerKind.HEART_RATE_CONTINUOUS) {
-                    synchronized(hrMonitor) {
-                        if (heartRateInUse()) return@withContext null
-                        tracker.setEventListener(trackerListener)
-                    }
-                } else {
-                    tracker.setEventListener(trackerListener)
-                }
+                var listenerAttached = false
                 try {
-                    withTimeoutOrNull(PROBE_TIMEOUT_MS) { outcome.await() }
-                } finally {
                     if (kind == TrackerKind.HEART_RATE_CONTINUOUS) {
                         synchronized(hrMonitor) {
-                            if (!heartRateInUse()) runCatching { tracker.unsetEventListener() }
+                            if (heartRateInUse()) return@withContext null
+                            tracker.setEventListener(trackerListener)
+                            listenerAttached = true
                         }
-                    } else if (!kind.onDemand || (!measurementsBusy() && !backgroundBusy())) {
-                        runCatching { tracker.unsetEventListener() }
+                    } else {
+                        if (backgroundBusy() || (kind.onDemand && measurementsBusy())) return@withContext null
+                        tracker.setEventListener(trackerListener)
+                        listenerAttached = true
+                    }
+                    withTimeoutOrNull(PROBE_TIMEOUT_MS) { outcome.await() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: SecurityException) {
+                    HLog.w(TAG, "probe permission error for $kind", e)
+                    SensorProblem.PERMISSION
+                } catch (e: IllegalStateException) {
+                    HLog.w(TAG, "probe service disconnected for $kind; resetting state", e)
+                    synchronized(this@SdkSensorGateway) {
+                        service = null
+                        mutable.value = GatewayState.Disconnected
+                    }
+                    SensorProblem.NOT_SUPPORTED
+                } catch (e: Exception) {
+                    HLog.w(TAG, "probe failed for $kind", e)
+                    SensorProblem.NOT_SUPPORTED
+                } finally {
+                    if (listenerAttached) {
+                        if (kind == TrackerKind.HEART_RATE_CONTINUOUS) {
+                            synchronized(hrMonitor) {
+                                if (!heartRateInUse()) runCatching { tracker.unsetEventListener() }
+                            }
+                        } else if (!backgroundBusy() && (!kind.onDemand || !measurementsBusy())) {
+                            runCatching { tracker.unsetEventListener() }
+                        }
                     }
                 }
             }

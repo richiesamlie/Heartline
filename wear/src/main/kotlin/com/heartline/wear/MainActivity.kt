@@ -13,8 +13,10 @@ import com.heartline.wear.link.AppForeground
 import com.heartline.wear.link.WatchCommandBus
 import com.heartline.wear.monitor.WatchNotifier
 import com.heartline.wear.nav.WatchRoutes
+import com.heartline.wear.sensor.SensorGateway
 import com.heartline.wear.ui.HeartlineWearApp
 import org.koin.android.ext.android.inject
+import org.koin.core.context.GlobalContext
 
 class MainActivity : ComponentActivity() {
     private val bus: WatchCommandBus by inject()
@@ -65,10 +67,12 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         AppForeground.resumed = true
         WatchNotifier.cancelOpenRequest(this)
+        GlobalContext.getOrNull()?.getOrNull<SensorGateway>()?.onForegroundChanged(true)
     }
 
     override fun onPause() {
         AppForeground.resumed = false
+        GlobalContext.getOrNull()?.getOrNull<SensorGateway>()?.onForegroundChanged(false)
         super.onPause()
     }
 

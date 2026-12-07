@@ -60,8 +60,14 @@ fun EcgFlow(
     }
 
     // On-demand trackers only run in the foreground: stop if the user leaves.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (state is EcgMeasureState.Measuring) vm.cancel() }
-    DisposableEffect(Unit) { onDispose { vm.cancel() } }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        if (activity?.isChangingConfigurations != true && state is EcgMeasureState.Measuring) vm.cancel()
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            if (activity?.isChangingConfigurations != true) vm.cancel()
+        }
+    }
 
     val measuring = state as? EcgMeasureState.Measuring
     val vibrate = rememberBuzz(buzz)

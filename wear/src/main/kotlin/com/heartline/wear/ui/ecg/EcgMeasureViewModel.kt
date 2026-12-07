@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 sealed interface EcgMeasureState {
     data object Idle : EcgMeasureState
@@ -76,10 +77,16 @@ class EcgMeasureViewModel(
     val state: StateFlow<EcgMeasureState> = mutable.asStateFlow()
     val settings: StateFlow<MonitorSettings> = settingsStore.settingsFlow()
     private var job: Job? = null
+    private var activeRelease: (() -> Unit)? = null
 
     fun start() {
         if (job?.isActive == true) return
         coordinator?.recording(true)
+        val released = AtomicBoolean(false)
+        val release: () -> Unit = {
+            if (released.compareAndSet(false, true)) coordinator?.recording(false)
+        }
+        activeRelease = release
         job = try {
             viewModelScope.launch {
                 try {
@@ -88,18 +95,27 @@ class EcgMeasureViewModel(
                         resultNote = { mutable.value.toString() },
                     )
                 } finally {
-                    coordinator?.recording(false)
+                    release()
+                    if (activeRelease === release) activeRelease = null
                 }
             }
         } catch (t: Throwable) {
-            coordinator?.recording(false)
+            release()
+            if (activeRelease === release) activeRelease = null
             throw t
         }
     }
 
     fun cancel() {
+        activeRelease?.invoke()
+        activeRelease = null
         job?.cancel()
         mutable.value = EcgMeasureState.Idle
+    }
+
+    override fun onCleared() {
+        if (job?.isActive == true || activeRelease != null) cancel()
+        super.onCleared()
     }
 
     fun reset() {

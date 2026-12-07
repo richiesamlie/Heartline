@@ -16,6 +16,7 @@ import com.samsung.android.service.health.tracking.HealthTracker
 import com.samsung.android.service.health.tracking.data.DataPoint
 import com.samsung.android.service.health.tracking.data.PpgType
 import com.samsung.android.service.health.tracking.data.ValueKey
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -53,6 +54,7 @@ class SdkPpgSource(private val gateway: SdkSensorGateway) : PpgSource {
         }
         channels = types
         HLog.i(SdkSensorGateway.TAG, "PPG channels: $types")
+        val droppedChunks = AtomicInteger(0)
         try {
             tracker.setEventListener(
                 object : HealthTracker.TrackerEventListener {
@@ -77,7 +79,7 @@ class SdkPpgSource(private val gateway: SdkSensorGateway) : PpgSource {
                         // gives no green (status -1 throughout, algorithm 6.6) tells contact by the infrared.
                         val greenOff = PpgType.IR in types && kept.all { it.greenStatus == PpgWaveChoice.STATUS_OFF }
                         val contact = if (greenOff) kept.all { it.irStatus == 0 } else kept.all { it.greenStatus == 0 }
-                        trySend(
+                        val sent = trySend(
                             PpgChunk(
                                 kept.map { it.green }.toFloatArray(),
                                 contact,
@@ -86,6 +88,10 @@ class SdkPpgSource(private val gateway: SdkSensorGateway) : PpgSource {
                                 points = raw,
                             ),
                         )
+                        if (!sent.isSuccess) {
+                            val n = droppedChunks.incrementAndGet()
+                            if (n == 1 || n % 25 == 0) HLog.w(SdkSensorGateway.TAG, "PPG dropped buffered chunk(s) (total=$n)")
+                        }
                     }
 
                     override fun onFlushCompleted() = Unit
@@ -104,6 +110,8 @@ class SdkPpgSource(private val gateway: SdkSensorGateway) : PpgSource {
         awaitClose {
             disconnectWatcher.cancel()
             runCatching { tracker.unsetEventListener() }
+            val totalDropped = droppedChunks.get()
+            if (totalDropped > 0) HLog.w(SdkSensorGateway.TAG, "PPG total dropped buffered chunk(s): $totalDropped")
             gateway.releaseLease()
         }
     }

@@ -44,6 +44,7 @@ import com.heartline.shared.sync.MeasureProblem
 import com.heartline.shared.sync.MeasureStage
 import com.heartline.wear.remote.REMOTE_RESULT_MS
 import com.heartline.wear.remote.RemoteMeasureReporter
+import kotlinx.coroutines.flow.collectLatest
 
 /**
  * Blood pressure on the watch. With [calibrationSession] the screen stays open for the whole
@@ -75,13 +76,22 @@ fun BpFlow(
     val haptics = LocalHapticFeedback.current
     val permissions = PermissionPolicy.permissionsFor(Metric.BLOOD_PRESSURE, Build.VERSION.SDK_INT).toTypedArray()
     var mode by remember { mutableStateOf(BpMode.QUICK) }
+    fun activeRemoteSessionId(): String? = remote?.takeUnless { it.finished }?.link?.sessionId
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (it.values.all { ok -> ok }) vm.start(mode, calibrationSession, remoteCapture)
+        if (it.values.all { ok -> ok }) {
+            vm.start(mode, calibrationSession, remoteCapture, activeRemoteSessionId())
+        } else {
+            vm.onPermissionDenied()
+        }
     }
     fun start(chosen: BpMode = BpMode.QUICK, captureRequest: CaptureRequest? = remoteCapture) {
         mode = chosen
         val missing = permissions.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isEmpty()) vm.start(chosen, calibrationSession, captureRequest) else launcher.launch(missing.toTypedArray())
+        if (missing.isEmpty()) {
+            vm.start(chosen, calibrationSession, captureRequest, activeRemoteSessionId())
+        } else {
+            launcher.launch(missing.toTypedArray())
+        }
     }
 
     LaunchedEffect(Unit) { if (!calibrationSession) vm.checkReady() }
@@ -96,8 +106,10 @@ fun BpFlow(
                 onExit()
                 return@LaunchedEffect
             }
-            remote.report(MeasureStage.ACCEPTED)
-            if (!calibrationSession || remoteCapture != null) start(captureRequest = remoteCapture)
+            if (vm.state.value is BpState.Idle) {
+                if (!remote.hasReported) remote.report(MeasureStage.ACCEPTED)
+                if (!calibrationSession || remoteCapture != null) start(captureRequest = remoteCapture)
+            }
         }
         LaunchedEffect(remote) {
             vm.remoteCancels.collect { id ->
@@ -111,7 +123,7 @@ fun BpFlow(
         // From the view model, not the screen's state: the phone hears every step even while the
         // watch screen is off and the screen doesn't update.
         LaunchedEffect(remote) {
-            vm.state.collect { s -> when (s) {
+            vm.state.collectLatest { s -> when (s) {
                 BpState.Idle -> Unit
                 BpState.Preparing -> remote.report(MeasureStage.PREPARING)
                 is BpState.Measuring -> remote.report(
@@ -177,15 +189,17 @@ fun BpFlow(
         // Started from the phone, it goes on while the watch screen is off (the wrist lowered to
         // look at the phone); leaving the screen (back) still cancels it, below.
         if (remote != null) {
-            if (!remote.finished) vm.logRemoteHidden(remote.link)
-        } else if (recording) {
+            if (activity?.isChangingConfigurations != true && !remote.finished) vm.logRemoteHidden(remote.link)
+        } else if (activity?.isChangingConfigurations != true && recording) {
             vm.cancel()
         }
     }
     DisposableEffect(Unit) {
         onDispose {
-            vm.cancel()
-            remote?.finish(MeasureOutcome.CANCELLED, MeasureProblem.WATCH_LEFT)
+            if (activity?.isChangingConfigurations != true) {
+                vm.cancel()
+                remote?.finish(MeasureOutcome.CANCELLED, MeasureProblem.WATCH_LEFT)
+            }
         }
     }
     val measuring = state as? BpState.Measuring
@@ -263,7 +277,15 @@ fun BpFlow(
         is BpState.CalibrationRetry -> BpCalibrationRetryScreen(s.round, onRetry = { start() })
         BpState.PoorSignal -> SensorErrorScreen(SensorProblem.OFF_BODY, onAction = { vm.reset() })
         is BpState.Failed -> SensorErrorScreen(s.problem, onAction = {
-            if (s.problem == SensorProblem.SERVICE_MISSING || s.problem == SensorProblem.SERVICE_OUTDATED) activity?.let(vm::resolveSensors) else done()
+            when {
+                s.problem == SensorProblem.SERVICE_MISSING || s.problem == SensorProblem.SERVICE_OUTDATED ->
+                    activity?.let(vm::resolveSensors)
+                s.problem == SensorProblem.PERMISSION && remote == null -> {
+                    vm.reset()
+                    start(mode)
+                }
+                else -> done()
+            }
         })
     }
 }

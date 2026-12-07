@@ -45,7 +45,14 @@ class SdkEcgSource(private val gateway: SdkSensorGateway) : EcgSource {
 
         HLog.i(EcgRawLog.TAG, "ECG tracker started")
         val missing = AtomicInteger(0)
+        val droppedChunks = AtomicInteger(0)
         val raw = EcgRawLog()
+        fun emitChunk(chunk: EcgChunk) {
+            if (!trySend(chunk).isSuccess) {
+                val n = droppedChunks.incrementAndGet()
+                if (n == 1 || n % 25 == 0) HLog.w(SdkSensorGateway.TAG, "ECG dropped buffered chunk(s) (total=$n)")
+            }
+        }
         try {
             tracker.setEventListener(
                 object : HealthTracker.TrackerEventListener {
@@ -78,9 +85,9 @@ class SdkEcgSource(private val gateway: SdkSensorGateway) : EcgSource {
                         val ppg = if (hasPpg) ppgValues else null
                         raw.batch(points, flags, values, min, max, leadOff, saturated, ppg != null)
                         if (values.isNotEmpty()) {
-                            trySend(EcgChunk(values.toFloatArray(), leadOff, points.last().timestamp, ppg, saturated))
+                            emitChunk(EcgChunk(values.toFloatArray(), leadOff, points.last().timestamp, ppg, saturated))
                         } else if (leadOff && points.isNotEmpty()) {
-                            trySend(EcgChunk(FloatArray(points.size), leadOff = true, points.last().timestamp, null, saturated))
+                            emitChunk(EcgChunk(FloatArray(points.size), leadOff = true, points.last().timestamp, null, saturated))
                         }
                     }
 
@@ -103,6 +110,8 @@ class SdkEcgSource(private val gateway: SdkSensorGateway) : EcgSource {
             runCatching { tracker.unsetEventListener() }
             val missingCount = missing.get()
             if (missingCount > 0) HLog.w(SdkSensorGateway.TAG, "ECG: $missingCount points had no ECG_MV value")
+            val totalDropped = droppedChunks.get()
+            if (totalDropped > 0) HLog.w(SdkSensorGateway.TAG, "ECG total dropped buffered chunk(s): $totalDropped")
             raw.end()
             gateway.releaseLease()
         }

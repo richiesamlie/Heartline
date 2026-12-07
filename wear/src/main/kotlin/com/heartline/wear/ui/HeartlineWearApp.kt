@@ -391,7 +391,12 @@ private fun AppNavHost(nav: NavHostController, gate: SetupGateViewModel, haptics
         composable(Routes.HEART_RATE) {
             val vm: HeartRateViewModel = koinViewModel()
             val hr by vm.state.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.RESUMED)
-            HeartRateScreen(hr.bpm, hr.onBody)
+            val err = hr.error
+            if (err != null) {
+                SensorErrorScreen(err, onAction = vm::retry)
+            } else {
+                HeartRateScreen(hr.bpm, hr.onBody)
+            }
         }
         composable(Routes.BREATHE) {
             BreathingScreen(

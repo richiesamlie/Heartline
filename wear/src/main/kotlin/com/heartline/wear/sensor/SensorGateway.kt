@@ -38,6 +38,9 @@ interface SensorGateway {
 
     fun disconnect()
 
+    /** Notifies the gateway when the watch UI enters or leaves the foreground. */
+    fun onForegroundChanged(foreground: Boolean) = Unit
+
     /** Opens the store to install/update Health Sensor Service when the failure allows it. */
     fun resolve(activity: Activity)
 

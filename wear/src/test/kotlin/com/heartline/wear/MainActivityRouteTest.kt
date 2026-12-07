@@ -9,6 +9,10 @@ import android.os.Bundle
 import com.heartline.datalayer.DeepLinks
 import com.heartline.wear.link.WatchCommandBus
 import com.heartline.wear.nav.WatchRoutes
+import com.heartline.wear.sensor.GatewayState
+import com.heartline.wear.sensor.SensorGateway
+import com.heartline.wear.sensor.SensorProblem
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -82,5 +86,33 @@ class MainActivityRouteTest {
         assertNull(bus.pending.value)
         controller.newIntent(recents)
         assertNull(bus.pending.value)
+    }
+
+    @Test fun resumeAndPauseNotifySensorGatewayForegroundState() {
+        val transitions = mutableListOf<Boolean>()
+        stopKoin()
+        startKoin {
+            modules(
+                module {
+                    single { bus }
+                    single<SensorGateway> {
+                        object : SensorGateway {
+                            override val state = MutableStateFlow<GatewayState>(GatewayState.Disconnected)
+                            override fun connect() = Unit
+                            override fun disconnect() = Unit
+                            override fun resolve(activity: android.app.Activity) = Unit
+                            override suspend fun probeHealth(): SensorProblem? = null
+                            override fun onForegroundChanged(foreground: Boolean) {
+                                transitions += foreground
+                            }
+                        }
+                    }
+                },
+            )
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java, Intent(Intent.ACTION_MAIN)).create().resume()
+        assertEquals(listOf(true), transitions)
+        controller.pause()
+        assertEquals(listOf(true, false), transitions)
     }
 }
