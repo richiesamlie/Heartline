@@ -130,7 +130,7 @@ PHONE = [
         ("tall_settings", "Settings on a tall 20:9 phone"),
         ("settings_monitoring", "Background monitoring"),
         ("settings_sharing", "Sharing"),
-        ("settings_help", "Help & diagnostics, community on Telegram and source code"),
+        ("settings_help", "Help & diagnostics and source code"),
         ("settings_updates", "Updates and beta versions"),
         ("update_downloading", "Downloading an update: it carries on after leaving the screen"),
         ("update_waiting", "Waiting for a connection to continue the download"),
@@ -145,7 +145,7 @@ PHONE = [
         ("diagnostics_question", "Asked once (stable users): keep diagnostic logs?"),
         ("dev_mode_help", "Help: turning on developer mode on the watch"),
         ("about", "About"),
-        ("about_links", "About: source code, community on Telegram, report a problem, license"),
+        ("about_links", "About: source code, report a problem, license"),
         ("legal", "Terms of Use"),
         ("launcher_icon", "App icon"),
     ]),
@@ -237,7 +237,7 @@ WEAR = [
     ("settings", "Settings", "Watch settings.", [
         ("settings", "Settings"),
         ("settings_toggles", "Settings: alerts and effects"),
-        ("settings_links", "Settings: source code and community (open on the phone)"),
+        ("settings_links", "Settings: diagnostics, version and source code (opens on the phone)"),
         ("about", "About"),
     ]),
 ]

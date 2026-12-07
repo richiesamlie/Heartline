@@ -58,7 +58,6 @@ import java.time.format.FormatStyle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.ui.platform.LocalUriHandler
 import com.heartline.shared.AppInfo
 import androidx.compose.material.icons.rounded.Info
@@ -548,13 +547,6 @@ fun SettingsScreen(
                     leading = { IconBadge(Icons.Rounded.BugReport, colors.primary) },
                     showDivider = true,
                     onClick = onDiagnostics,
-                )
-                CardRow(
-                    stringResource(R.string.about_community),
-                    subtitle = stringResource(R.string.about_community_sub),
-                    leading = { IconBadge(Icons.Rounded.Forum, colors.onSurfaceVariant) },
-                    showDivider = true,
-                    onClick = { runCatching { uri.openUri(AppInfo.COMMUNITY_URL) } },
                 )
                 CardRow(
                     stringResource(R.string.about_source_code),

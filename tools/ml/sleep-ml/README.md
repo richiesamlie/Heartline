@@ -1,13 +1,13 @@
 # tools/ml/sleep-ml: Offline v2 ML sleep pipeline & validation gate
 
-Research, dataset preparation, subject-grouped training, and [de Zambotti et al. (2019, 2024)](#validation-gate-de-zambotti-et-al-2019-2024) validation scripts for Heartline's future v2 ML sleep models.
+Research, dataset preparation, subject-grouped training, and [de Zambotti et al. (2019, 2024)](#validation-gate-de-zambotti-et-al-2019-2024) validation scripts for Heartline's Track 2 on-device ML sleep models.
 
-## Architecture (Track 2: Continuous IBI + Accelerometer)
+## Architecture (Track 2: Passive HR + 20 Hz Accelerometer)
 
-Verified open-access datasets that require **no Data Use Agreement (DUA)** provide **heart rate / beat-to-beat intervals (IBI) + 3-axis wrist accelerometry** (not raw wrist PPG). Samsung Health Sensor SDK 1.4.1 already exposes `HEART_RATE_CONTINUOUS` (HR + IBI) and `ACCELEROMETER_CONTINUOUS`, avoiding the heavy battery cost of continuous raw `PPG_CONTINUOUS` while remaining compatible with optional `papagei_s_int8.onnx` embeddings later:
+Verified open-access datasets that require **no Data Use Agreement (DUA)** provide **heart rate / beat-to-beat intervals (IBI) + 3-axis wrist accelerometry** (not raw wrist PPG). On the watch, Heartline collects low-power **Android Health Services passive HR** alongside **20 Hz hardware-batched Android accelerometer** summaries (`SleepEpochCollector`) into 30-second `SleepEpoch` frames — avoiding the heavy battery cost of continuous raw `PPG_CONTINUOUS` or continuous SDK trackers — and runs inference on the phone:
 
-1. **Free-living 24 h sleep/wake & nap refinement:** pure-Kotlin JSON GBDT exported to `shared/src/main/resources/` (matching `shared/src/main/resources/ecg/*.json`), grounded in van Hees et al. (2018) and Walch et al. (2019).
-2. **4-class sleep staging (Wake / Light / Deep / REM):** lightweight TCN / BiGRU ONNX model on the phone (alongside `EcgSecondOpinion` and `BpRefiner`), informed by Radha et al. (2019, IBI LSTM for ultradian cycles), Sridhar et al. (2020, dilated CNN on IHR), Walch et al. (2019, circadian phase feature), and Altini & Kinnunen (2021), using **per-user rolling 14–28 night median/MAD normalization** (no personal PSG labels needed).
+1. **Free-living & overnight sleep/wake shadow GBDTs:** exported to `phone/src/main/assets/sleep/overnight_motion_hr_gbdt.json` and `freeliving_motion_gbdt.json` (logged in shadow mode by `SleepMlEvaluator` for real-watch validation), grounded in van Hees et al. (2018) and Walch et al. (2019).
+2. **4-class sleep staging (Wake / Light / Deep / REM):** shipped on-device as `phone/src/main/assets/sleep/sleep_staging_tcn_bigru.onnx` (run by `OnnxSleepStager` inside `SleepMlEvaluator` alongside `EcgSecondOpinion` and `BpRefiner`), informed by Radha et al. (2019), Sridhar et al. (2020), Walch et al. (2019), and Altini & Kinnunen (2021), using **per-user rolling normalization** (no personal PSG labels needed).
 
 ## Open-access no-DUA datasets
 
@@ -46,7 +46,7 @@ Preprocess datasets, run the Track 2 sleep/wake GBDT benchmark ([results/sleep-w
 
 ## Validation gate (de Zambotti et al. 2019, 2024)
 
-No ML sleep model may ship into `shared/` or `phone/` until every criterion passes and results are saved under [`results/`](results/README.md):
+Every ML sleep model update shipped into `shared/` or `phone/` must pass all criteria below, with benchmark results recorded under [`results/`](results/README.md):
 
 1. **Strict subject-grouped CV:** zero nights from the same participant across train/validation/test folds (`assign_subject_folds`).
 2. **Epoch-by-Epoch (EBE) agreement** on held-out PSG/EEG subjects (`Sleep-Accel` + `bidsleep-dataset`): Sensitivity, Specificity, macro-F1, and Cohen's kappa (targets: sleep/wake accuracy `>= 88%` with wake specificity `> 50%`; 4-class staging `kappa >= 0.55`, clearly outperforming the non-ML baseline).

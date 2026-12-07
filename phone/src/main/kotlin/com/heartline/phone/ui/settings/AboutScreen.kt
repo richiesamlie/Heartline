@@ -11,7 +11,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Article
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.NewReleases
@@ -83,13 +82,6 @@ fun AboutScreen(
                     leading = { IconBadge(Icons.Rounded.Code, colors.primary) },
                     showDivider = true,
                     onClick = { open(AppInfo.REPO_URL) },
-                )
-                CardRow(
-                    stringResource(R.string.about_community),
-                    subtitle = AppInfo.COMMUNITY_URL.removePrefix("https://"),
-                    leading = { IconBadge(Icons.Rounded.Forum, colors.primary) },
-                    showDivider = true,
-                    onClick = { open(AppInfo.COMMUNITY_URL) },
                 )
                 CardRow(
                     stringResource(R.string.about_report_issue),

@@ -10,7 +10,7 @@ Settings, updates, what's new, diagnostics, sharing, help and about.
 | **Settings on a tall 20:9 phone** | <img src="tall_settings.png" width="240" alt=""> | — |
 | **Background monitoring** | <img src="settings_monitoring_light.png" width="240" alt=""> | <img src="settings_monitoring_dark.png" width="240" alt=""> |
 | **Sharing** | <img src="settings_sharing_light.png" width="240" alt=""> | <img src="settings_sharing_dark.png" width="240" alt=""> |
-| **Help & diagnostics, community on Telegram and source code** | <img src="settings_help_light.png" width="240" alt=""> | <img src="settings_help_dark.png" width="240" alt=""> |
+| **Help & diagnostics and source code** | <img src="settings_help_light.png" width="240" alt=""> | <img src="settings_help_dark.png" width="240" alt=""> |
 | **Updates and beta versions** | <img src="settings_updates_light.png" width="240" alt=""> | <img src="settings_updates_dark.png" width="240" alt=""> |
 | **Downloading an update: it carries on after leaving the screen** | <img src="update_downloading_light.png" width="240" alt=""> | <img src="update_downloading_dark.png" width="240" alt=""> |
 | **Waiting for a connection to continue the download** | <img src="update_waiting_light.png" width="240" alt=""> | <img src="update_waiting_dark.png" width="240" alt=""> |
@@ -25,7 +25,7 @@ Settings, updates, what's new, diagnostics, sharing, help and about.
 | **Asked once (stable users): keep diagnostic logs?** | <img src="diagnostics_question_light.png" width="240" alt=""> | <img src="diagnostics_question_dark.png" width="240" alt=""> |
 | **Help: turning on developer mode on the watch** | <img src="dev_mode_help_light.png" width="240" alt=""> | <img src="dev_mode_help_dark.png" width="240" alt=""> |
 | **About** | <img src="about_light.png" width="240" alt=""> | <img src="about_dark.png" width="240" alt=""> |
-| **About: source code, community on Telegram, report a problem, license** | <img src="about_links_light.png" width="240" alt=""> | <img src="about_links_dark.png" width="240" alt=""> |
+| **About: source code, report a problem, license** | <img src="about_links_light.png" width="240" alt=""> | <img src="about_links_dark.png" width="240" alt=""> |
 | **Terms of Use** | <img src="legal_light.png" width="240" alt=""> | <img src="legal_dark.png" width="240" alt=""> |
 | **App icon** | <img src="launcher_icon.png" width="240" alt=""> | — |
 | **Settings all day off confirm** | <img src="settings_all_day_off_confirm_light.png" width="240" alt=""> | <img src="settings_all_day_off_confirm_dark.png" width="240" alt=""> |

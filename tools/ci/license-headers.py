@@ -6,24 +6,36 @@ import pathlib
 import subprocess
 import sys
 
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 SPDX = "SPDX-License-Identifier: AGPL-3.0-or-later"
 COPYRIGHT = "Copyright (C) 2026 Selin and Heartline contributors"
 COMMENT = {".kt": "//", ".kts": "//", ".py": "#", ".sh": "#"}
 
 
 def tracked_sources():
-    out = subprocess.run(["git", "ls-files"], capture_output=True, text=True, check=True).stdout
-    return [pathlib.Path(p) for p in out.splitlines() if pathlib.Path(p).suffix in COMMENT]
+    out = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, check=True).stdout.decode("utf-8")
+    paths = []
+    for rel in out.split("\0"):
+        if not rel:
+            continue
+        p = ROOT / rel
+        if p.suffix in COMMENT and p.is_file():
+            paths.append(p)
+    return paths
 
 
 def add_header(path: pathlib.Path) -> None:
     c = COMMENT[path.suffix]
-    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    with path.open("r", encoding="utf-8", newline="") as f:
+        raw = f.read()
+    nl = "\r\n" if "\r\n" in raw else "\n"
+    lines = raw.splitlines(keepends=True)
     head = [] if not lines or not lines[0].startswith("#!") else [lines.pop(0)]
-    header = [f"{c} {SPDX}\n", f"{c} {COPYRIGHT}\n"]
+    header = [f"{c} {SPDX}{nl}", f"{c} {COPYRIGHT}{nl}"]
     if c == "//":
-        header.append("\n")
-    path.write_text("".join(head + header + lines), encoding="utf-8")
+        header.append(nl)
+    with path.open("w", encoding="utf-8", newline="") as f:
+        f.write("".join(head + header + lines))
 
 
 def main() -> int:
@@ -33,7 +45,7 @@ def main() -> int:
         if fix:
             add_header(p)
         else:
-            print(f"missing SPDX header: {p}")
+            print(f"missing SPDX header: {p.relative_to(ROOT)}")
     if missing and not fix:
         print(f"{len(missing)} file(s) without a license header; run: python3 tools/ci/license-headers.py --fix")
         return 1

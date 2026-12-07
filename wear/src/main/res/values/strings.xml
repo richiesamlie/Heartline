@@ -93,8 +93,8 @@
     <string name="breathe_done">Well done. How do you feel?</string>
     <string name="breathe_measure">Measure stress</string>
     <string name="breathe_close">Close</string>
-    <string name="alert_combined_title">Your body may be fighting something</string>
-    <string name="alert_combined_text">Last night your skin temperature was about %1$s °C higher than usual and your heart rate in sleep was raised too. Rest, drink enough, and measure your body temperature if you feel unwell.</string>
+    <string name="alert_combined_title">Warmer skin and higher sleeping heart rate</string>
+    <string name="alert_combined_text">Last night your skin temperature was about %1$s °C higher than usual and your heart rate in sleep was higher too. Consider resting, drinking enough, and checking your body temperature with a thermometer if you feel unwell.</string>
     <string name="alert_high_rest_normal_text">While you were resting, your heart rate stayed high for over 10 minutes: up to %1$d bpm, %2$d%% above your usual %3$d bpm.</string>
     <string name="alert_high_sleep_normal_text">While you were asleep, your heart rate stayed high for over 10 minutes: up to %1$d bpm, %2$d%% above your usual %3$d bpm.</string>
     <string name="alert_low_rest_normal_text">While you were resting, your heart rate stayed low for over 10 minutes: down to %1$d bpm, %2$d%% below your usual %3$d bpm.</string>
@@ -458,8 +458,6 @@
     <string name="live_pulse">%1$d bpm</string>
     <string name="source_code">Source code</string>
     <string name="source_code_sub">Free software (AGPL-3.0). Opens on your phone.</string>
-    <string name="community">Community</string>
-    <string name="community_sub">Telegram group. Opens on your phone.</string>
     <string name="diag_logs">Diagnostic logs</string>
     <string name="diag_logs_off">Off</string>
     <string name="diag_logs_on">On · %1$s kept (50 MB at most)</string>

@@ -29,6 +29,12 @@ Arrhythmia, St Petersburg INCART 12-lead Arrhythmia, Long Term AF, PTB-XL with P
 are not included. Their licenses and citation requirements are listed on each database's
 PhysioNet page.
 
+The sleep staging ONNX model (`phone/src/main/assets/sleep/sleep_staging_tcn_bigru.onnx`) and
+shadow sleep/wake GBDTs (`overnight_motion_hr_gbdt.json`, `freeliving_motion_gbdt.json`) are
+trained by `tools/ml/sleep-ml/` using open-access no-DUA datasets: MMASH 1.0.0 (ODC-By 1.0),
+Sleep-Accel 1.0.0 (ODC-By 1.0), bidsleep-dataset 1.0.1 (ODC-By 1.0), Newcastle PSG + Accel 1.0
+(CC BY 4.0), and CAPTURE-24 (CC BY 4.0). The datasets themselves are not bundled.
+
 ## Used only at build or test time (not shipped)
 
 Gradle, the Android Gradle Plugin, ktlint, Robolectric, Paparazzi, JUnit (Apache-2.0, MIT or EPL-1.0).
