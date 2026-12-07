@@ -4,6 +4,7 @@
 package com.heartline.phone.report
 
 import com.heartline.phone.SampleData
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -86,5 +87,39 @@ class ReportExportTest {
         )
         val bitmap = Bitmap.createBitmap(EcgStripLayout.PAGE_WIDTH_PT, EcgStripLayout.PAGE_HEIGHT_PT, Bitmap.Config.ARGB_8888)
         EcgReportPainter().draw(Canvas(bitmap), data)
+    }
+
+    @Test
+    fun shareIntentUsesPngMimeForImageExportsAndPdfForPdfExports() {
+        val builder = EcgReportBuilder(context)
+        val exporter = com.heartline.phone.report.EcgPdfExporter(context) { file ->
+            android.net.Uri.parse("content://${context.packageName}.reports/reports/${file.name}")
+        }
+        val reportsDir = java.io.File(context.cacheDir, "reports").apply { mkdirs() }
+        val pdf = java.io.File(reportsDir, "ecg.pdf").apply { writeBytes(byteArrayOf(0x25, 0x50, 0x44, 0x46)) }
+        val png = builder.exportImage(SampleData.ecgRecords[0].toSummary(), fileName = "ecg.png")
+        assertEquals("application/pdf", exporter.shareIntent(pdf, "ECG").type)
+        val pngIntent = exporter.shareIntent(png, "ECG")
+        assertEquals("image/png", pngIntent.type)
+        assertTrue((pngIntent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
+    }
+
+    @Test
+    fun posturalPainterReportsOmittedRowsWhenFortyRisesOverflowPage() {
+        val base = com.heartline.phone.report.PosturalReportBuilder(context, "0.1.0", java.time.ZoneOffset.UTC, java.util.Locale.US)
+            .data(SampleData.posturalReport, name = "Alex")
+        val longRows = List(45) { i ->
+            listOf("Sep ${(i % 28) + 1}", "08:${"%02d".format(i % 60)}", "62", "98", "+36", "Dizziness, palpitations", "Watch")
+        }
+        val overflowing = base.copy(rows = longRows)
+        val painter = com.heartline.phone.report.PosturalReportPainter()
+        val omitted = painter.omittedRowCount(overflowing)
+        assertTrue("expected omitted > 0 for 45 rows, was $omitted", omitted > 0)
+        val bitmap = Bitmap.createBitmap(
+            com.heartline.phone.report.PosturalReportPainter.PAGE_WIDTH,
+            com.heartline.phone.report.PosturalReportPainter.PAGE_HEIGHT,
+            Bitmap.Config.ARGB_8888,
+        )
+        painter.draw(Canvas(bitmap), overflowing)
     }
 }

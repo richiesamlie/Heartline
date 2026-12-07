@@ -81,7 +81,7 @@ abstract class HeartlineQsTile : TileService() {
                 tile.subtitle = getString(R.string.qs_tap_to_measure)
             } else {
                 val snapshot = withContext(Dispatchers.IO) {
-                    runCatching { KoinPlatform.getKoin().get<WidgetDataSource>().load() }.getOrNull() ?: WidgetSnapshot()
+                    runCatching { KoinPlatform.getKoin().get<WidgetDataSource>().loadForMetric(metric) }.getOrNull() ?: WidgetSnapshot()
                 }
                 val info = WidgetMetrics.info(this, snapshot, metric)
                 tile.subtitle = if (info.hasData) {
@@ -128,12 +128,14 @@ abstract class HeartlineQsTile : TileService() {
     @SuppressLint("StartActivityAndCollapseDeprecated")
     private fun openInApp(metric: Metric, route: String = WidgetRoutes.metric(metric)) {
         val intent = appIntent(this, route, EntrySource.QUICK_SETTINGS)
-        if (Build.VERSION.SDK_INT >= 34) {
-            startActivityAndCollapse(PendingIntent.getActivity(this, metric.ordinal, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-        } else {
-            @Suppress("DEPRECATION")
-            startActivityAndCollapse(intent)
-        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startActivityAndCollapse(PendingIntent.getActivity(this, metric.ordinal, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            } else {
+                @Suppress("DEPRECATION")
+                startActivityAndCollapse(intent)
+            }
+        }.onFailure { HLog.w(TAG, "failed to open $route from Quick Settings", it) }
     }
 
     override fun onDestroy() {

@@ -42,6 +42,12 @@ class RecordRepository internal constructor(
 
     fun observe(kind: RecordKind): Flow<List<HealthRecord>> = dao.observe(kind).map { list -> list.map { it.decode() } }
 
+    fun observeLatest(kind: RecordKind, limit: Int): Flow<List<HealthRecord>> =
+        dao.observeLatest(kind, limit).map { list -> list.map { it.decode() } }
+
+    suspend fun latest(kind: RecordKind, limit: Int): List<HealthRecord> =
+        dao.latest(kind, limit).map { it.decode() }
+
     fun observe(id: String): Flow<HealthRecord?> = dao.observeById(id).map { it?.decode() }
 
     suspend fun since(kind: RecordKind, fromMs: Long): List<HealthRecord> = dao.since(kind, fromMs).map { it.decode() }

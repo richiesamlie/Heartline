@@ -12,6 +12,7 @@ import com.heartline.phone.share.HeartRateShareSummary
 import com.heartline.phone.summary.HeartSummaries
 import com.heartline.phone.summary.PosturalBanner
 import com.heartline.phone.summary.PosturalSummaries
+import com.heartline.phone.ui.components.dayFlow
 import com.heartline.shared.hr.AlertKind
 import com.heartline.shared.hr.HeartBaseline
 import com.heartline.shared.hr.HeartLimits
@@ -24,11 +25,16 @@ import com.heartline.shared.hr.RangeBucket
 import com.heartline.shared.model.EcgResult
 import com.heartline.shared.pots.OrthostaticEventDetector
 import com.heartline.shared.profile.Sex
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -104,6 +110,7 @@ data class AlertUi(
     val otherWatchVersion: String? = null,
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class HeartRateViewModel(
     repository: HeartRepository,
     private val formatter: RecordFormatter,
@@ -115,99 +122,101 @@ class HeartRateViewModel(
     checks: Flow<List<Pair<Long, com.heartline.shared.model.RecordSummary.HeartRate>>> = flowOf(emptyList()),
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val locale: Locale = Locale.getDefault(),
-    today: LocalDate = LocalDate.now(zone),
+    today: LocalDate? = null,
     private val now: () -> Long = System::currentTimeMillis,
+    computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
-    private val dayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
-    private val weekStart = today.minusDays(6).atStartOfDay(zone).toInstant().toEpochMilli()
-    private val monthStart = today.minusDays(29).atStartOfDay(zone).toInstant().toEpochMilli()
-    private val dayEnd = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    val state: StateFlow<HeartRateUi> = dayFlow(today, now) { zone }.flatMapLatest { currentToday ->
+        val dayStart = currentToday.atStartOfDay(zone).toInstant().toEpochMilli()
+        val weekStart = currentToday.minusDays(6).atStartOfDay(zone).toInstant().toEpochMilli()
+        val monthStart = currentToday.minusDays(29).atStartOfDay(zone).toInstant().toEpochMilli()
+        val dayEnd = currentToday.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val todayKey = currentToday.toEpochDay()
 
-    private val todayKey = today.toEpochDay()
+        val base = combine(
+            repository.minutes(monthStart, dayEnd),
+            repository.alerts,
+            profile,
+            settings,
+            watchLimits,
+        ) { month, alerts, (years, sex), monitor, sent ->
+            val week = month.filter { it.minuteStartMs >= weekStart }
+            val todays = week.filter { it.minuteStartMs >= dayStart }
+            val latest = week.lastOrNull()
+            val days = (0..6).map { currentToday.minusDays(6L - it) }
+            val monthDays = (0..29).map { currentToday.minusDays(29L - it) }
+            fun daily(startDay: LocalDate, list: List<HrMinute>) = HrBuckets.of(
+                list.map { m ->
+                    val dayIndex = java.time.temporal.ChronoUnit.DAYS.between(
+                        startDay,
+                        Instant.ofEpochMilli(m.minuteStartMs).atZone(zone).toLocalDate(),
+                    ).toInt()
+                    HrBuckets.Slot(dayIndex, m.minBpm, m.maxBpm, m.avgBpm)
+                },
+                1,
+            )
+            val dateFormat = java.time.format.DateTimeFormatter.ofPattern("EEE d MMM", locale)
+            fun dayBuckets(list: List<HrMinute>) = HrBuckets.of(
+                list.map {
+                    val local = Instant.ofEpochMilli(it.minuteStartMs).atZone(zone)
+                    HrBuckets.Slot(local.hour * 60 + local.minute, it.minBpm, it.maxBpm, it.avgBpm)
+                },
+                30,
+            )
+            fun dayRange(day: LocalDate) = day.atStartOfDay(zone).toInstant().toEpochMilli() until day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            // The watch's own limits when it sent them; otherwise the same calculation on this phone's data.
+            val history = HeartSummaries.history(month, zone)
+            val limits = sent ?: if (month.isEmpty()) null else HeartBaseline.limits(history, todayKey, monitor.alertSensitivity, years, sex, monitor.health)
+            val maxHr = limits?.exerciseMax ?: 190
+            val sleep = HeartSummaries.sleep(todays)
+            // Zones start from the resting rate (the lowest you settle to awake, as the weekly chart),
+            // not from the usual awake-and-still rate the limits use: that put zone 1 at 136 bpm.
+            val zoneRest = HeartSummaries.resting(week) ?: limits?.takeIf { it.restConfidence >= HeartBaseline.PERSONAL_FROM }?.restNormal
+            val zoneBounds = if (limits != null && zoneRest != null) HeartBaseline.zones(maxHr, zoneRest) else emptyList()
+            val zoneMinutes = if (zoneBounds.isNotEmpty()) HeartSummaries.zones(todays, zoneBounds) else emptyList()
+            val exercise = todays.filter { it.activity == HrContext.EXERCISE }
+            HeartRateUi(
+                latestBpm = latest?.avgBpm,
+                latestTime = latest?.let { "${formatter.date(it.minuteStartMs)} ${formatter.time(it.minuteStartMs)}" },
+                restingBpm = HeartSummaries.resting(todays),
+                minBpm = todays.minOfOrNull { it.minBpm },
+                maxBpm = todays.maxOfOrNull { it.maxBpm },
+                day = dayBuckets(todays),
+                week = daily(days.first(), week),
+                month = daily(monthDays.first(), month),
+                weekDates = days.map { it.format(dateFormat) },
+                monthDates = monthDays.map { it.format(dateFormat) },
+                hrvTodayMs = HeartSummaries.hrv(todays),
+                hrvWeek = days.map { day -> HeartSummaries.hrv(week.filter { it.minuteStartMs in dayRange(day) })?.toFloat() },
+                weekLabels = days.map { it.dayOfWeek.getDisplayName(TextStyle.NARROW, locale) },
+                unreadAlerts = alerts.count { !it.read },
+                sleepAvgBpm = sleep?.first,
+                sleepMinBpm = sleep?.second,
+                exerciseMinutes = exercise.size,
+                exercisePeakBpm = exercise.maxOfOrNull { it.maxBpm },
+                maxHr = maxHr,
+                zoneBounds = zoneBounds,
+                zoneMinutes = zoneMinutes,
+                limits = limits,
+                nights = (0 until 28).map { i -> HeartSummaries.night(history, todayKey - 27 + i)?.toFloat() },
+                restingWeek = days.map { day -> HeartSummaries.resting(week.filter { it.minuteStartMs in dayRange(day) })?.toFloat() },
+                dayByActivity = todays.groupBy { it.activity }.mapValues { (_, list) -> dayBuckets(list) },
+            )
+        }
 
-    private val base = combine(
-        repository.minutes(monthStart, dayEnd),
-        repository.alerts,
-        profile,
-        settings,
-        watchLimits,
-    ) { month, alerts, (years, sex), monitor, sent ->
-        val week = month.filter { it.minuteStartMs >= weekStart }
-        val todays = week.filter { it.minuteStartMs >= dayStart }
-        val latest = week.lastOrNull()
-        val days = (0..6).map { today.minusDays(6L - it) }
-        val monthDays = (0..29).map { today.minusDays(29L - it) }
-        fun daily(startDay: LocalDate, list: List<HrMinute>) = HrBuckets.of(
-            list.map { m ->
-                val dayIndex = java.time.temporal.ChronoUnit.DAYS.between(
-                    startDay,
-                    Instant.ofEpochMilli(m.minuteStartMs).atZone(zone).toLocalDate(),
-                ).toInt()
-                HrBuckets.Slot(dayIndex, m.minBpm, m.maxBpm, m.avgBpm)
-            },
-            1,
-        )
-        val dateFormat = java.time.format.DateTimeFormatter.ofPattern("EEE d MMM", locale)
-        fun dayBuckets(list: List<HrMinute>) = HrBuckets.of(
-            list.map {
-                val local = Instant.ofEpochMilli(it.minuteStartMs).atZone(zone)
-                HrBuckets.Slot(local.hour * 60 + local.minute, it.minBpm, it.maxBpm, it.avgBpm)
-            },
-            30,
-        )
-        fun dayRange(day: LocalDate) = day.atStartOfDay(zone).toInstant().toEpochMilli() until day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        // The watch's own limits when it sent them; otherwise the same calculation on this phone's data.
-        val history = HeartSummaries.history(month, zone)
-        val limits = sent ?: if (month.isEmpty()) null else HeartBaseline.limits(history, todayKey, monitor.alertSensitivity, years, sex, monitor.health)
-        val maxHr = limits?.exerciseMax ?: 190
-        val sleep = HeartSummaries.sleep(todays)
-        // Zones start from the resting rate (the lowest you settle to awake, as the weekly chart),
-        // not from the usual awake-and-still rate the limits use: that put zone 1 at 136 bpm.
-        val zoneRest = HeartSummaries.resting(week) ?: limits?.takeIf { it.restConfidence >= HeartBaseline.PERSONAL_FROM }?.restNormal
-        val zoneBounds = if (limits != null && zoneRest != null) HeartBaseline.zones(maxHr, zoneRest) else emptyList()
-        val zoneMinutes = if (zoneBounds.isNotEmpty()) HeartSummaries.zones(todays, zoneBounds) else emptyList()
-        val exercise = todays.filter { it.activity == HrContext.EXERCISE }
-        HeartRateUi(
-            latestBpm = latest?.avgBpm,
-            latestTime = latest?.let { "${formatter.date(it.minuteStartMs)} ${formatter.time(it.minuteStartMs)}" },
-            restingBpm = HeartSummaries.resting(todays),
-            minBpm = todays.minOfOrNull { it.minBpm },
-            maxBpm = todays.maxOfOrNull { it.maxBpm },
-            day = dayBuckets(todays),
-            week = daily(days.first(), week),
-            month = daily(monthDays.first(), month),
-            weekDates = days.map { it.format(dateFormat) },
-            monthDates = monthDays.map { it.format(dateFormat) },
-            hrvTodayMs = HeartSummaries.hrv(todays),
-            hrvWeek = days.map { day -> HeartSummaries.hrv(week.filter { it.minuteStartMs in dayRange(day) })?.toFloat() },
-            weekLabels = days.map { it.dayOfWeek.getDisplayName(TextStyle.NARROW, locale) },
-            unreadAlerts = alerts.count { !it.read },
-            sleepAvgBpm = sleep?.first,
-            sleepMinBpm = sleep?.second,
-            exerciseMinutes = exercise.size,
-            exercisePeakBpm = exercise.maxOfOrNull { it.maxBpm },
-            maxHr = maxHr,
-            zoneBounds = zoneBounds,
-            zoneMinutes = zoneMinutes,
-            limits = limits,
-            nights = (0 until 28).map { i -> HeartSummaries.night(history, todayKey - 27 + i)?.toFloat() },
-            restingWeek = days.map { day -> HeartSummaries.resting(week.filter { it.minuteStartMs in dayRange(day) })?.toFloat() },
-            dayByActivity = todays.groupBy { it.activity }.mapValues { (_, list) -> dayBuckets(list) },
-        )
-    }
+        /** Rises after getting up over the last two weeks, and whether a notice came: the report's link. */
+        val postural = combine(repository.posturalSince(dayEnd - 15 * 86_400_000L), repository.alerts, profile, settings) { (minutes, probes), alerts, (years, _), monitor ->
+            val nowMs = now()
+            if (!monitor.posturalRiseActive) return@combine null
+            val events = PosturalSummaries.events(minutes, probes, nowMs, OrthostaticEventDetector.minRiseFor(years))
+            PosturalSummaries.banner(events, PosturalSummaries.lastNotice(alerts), nowMs, zone)
+        }
 
-    /** Rises after getting up over the last two weeks, and whether a notice came: the report's link. */
-    private val postural = combine(repository.posturalSince(dayEnd - 15 * 86_400_000L), repository.alerts, profile, settings) { (minutes, probes), alerts, (years, _), monitor ->
-        val nowMs = now()
-        if (!monitor.posturalRiseActive) return@combine null
-        val events = PosturalSummaries.events(minutes, probes, nowMs, OrthostaticEventDetector.minRiseFor(years))
-        PosturalSummaries.banner(events, PosturalSummaries.lastNotice(alerts), nowMs, zone)
-    }
-
-    val state: StateFlow<HeartRateUi> = combine(base, checks, postural) { ui, list, banner ->
-        val last = list.firstOrNull()
-        ui.copy(lastCheck = last?.second, lastCheckTime = last?.let { "${formatter.date(it.first)} ${formatter.time(it.first)}" }, postural = banner)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HeartRateUi())
+        combine(base, checks, postural) { ui, list, banner ->
+            val last = list.firstOrNull()
+            ui.copy(lastCheck = last?.second, lastCheckTime = last?.let { "${formatter.date(it.first)} ${formatter.time(it.first)}" }, postural = banner)
+        }
+    }.flowOn(computeDispatcher).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HeartRateUi())
 }
 
 class AlertsViewModel(

@@ -16,6 +16,12 @@ internal interface RecordDao {
     @Query("SELECT * FROM records WHERE kind = :kind ORDER BY startedAtMs DESC")
     fun observe(kind: RecordKind): Flow<List<RecordEntity>>
 
+    @Query("SELECT * FROM records WHERE kind = :kind ORDER BY startedAtMs DESC LIMIT :limit")
+    fun observeLatest(kind: RecordKind, limit: Int): Flow<List<RecordEntity>>
+
+    @Query("SELECT * FROM records WHERE kind = :kind ORDER BY startedAtMs DESC LIMIT :limit")
+    suspend fun latest(kind: RecordKind, limit: Int): List<RecordEntity>
+
     @Query("SELECT * FROM records WHERE kind = :kind AND startedAtMs >= :fromMs ORDER BY startedAtMs DESC")
     suspend fun since(kind: RecordKind, fromMs: Long): List<RecordEntity>
 

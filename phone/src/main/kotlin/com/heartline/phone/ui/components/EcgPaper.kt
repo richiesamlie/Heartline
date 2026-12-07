@@ -37,6 +37,7 @@ fun EcgStrip(
     contentDescription: String? = null,
     noisySeconds: List<Int> = emptyList(),
 ) {
+    if (sampleRateHz <= 0 || samples.isEmpty()) return
     val colors = HeartlineTheme.colors
     val widthMm = samples.size.toFloat() / sampleRateHz * MM_PER_SECOND
     Canvas(modifier.width(mmSize * widthMm).height(mmSize * heightMm).describe(contentDescription)) {
@@ -88,7 +89,7 @@ fun MiniWave(samples: FloatArray, color: Color, modifier: Modifier = Modifier, s
         val range = (max - min).coerceAtLeast(0.1f)
         val path = Path()
         decimated.forEachIndexed { i, v ->
-            val x = i * size.width / (decimated.size - 1)
+            val x = if (decimated.size == 1) size.width / 2f else i * size.width / (decimated.size - 1)
             val y = size.height - (v - min) / range * size.height
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }

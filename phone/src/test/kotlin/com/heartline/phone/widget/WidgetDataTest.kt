@@ -3,7 +3,10 @@
 
 package com.heartline.phone.widget
 
+import com.heartline.phone.data.BackgroundLatest
 import com.heartline.phone.data.HealthRecord
+import com.heartline.shared.hr.HrContext
+import com.heartline.shared.stress.StressSample
 import com.heartline.phone.format.RecordFormatter
 import com.heartline.phone.widget.WidgetSnapshot
 import com.heartline.phone.widget.WidgetSnapshots
@@ -76,5 +79,28 @@ class WidgetDataTest {
         val hr = WidgetSnapshots.build(emptyMap(), minutes, null, formatter, day + 15 * 3_600_000, zone).heartRate!!
         // Now = 14:45 → slot 29; the window is slots 18..29 (09:00–15:00).
         assertEquals(listOf(2, 11), hr.recent(29).map { it.index })
+    }
+
+    @Test
+    fun newerBackgroundStressAppearsOnSnapshotAndManualWinsWhenNewer() {
+        val manualTs = day + 10 * 3_600_000
+        val manual = mapOf(RecordKind.STRESS to listOf(record(RecordKind.STRESS, manualTs, RecordSummary.Stress(42, 35.0))))
+        val newerBg = BackgroundLatest(stress = StressSample(tsMs = manualTs + 60_000L, rmssdMs = 22.4, bpm = 74, score = 68, context = HrContext.REST))
+        val bgWins = WidgetSnapshots.build(manual, emptyList(), null, formatter, day + 15 * 3_600_000, zone, newerBg)
+        assertEquals(68, bgWins.stress!!.score)
+        assertEquals(22, bgWins.stress.hrvMs)
+
+        val olderBg = BackgroundLatest(stress = StressSample(tsMs = manualTs - 60_000L, rmssdMs = 15.0, bpm = 82, score = 81, context = HrContext.REST))
+        val manualWins = WidgetSnapshots.build(manual, emptyList(), null, formatter, day + 15 * 3_600_000, zone, olderBg)
+        assertEquals(42, manualWins.stress!!.score)
+        assertEquals(35, manualWins.stress.hrvMs)
+    }
+
+    @Test
+    fun chartScalePreserves1xAndCapsHighDensityBitmapsUnderPixelBudget() {
+        assertEquals(1f, chartScale(1f, 160f, 56f), 1e-4f)
+        val highScale = chartScale(4f, 340f, 200f)
+        val pixelArea = (340f * highScale) * (200f * highScale)
+        assertEquals(MAX_CHART_PIXELS, pixelArea, 10f)
     }
 }

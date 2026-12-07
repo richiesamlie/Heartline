@@ -3,8 +3,10 @@
 
 package com.heartline.phone.report
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -175,6 +177,7 @@ class EcgReportPainter(private val regular: Typeface = Typeface.DEFAULT, private
     }
 
     private fun drawStrip(canvas: Canvas, strip: EcgStripLayout.Strip, data: EcgReportData) {
+        if (data.sampleRateHz <= 0) return
         val mm1 = mm(1.0).toFloat()
         val l = strip.left.toFloat()
         val t = strip.top.toFloat()
@@ -290,7 +293,10 @@ class EcgReportPainter(private val regular: Typeface = Typeface.DEFAULT, private
 }
 
 /** Writes the report to a PDF in the cache and builds a share intent via FileProvider. */
-class EcgPdfExporter(private val context: Context) {
+class EcgPdfExporter(
+    private val context: Context,
+    private val uriFor: (File) -> Uri = { file -> FileProvider.getUriForFile(context, "${context.packageName}.reports", file) },
+) {
     private fun painter() = EcgReportPainter(
         ResourcesCompat.getFont(context, R.font.inter_regular) ?: Typeface.DEFAULT,
         ResourcesCompat.getFont(context, R.font.inter_semibold) ?: Typeface.DEFAULT_BOLD,
@@ -335,11 +341,13 @@ class EcgPdfExporter(private val context: Context) {
     }
 
     fun shareIntent(file: File, subject: String): Intent {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.reports", file)
+        val uri = uriFor(file)
+        val mime = if (file.extension.equals("png", ignoreCase = true)) "image/png" else "application/pdf"
         return Intent(Intent.ACTION_SEND)
-            .setType("application/pdf")
+            .setType(mime)
             .putExtra(Intent.EXTRA_STREAM, uri)
             .putExtra(Intent.EXTRA_SUBJECT, subject)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .apply { clipData = ClipData.newRawUri(file.name, uri) }
     }
 }

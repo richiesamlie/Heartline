@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -124,10 +125,13 @@ fun HomeScreen(
                         Spacer(Modifier.height(4.dp))
                         SmallCaption(stringResource(R.string.ecg_bpm_value, it))
                     }
-                    latest.samples?.let { samples ->
+                    latest.samples?.takeIf { it.isNotEmpty() && latest.sampleRateHz > 0 }?.let { samples ->
+                        val preview = remember(samples, latest.sampleRateHz) {
+                            samples.copyOfRange(0, minOf(samples.size, latest.sampleRateHz * 5))
+                        }
                         Spacer(Modifier.height(12.dp))
                         MiniWave(
-                            samples.copyOfRange(0, minOf(samples.size, latest.sampleRateHz * 5)),
+                            preview,
                             HeartlineTheme.colors.ecg,
                             Modifier.fillMaxWidth().height(44.dp),
                         )

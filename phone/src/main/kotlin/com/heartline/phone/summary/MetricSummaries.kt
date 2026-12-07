@@ -180,7 +180,22 @@ object BackgroundStress {
         val scored = samples.filter { it.score != null }
         if (scored.isEmpty() && limits == null) return null
         fun dateOf(ms: Long) = Instant.ofEpochMilli(ms).atZone(zone)
-        val todays = scored.filter { dateOf(it.tsMs).toLocalDate() == today }
+        fun dedupeDay(list: List<StressSample>): List<StressSample> {
+            val byBucket = linkedMapOf<Int, StressSample>()
+            for (s in list) {
+                val t = dateOf(s.tsMs)
+                val bucket = t.hour * 4 + t.minute / 15
+                val prev = byBucket[bucket]
+                val sScore = s.score!!
+                val pScore = prev?.score ?: -1
+                if (prev == null || sScore > pScore || (sScore == pScore && s.tsMs > prev.tsMs)) {
+                    byBucket[bucket] = s
+                }
+            }
+            return byBucket.values.toList()
+        }
+        val scoredByDay = scored.groupBy { dateOf(it.tsMs).toLocalDate() }.mapValues { (_, list) -> dedupeDay(list) }
+        val todays = scoredByDay[today].orEmpty()
         val slots = arrayOfNulls<Int>(SLOTS)
         val slotDetails = mutableMapOf<Int, StressSlotUi>()
         todays.forEach { s ->
@@ -188,25 +203,23 @@ object BackgroundStress {
             val slot = (t.hour - FIRST_SLOT_HOUR) * 4 + t.minute / 15
             if (slot in 0 until SLOTS) {
                 val score = s.score!!
-                if (score >= (slots[slot] ?: -1)) {
-                    slots[slot] = score
-                    slotDetails[slot] = StressSlotUi(
-                        slot = slot,
-                        time = "%02d:%02d".format(FIRST_SLOT_HOUR + slot / 4, (slot % 4) * 15),
-                        score = score,
-                        rmssdMs = s.rmssdMs.roundToInt(),
-                        bpm = s.bpm,
-                    )
-                }
+                slots[slot] = score
+                slotDetails[slot] = StressSlotUi(
+                    slot = slot,
+                    time = "%02d:%02d".format(FIRST_SLOT_HOUR + slot / 4, (slot % 4) * 15),
+                    score = score,
+                    rmssdMs = s.rmssdMs.roundToInt(),
+                    bpm = s.bpm,
+                )
             }
         }
         val week = (6 downTo 0).map { back ->
-            scored.filter { dateOf(it.tsMs).toLocalDate() == today.minusDays(back.toLong()) }
-                .takeIf { it.isNotEmpty() }?.map { it.score!! }?.average()?.roundToInt()
+            scoredByDay[today.minusDays(back.toLong())]
+                ?.takeIf { it.isNotEmpty() }?.map { it.score!! }?.average()?.roundToInt()
         }
         val weekBars = (6 downTo 0).mapNotNull { back ->
             val d = today.minusDays(back.toLong())
-            val dayScored = scored.filter { dateOf(it.tsMs).toLocalDate() == d }
+            val dayScored = scoredByDay[d].orEmpty()
             if (dayScored.isEmpty()) return@mapNotNull null
             val dayMs = d.atStartOfDay(zone).toInstant().toEpochMilli()
             StressWeekBarUi(
@@ -232,7 +245,7 @@ object BackgroundStress {
             today = slots.toList(),
             todayAverage = todays.takeIf { it.isNotEmpty() }?.map { it.score!! }?.average()?.roundToInt(),
             highMinutes = todays.count { StressIndex.level(it.score!!) == StressLevel.HIGH } * 15,
-            latest = scored.lastOrNull()?.let { formatter.time(it.tsMs) to it.score!! },
+            latest = scored.maxByOrNull { it.tsMs }?.let { formatter.time(it.tsMs) to it.score!! },
             usualNightRmssd = limits?.usualNightRmssd?.roundToInt(),
             lastNightRmssd = limits?.lastNightRmssd?.roundToInt(),
             week = week,

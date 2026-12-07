@@ -89,10 +89,13 @@ fun EcgHomeScreen(
                             modifier = Modifier.padding(start = 20.dp),
                         )
                     }
-                    latest.samples?.let { samples ->
+                    latest.samples?.takeIf { it.isNotEmpty() && latest.sampleRateHz > 0 }?.let { samples ->
+                        val preview = remember(samples, latest.sampleRateHz) {
+                            samples.copyOfRange(0, minOf(samples.size, latest.sampleRateHz * 6))
+                        }
                         Spacer(Modifier.height(16.dp))
                         MiniWave(
-                            samples.copyOfRange(0, minOf(samples.size, latest.sampleRateHz * 6)),
+                            preview,
                             HeartlineTheme.colors.ecg,
                             Modifier.fillMaxWidth().height(56.dp),
                         )
@@ -334,11 +337,12 @@ fun EcgStripCard(samples: FloatArray, sampleRateHz: Int, modifier: Modifier = Mo
                 .clip(RoundedCornerShape(12.dp))
                 .horizontalScroll(rememberScrollState()),
         ) {
+            val durationSec = if (sampleRateHz > 0) samples.size / sampleRateHz else 0
             EcgStrip(
                 samples,
                 sampleRateHz,
                 mmSize = 3.4.dp,
-                contentDescription = stringResource(R.string.a11y_ecg_strip, samples.size / sampleRateHz),
+                contentDescription = stringResource(R.string.a11y_ecg_strip, durationSec),
                 noisySeconds = noisySeconds,
             )
         }

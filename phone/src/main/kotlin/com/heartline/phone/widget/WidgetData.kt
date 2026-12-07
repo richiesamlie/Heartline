@@ -26,6 +26,7 @@ import com.heartline.shared.profile.StressLevel
 import kotlinx.coroutines.flow.first
 import java.time.Instant
 import java.time.ZoneId
+import kotlin.math.roundToInt
 
 /** Everything the home-screen widgets show, built once per update from the app's own data. */
 data class WidgetSnapshot(
@@ -120,9 +121,16 @@ object WidgetSnapshots {
             val s = r.summary as RecordSummary.BloodPressure
             WidgetSnapshot.Bp(s.systolic, s.diastolic, BpCategory.of(s.systolic, s.diastolic), at(r.startedAtMs))
         }
-        val stress = records[RecordKind.STRESS].orEmpty().firstOrNull()?.let { r ->
-            val s = r.summary as RecordSummary.Stress
-            WidgetSnapshot.Stress(s.score, StressIndex.level(s.score), s.rmssdMs?.toInt(), at(r.startedAtMs))
+        val manualStress = records[RecordKind.STRESS].orEmpty().firstOrNull()
+        val bgStress = background.stress?.takeIf { it.score != null && it.tsMs > (manualStress?.startedAtMs ?: Long.MIN_VALUE) }
+        val stress = if (bgStress != null) {
+            val score = bgStress.score!!
+            WidgetSnapshot.Stress(score, StressIndex.level(score), bgStress.rmssdMs.takeIf { it > 0.0 }?.roundToInt(), at(bgStress.tsMs))
+        } else {
+            manualStress?.let { r ->
+                val s = r.summary as RecordSummary.Stress
+                WidgetSnapshot.Stress(s.score, StressIndex.level(s.score), s.rmssdMs?.toInt(), at(r.startedAtMs))
+            }
         }
         fun trend(kind: RecordKind, value: (RecordSummary) -> Float?) =
             records[kind].orEmpty().take(HISTORY).mapNotNull { value(it.summary) }.reversed()
@@ -182,7 +190,7 @@ class WidgetDataSource(
             RecordKind.STRESS,
         )
         return WidgetSnapshots.build(
-            kinds.associateWith { records.observe(it).first() },
+            kinds.associateWith { records.latest(it, WIDGET_HISTORY_LIMIT) },
             heart.minutes(start, end).first(),
             bp.calibration.first(),
             formatter(),
@@ -190,6 +198,60 @@ class WidgetDataSource(
             zone(),
             heart.backgroundLatest.first(),
         ).copy(name = widgetName())
+    }
+
+    /** Lightweight single-metric load for Quick Settings tiles without querying every table. */
+    suspend fun loadForMetric(metric: Metric): WidgetSnapshot {
+        val nowMs = now()
+        val currentZone = zone()
+        return when (metric) {
+            Metric.HEART_RATE -> {
+                val today = Instant.ofEpochMilli(nowMs).atZone(currentZone).toLocalDate()
+                val start = today.atStartOfDay(currentZone).toInstant().toEpochMilli()
+                val end = today.plusDays(1).atStartOfDay(currentZone).toInstant().toEpochMilli()
+                WidgetSnapshots.build(emptyMap(), heart.minutes(start, end).first(), null, formatter(), nowMs, currentZone)
+            }
+            Metric.ECG -> WidgetSnapshots.build(
+                mapOf(RecordKind.ECG to records.latest(RecordKind.ECG, 1)),
+                emptyList(),
+                null,
+                formatter(),
+                nowMs,
+                currentZone,
+            )
+            Metric.BLOOD_PRESSURE -> WidgetSnapshots.build(
+                mapOf(RecordKind.BLOOD_PRESSURE to records.latest(RecordKind.BLOOD_PRESSURE, 1)),
+                emptyList(),
+                bp.calibration.first(),
+                formatter(),
+                nowMs,
+                currentZone,
+            )
+            Metric.BODY_COMPOSITION -> WidgetSnapshots.build(
+                mapOf(RecordKind.BODY_COMPOSITION to records.latest(RecordKind.BODY_COMPOSITION, 1)),
+                emptyList(),
+                null,
+                formatter(),
+                nowMs,
+                currentZone,
+            )
+            Metric.SPO2, Metric.SKIN_TEMPERATURE, Metric.STRESS -> {
+                val kind = RecordKind.entries.first { it.metric == metric }
+                WidgetSnapshots.build(
+                    mapOf(kind to records.latest(kind, WIDGET_HISTORY_LIMIT)),
+                    emptyList(),
+                    null,
+                    formatter(),
+                    nowMs,
+                    currentZone,
+                    heart.backgroundLatest.first(),
+                )
+            }
+        }
+    }
+
+    private companion object {
+        const val WIDGET_HISTORY_LIMIT = 8
     }
 
     /** The user's name, only when they chose to show it on widgets. */

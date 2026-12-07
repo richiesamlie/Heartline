@@ -273,6 +273,7 @@
     <string name="postural_report_patient">%1$s · %2$s</string>
     <string name="postural_report_period">%1$s – %2$s</string>
     <string name="postural_report_summary_rows">汇总</string>
+    <string name="postural_report_more_rows">另有 %1$d 次升高未显示</string>
     <string name="postural_report_table_symptoms">感受</string>
     <string name="postural_report_table_source">测量方式</string>
     <string name="postural_report_source_probe">手表，起身后</string>
@@ -745,6 +746,7 @@
     <string name="share_with">分享给 %1$s</string>
     <string name="share_include_name">包含我的名字</string>
     <string name="share_saved">已保存</string>
+    <string name="share_failed">无法准备文件</string>
     <string name="ai_consent_title">将健康数据分享给 %1$s？</string>
     <string name="ai_consent_body">你的结果将被发送到 %1$s。此后这些数据如何存储和使用，取决于该应用的隐私政策，而非 Heartline 的隐私政策。</string>
     <string name="ai_consent_ok">分享</string>
@@ -763,6 +765,7 @@
     <string name="widget_opened_on_watch">已在手表上打开</string>
     <string name="widget_check_watch">请查看手表</string>
     <string name="widget_no_watch">手表未连接</string>
+    <string name="widget_no_watch_open">轻触以在 Heartline 中打开</string>
     <string name="widget_no_data">暂无心率。请佩戴手表。</string>
     <string name="widget_measure">测量</string>
     <string name="widget_hr_recent">心率，最近六小时</string>

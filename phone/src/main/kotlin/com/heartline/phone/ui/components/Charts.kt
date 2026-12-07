@@ -76,9 +76,10 @@ fun RangeBarChart(
             Modifier
                 .fillMaxWidth()
                 .height(160.dp)
-                .pointerInput(buckets) {
+                .pointerInput(buckets, slots) {
                     detectTapGestures { offset ->
                         val plot = size.width - AXIS_WIDTH.toPx()
+                        if (plot <= 0f || slots <= 0) return@detectTapGestures
                         val index = (offset.x / plot * slots).toInt()
                         selected = buckets.minByOrNull { kotlin.math.abs(it.index - index) }?.takeIf { kotlin.math.abs(it.index - index) <= maxOf(1, slots / 48) }
                     }

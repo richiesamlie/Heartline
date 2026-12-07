@@ -17,9 +17,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlin.reflect.KClass
@@ -40,21 +42,25 @@ class WidgetUpdater(
 ) {
     @OptIn(FlowPreview::class)
     fun start(scope: CoroutineScope) {
+        fun latestKey(kind: RecordKind) = records.observeLatest(kind, 1).map { list ->
+            list.firstOrNull()?.let { it.id to it.summary }
+        }
         combine(
-            records.observe(RecordKind.ECG),
+            latestKey(RecordKind.ECG),
             combine(
-                records.observe(RecordKind.BLOOD_PRESSURE),
-                records.observe(RecordKind.SPO2),
-                records.observe(RecordKind.SKIN_TEMPERATURE),
-                records.observe(RecordKind.BODY_COMPOSITION),
-                records.observe(RecordKind.STRESS),
-            ) { a, b, c, d, e -> listOf(a.size, b.size, c.size, d.size, e.size) },
+                latestKey(RecordKind.BLOOD_PRESSURE),
+                latestKey(RecordKind.SPO2),
+                latestKey(RecordKind.SKIN_TEMPERATURE),
+                latestKey(RecordKind.BODY_COMPOSITION),
+                latestKey(RecordKind.STRESS),
+            ) { a, b, c, d, e -> listOf(a, b, c, d, e) },
             // A new minute, or a new background reading from the watch.
             combine(heart.latestMinute, heart.backgroundLatest) { m, b -> m?.minuteStartMs to listOf(b.spo2?.tsMs, b.temp?.tsMs, b.stress?.tsMs) },
             bp.calibration,
             // The name on widgets follows the profile and the "show my name" setting.
             combine(profiles?.profile ?: flowOf(null), settings?.monitor ?: flowOf(null)) { p, s -> p?.displayName to s?.showNameOnWidgets },
-        ) { ecg, others, minute, calibration, name -> listOf(ecg.firstOrNull()?.id, others, minute, calibration?.id, name) }
+        ) { ecg, others, minute, calibration, name -> listOf(ecg, others, minute, calibration?.id, name) }
+            .distinctUntilChanged()
             .drop(1)
             .debounce(1_500)
             .onEach { updateAll() }

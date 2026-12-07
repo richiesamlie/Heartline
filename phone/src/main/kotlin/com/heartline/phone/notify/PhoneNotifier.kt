@@ -96,6 +96,14 @@ class PhoneNotifier(
         )
     }
 
+    /** Installer fallback notification when a widget action cannot launch an activity on Android 14+. */
+    fun watchNotConnected(route: String) = simple(
+        WIDGET_NO_WATCH_ID,
+        context.getString(R.string.widget_no_watch),
+        context.getString(R.string.widget_no_watch_open),
+        route,
+    )
+
     /** Fallback for a watch "open on phone" request when the direct launch didn't happen. */
     fun setupRequest(target: SetupTarget) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
@@ -315,6 +323,7 @@ class PhoneNotifier(
         const val UPDATE_ID = 7_006
         const val UPDATE_PROGRESS_ID = 7_007
         const val UPDATE_READY_ID = 7_008
+        const val WIDGET_NO_WATCH_ID = 7_009
         const val UPDATES_ROUTE = PhoneNav.UPDATES_ROUTE
 
         /** The report of rises after getting up. */

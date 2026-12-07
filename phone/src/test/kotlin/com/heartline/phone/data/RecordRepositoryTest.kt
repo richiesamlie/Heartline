@@ -214,4 +214,14 @@ class RecordRepositoryTest {
             scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         }
     }
+
+    @Test
+    fun latestQueriesRespectLimitAndDescendingOrder() = runBlocking {
+        val base = TestDemoData.ecgRecords(now = 1_000_000L).first()
+        for (i in 1..4) {
+            repo.save(base.first.copy(id = "ecg-$i", startedAtMs = i * 1_000_000L), base.second)
+        }
+        assertEquals(listOf("ecg-4", "ecg-3"), repo.latest(RecordKind.ECG, 2).map { it.id })
+        assertEquals(listOf("ecg-4", "ecg-3", "ecg-2"), repo.observeLatest(RecordKind.ECG, 3).first().map { it.id })
+    }
 }

@@ -27,4 +27,11 @@ class EcgStripLayoutTest {
     fun shortRecordingsProduceFewerStrips() {
         assertEquals(2, EcgStripLayout.strips(7_000, 500).size)
     }
+
+    @Test
+    fun zeroOrNonPositiveSampleRateGuardsAgainstDivisionByZero() {
+        assertTrue(EcgStripLayout.strips(1_000, 0).isEmpty())
+        assertTrue(EcgStripLayout.strips(0, 500).isEmpty())
+        assertEquals(0.0, EcgStripLayout.xScale(0), 1e-9)
+    }
 }

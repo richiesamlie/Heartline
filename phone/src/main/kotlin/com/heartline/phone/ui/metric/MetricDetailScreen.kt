@@ -273,14 +273,14 @@ private fun Spo2TimelineChart(points: List<Spo2PointUi>, lowLimit: Int) {
             .fillMaxWidth()
             .height(104.dp)
             .semantics { contentDescription = a11y }
-            .pointerInput(points.size, t0, t1) {
+            .pointerInput(points) {
                 detectTapGestures { offset ->
                     val plotW = (size.width - METRIC_AXIS_WIDTH.toPx()).coerceAtLeast(1f)
                     val idx = nearestIdx(offset.x, plotW)
                     selectedIdx = if (selectedIdx == idx) null else idx
                 }
             }
-            .pointerInput(points.size, t0, t1) {
+            .pointerInput(points) {
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         val plotW = (size.width - METRIC_AXIS_WIDTH.toPx()).coerceAtLeast(1f)
@@ -425,14 +425,14 @@ private fun Spo2NightRangeChart(bars: List<Spo2NightBarUi>, lowLimit: Int) {
             .fillMaxWidth()
             .height(108.dp)
             .semantics { contentDescription = a11y }
-            .pointerInput(bars.size, totalSlots) {
+            .pointerInput(bars, totalSlots) {
                 detectTapGestures { offset ->
                     val plotW = (size.width - METRIC_AXIS_WIDTH.toPx()).coerceAtLeast(1f)
                     val s = nearestSlot(offset.x, plotW)
                     selectedSlot = if (selectedSlot == s) null else s
                 }
             }
-            .pointerInput(bars.size, totalSlots) {
+            .pointerInput(bars, totalSlots) {
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         val plotW = (size.width - METRIC_AXIS_WIDTH.toPx()).coerceAtLeast(1f)
@@ -654,14 +654,14 @@ private fun TempNightChart(
             .fillMaxWidth()
             .height(116.dp)
             .semantics { contentDescription = a11y }
-            .pointerInput(bars.size, totalSlots) {
+            .pointerInput(bars, totalSlots) {
                 detectTapGestures { offset ->
                     val plotW = (size.width - METRIC_AXIS_WIDTH.toPx()).coerceAtLeast(1f)
                     val s = nearestSlot(offset.x, plotW)
                     selectedSlot = if (selectedSlot == s) null else s
                 }
             }
-            .pointerInput(bars.size, totalSlots) {
+            .pointerInput(bars, totalSlots) {
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         val plotW = (size.width - METRIC_AXIS_WIDTH.toPx()).coerceAtLeast(1f)
@@ -821,14 +821,14 @@ private fun TempTimelineChart(points: List<TempPointUi>, unit: String) {
             .fillMaxWidth()
             .height(88.dp)
             .semantics { contentDescription = a11y }
-            .pointerInput(points.size, t0, t1) {
+            .pointerInput(points) {
                 detectTapGestures { offset ->
                     val plotW = (size.width - METRIC_AXIS_WIDTH.toPx()).coerceAtLeast(1f)
                     val idx = nearestIdx(offset.x, plotW)
                     selectedIdx = if (selectedIdx == idx) null else idx
                 }
             }
-            .pointerInput(points.size, t0, t1) {
+            .pointerInput(points) {
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         val plotW = (size.width - METRIC_AXIS_WIDTH.toPx()).coerceAtLeast(1f)
@@ -1083,14 +1083,14 @@ private fun StressTodayChart(
             .fillMaxWidth()
             .height(92.dp)
             .semantics { contentDescription = a11y }
-            .pointerInput(st.today.size) {
+            .pointerInput(st.today) {
                 detectTapGestures { offset ->
                     val plotW = (size.width - METRIC_AXIS_WIDTH.toPx()).coerceAtLeast(1f)
                     val s = slotForX(offset.x, plotW)
                     selectedSlot = if (selectedSlot == s) null else s
                 }
             }
-            .pointerInput(st.today.size) {
+            .pointerInput(st.today) {
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         val plotW = (size.width - METRIC_AXIS_WIDTH.toPx()).coerceAtLeast(1f)
@@ -1232,14 +1232,14 @@ private fun StressWeekChart(
             .fillMaxWidth()
             .height(96.dp)
             .semantics { contentDescription = a11y }
-            .pointerInput(dayCount, barByDay.size) {
+            .pointerInput(barByDay, dayCount) {
                 detectTapGestures { offset ->
                     val plotW = (size.width - METRIC_AXIS_WIDTH.toPx()).coerceAtLeast(1f)
                     val d = dayForX(offset.x, plotW)
                     selectedDay = if (selectedDay == d) null else d
                 }
             }
-            .pointerInput(dayCount, barByDay.size) {
+            .pointerInput(barByDay, dayCount) {
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         val plotW = (size.width - METRIC_AXIS_WIDTH.toPx()).coerceAtLeast(1f)
@@ -1356,14 +1356,14 @@ private fun SleepHrvTrendChart(trend: List<Pair<String, Int?>>, usualRmssd: Int?
             .fillMaxWidth()
             .height(88.dp)
             .semantics { contentDescription = a11y }
-            .pointerInput(trend.size) {
+            .pointerInput(trend) {
                 detectTapGestures { offset ->
                     val plotW = (size.width - METRIC_AXIS_WIDTH.toPx()).coerceAtLeast(1f)
                     val idx = nearestIdx(offset.x, plotW)
                     selectedIdx = if (selectedIdx == idx) null else idx
                 }
             }
-            .pointerInput(trend.size) {
+            .pointerInput(trend) {
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         val plotW = (size.width - METRIC_AXIS_WIDTH.toPx()).coerceAtLeast(1f)

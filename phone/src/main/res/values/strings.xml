@@ -272,6 +272,7 @@
     <string name="postural_report_patient">%1$s · %2$s</string>
     <string name="postural_report_period">%1$s – %2$s</string>
     <string name="postural_report_summary_rows">Summary</string>
+    <string name="postural_report_more_rows">+%1$d more rises not shown</string>
     <string name="postural_report_table_symptoms">Felt</string>
     <string name="postural_report_table_source">Measured by</string>
     <string name="postural_report_source_probe">Watch, after getting up</string>
@@ -744,6 +745,7 @@
     <string name="share_with">Share with %1$s</string>
     <string name="share_include_name">Include my name</string>
     <string name="share_saved">Saved</string>
+    <string name="share_failed">Couldn\'t prepare file</string>
     <string name="ai_consent_title">Share health data with %1$s?</string>
     <string name="ai_consent_body">Your results will be sent to %1$s. From then on, how they are stored and used depends on that app\'s privacy policy, not Heartline\'s.</string>
     <string name="ai_consent_ok">Share</string>
@@ -762,6 +764,7 @@
     <string name="widget_opened_on_watch">Opened on your watch</string>
     <string name="widget_check_watch">Check your watch</string>
     <string name="widget_no_watch">Watch not connected</string>
+    <string name="widget_no_watch_open">Tap to open in Heartline</string>
     <string name="widget_no_data">No heart rate yet. Wear your watch.</string>
     <string name="widget_measure">Measure</string>
     <string name="widget_hr_recent">Heart rate, last six hours</string>

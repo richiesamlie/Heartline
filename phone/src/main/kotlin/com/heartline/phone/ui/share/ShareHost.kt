@@ -16,11 +16,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.heartline.logging.HLog
 import com.heartline.phone.R
 import com.heartline.phone.data.ProfileRepository
 import com.heartline.phone.data.SettingsRepository
@@ -30,6 +32,7 @@ import com.heartline.phone.share.FileNames
 import com.heartline.phone.share.ResultSummary
 import com.heartline.phone.ui.theme.HeartlineTheme
 import com.heartline.shared.profile.UserProfile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -84,21 +87,28 @@ fun rememberShareSheet(vm: ShareViewModel = koinViewModel()): (ShareRequest) -> 
     var request by remember { mutableStateOf<ShareRequest?>(null) }
     var targets by remember { mutableStateOf(emptyList<AiTarget>()) }
     var pendingAi by remember { mutableStateOf<Pair<AiTarget, Boolean>?>(null) }
-    var pendingSave by remember { mutableStateOf<File?>(null) }
+    var pendingSavePath by rememberSaveable { mutableStateOf<String?>(null) }
 
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
-        val file = pendingSave
-        pendingSave = null
+        val file = pendingSavePath?.let(::File)
+        pendingSavePath = null
         if (uri != null && file != null) {
             scope.launch {
-                withContext(Dispatchers.IO) {
-                    try {
-                        context.contentResolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
-                    } finally {
-                        file.delete()
+                val ok = runCatching {
+                    withContext(Dispatchers.IO) {
+                        try {
+                            val out = context.contentResolver.openOutputStream(uri)
+                                ?: error("Unable to open output stream for $uri")
+                            out.use { stream -> file.inputStream().use { it.copyTo(stream) } }
+                        } finally {
+                            file.delete()
+                        }
                     }
-                }
-                Toast.makeText(context, R.string.share_saved, Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    HLog.w("Heartline/Share", "save failed", err)
+                }.isSuccess
+                Toast.makeText(context, if (ok) R.string.share_saved else R.string.share_failed, Toast.LENGTH_SHORT).show()
             }
         } else if (file != null) {
             scope.launch(Dispatchers.IO) { file.delete() }
@@ -114,14 +124,25 @@ fun rememberShareSheet(vm: ShareViewModel = koinViewModel()): (ShareRequest) -> 
         withContext(Dispatchers.IO) { format.build(fileName(req, format, typed), name, profile) }
 
     fun sendToAi(req: ShareRequest, target: AiTarget, includeName: Boolean) = scope.launch {
-        val p = vm.prefs()
-        val person = name.takeIf { includeName }
-        val text = req.text(ResultSummary.prompt(context.resources, p.prompt), person)
-        // The report goes along when the app takes it: PDF first, else the image.
-        val format = if (p.attachPdf) req.formats.firstOrNull { target.accepts(it.mime) } else null
-        val file = format?.let { withContext(Dispatchers.IO) { it.build(fileName(req, it, defaultName(req, person)), person, profile) } }
-        runCatching { context.startActivity(AiShare.intent(context, target, text, file, format?.mime)) }
-        request = null
+        var built: File? = null
+        runCatching {
+            val p = vm.prefs()
+            val person = name.takeIf { includeName }
+            val text = req.text(ResultSummary.prompt(context.resources, p.prompt), person)
+            // The report goes along when the app takes it: PDF first, else the image.
+            val format = if (p.attachPdf) req.formats.firstOrNull { target.accepts(it.mime) } else null
+            val file = format?.let {
+                withContext(Dispatchers.IO) { it.build(fileName(req, it, defaultName(req, person)), person, profile) }
+            }
+            built = file
+            context.startActivity(AiShare.intent(context, target, text, file, format?.mime))
+            request = null
+        }.onFailure { err ->
+            if (err is CancellationException) throw err
+            withContext(Dispatchers.IO) { built?.delete() }
+            HLog.w("Heartline/Share", "AI share failed", err)
+            Toast.makeText(context, R.string.share_failed, Toast.LENGTH_SHORT).show()
+        }
     }
 
     request?.let { req ->
@@ -135,23 +156,43 @@ fun rememberShareSheet(vm: ShareViewModel = koinViewModel()): (ShareRequest) -> 
                 includeNameDefault = name != null,
                 onSave = { typed, i ->
                     scope.launch {
-                        val file = build(req, formats[i], typed)
-                        pendingSave = file
-                        save.launch(file.name)
+                        runCatching {
+                            val file = build(req, formats[i], typed)
+                            pendingSavePath = file.path
+                            runCatching { save.launch(file.name) }
+                                .onFailure { err ->
+                                    pendingSavePath = null
+                                    withContext(Dispatchers.IO) { file.delete() }
+                                    throw err
+                                }
+                        }.onFailure { err ->
+                            if (err is CancellationException) throw err
+                            HLog.w("Heartline/Share", "export save failed", err)
+                            Toast.makeText(context, R.string.share_failed, Toast.LENGTH_SHORT).show()
+                        }
                     }
                 },
                 onShare = { typed, i ->
                     scope.launch {
-                        val format = formats[i]
-                        val file = build(req, format, typed)
-                        val uri = AiShare.uriFor(context, file)
-                        val intent = Intent(Intent.ACTION_SEND)
-                            .setType(format.mime)
-                            .putExtra(Intent.EXTRA_STREAM, uri)
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            .apply { clipData = ClipData.newRawUri(file.name, uri) }
-                        context.startActivity(Intent.createChooser(intent, context.getString(R.string.share_via)))
-                        request = null
+                        var built: File? = null
+                        runCatching {
+                            val format = formats[i]
+                            val file = build(req, format, typed)
+                            built = file
+                            val uri = AiShare.uriFor(context, file)
+                            val intent = Intent(Intent.ACTION_SEND)
+                                .setType(format.mime)
+                                .putExtra(Intent.EXTRA_STREAM, uri)
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                .apply { clipData = ClipData.newRawUri(file.name, uri) }
+                            context.startActivity(Intent.createChooser(intent, context.getString(R.string.share_via)))
+                            request = null
+                        }.onFailure { err ->
+                            if (err is CancellationException) throw err
+                            withContext(Dispatchers.IO) { built?.delete() }
+                            HLog.w("Heartline/Share", "export share failed", err)
+                            Toast.makeText(context, R.string.share_failed, Toast.LENGTH_SHORT).show()
+                        }
                     }
                 },
                 onAi = { target, includeName ->
