@@ -32,22 +32,41 @@ import com.heartline.phone.ui.theme.HeartlineTheme
 class MainActivity : ComponentActivity() {
     /** heartline://phone/<route> from the watch or a notification; consumed once navigated. */
     private var deepLink by mutableStateOf<String?>(null)
+    private var trustedDeepLink by mutableStateOf(false)
     private var openAlerts by mutableStateOf(false)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        linkOf(intent)?.let { deepLink = it }
-        if (intent.getBooleanExtra(PhoneNav.EXTRA_OPEN_ALERTS, false)) openAlerts = true
+        applyIntent(intent)
     }
 
-    /** A heartline:// link, or the settings for a long-pressed Quick Settings tile. */
-    private fun linkOf(intent: Intent?): String? =
-        if (intent?.action == TileService.ACTION_QS_TILE_PREFERENCES) PhoneRoutes.SETTINGS else DeepLinks.route(intent?.data, DeepLinks.PHONE_HOST)
+    private fun applyIntent(intent: Intent?) {
+        if (intent == null || (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+        val internal = InternalLaunchBridge.consume(intent.getStringExtra(PhoneNav.EXTRA_INTERNAL_NONCE))
+        if (internal != null) {
+            internal.route?.let {
+                deepLink = it
+                trustedDeepLink = true
+            }
+            if (internal.openAlerts) openAlerts = true
+            return
+        }
+        if (intent.action == TileService.ACTION_QS_TILE_PREFERENCES) {
+            deepLink = PhoneRoutes.SETTINGS
+            trustedDeepLink = true
+            return
+        }
+        DeepLinks.route(intent.data, DeepLinks.PHONE_HOST)?.let {
+            deepLink = it
+            trustedDeepLink = false
+        }
+    }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(KEY_DEEP_LINK, deepLink)
+        outState.putBoolean(KEY_TRUSTED_DEEP_LINK, trustedDeepLink)
         outState.putBoolean(KEY_OPEN_ALERTS, openAlerts)
     }
 
@@ -55,10 +74,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) {
-            deepLink = linkOf(intent)
-            openAlerts = intent?.getBooleanExtra(PhoneNav.EXTRA_OPEN_ALERTS, false) == true
+            applyIntent(intent)
         } else {
             deepLink = savedInstanceState.getString(KEY_DEEP_LINK)
+            trustedDeepLink = savedInstanceState.getBoolean(KEY_TRUSTED_DEEP_LINK, false)
             openAlerts = savedInstanceState.getBoolean(KEY_OPEN_ALERTS, false)
         }
         setContent {
@@ -86,7 +105,11 @@ class MainActivity : ComponentActivity() {
                             openAlerts = openAlerts,
                             onAlertsHandled = { openAlerts = false },
                             deepLink = deepLink,
-                            onDeepLinkHandled = { deepLink = null },
+                            trustedDeepLink = trustedDeepLink,
+                            onDeepLinkHandled = {
+                                deepLink = null
+                                trustedDeepLink = false
+                            },
                         )
                     }
                 }
@@ -96,6 +119,7 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val KEY_DEEP_LINK = "deep_link"
+        const val KEY_TRUSTED_DEEP_LINK = "trusted_deep_link"
         const val KEY_OPEN_ALERTS = "open_alerts"
     }
 }

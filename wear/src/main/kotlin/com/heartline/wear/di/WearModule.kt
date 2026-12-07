@@ -354,7 +354,11 @@ val wearModule = module {
         )
     }
     viewModel { BpMeasureViewModel(runner = get(), gateway = get(), phone = get(), settingsStore = get(), coordinator = get()) }
-    viewModel { params -> QuickMeasureViewModel(get<QuickSources>()[params.get<Metric>()]!!, get(), get(), get(), gateway = get(), settingsStore = get(), coordinator = get()) }
+    viewModel { params ->
+        val metric = params.get<Metric>()
+        val source = requireNotNull(get<QuickSources>()[metric]) { "Unsupported quick metric: $metric" }
+        QuickMeasureViewModel(source, get(), get(), get(), gateway = get(), settingsStore = get(), coordinator = get())
+    }
     factory { EcgSessionRunner(get(), get(), get(), onResult = get<WatchSettingsStore>()::noteEcg) }
     viewModel { EcgMeasureViewModel(runner = get(), gateway = get(), settingsStore = get(), coordinator = get()) }
     viewModel { RemoteMeasureViewModel(get(), get()) }

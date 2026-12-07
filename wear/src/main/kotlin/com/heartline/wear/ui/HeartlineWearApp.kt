@@ -286,8 +286,14 @@ private fun AppNavHost(nav: NavHostController, gate: SetupGateViewModel, haptics
         }
         composable(Routes.BP_CALIBRATION) { BpFlow(onExit = exit, calibrationSession = true) }
         composable(Routes.QUICK) { entry ->
-            val metric = entry.arguments?.getString("metric")?.let { name -> Metric.entries.firstOrNull { it.name == name } } ?: Metric.SPO2
-            QuickFlow(metric, onExit = exit)
+            val metric = entry.arguments?.getString("metric")?.let { name ->
+                Routes.QUICK_METRICS.firstOrNull { it.name == name }
+            }
+            if (metric != null) {
+                QuickFlow(metric, onExit = exit)
+            } else {
+                LaunchedEffect(Unit) { exit() }
+            }
         }
         composable(Routes.OPTIONS) { entry ->
             val metric = entry.arguments?.getString("metric")?.let { name -> Metric.entries.firstOrNull { it.name == name } } ?: Metric.ECG

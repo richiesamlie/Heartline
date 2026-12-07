@@ -97,7 +97,7 @@ class SetupGateViewModel(
                 null
             }
             val link = checker.check(reuseRecent = quiet)
-            HLog.i(TAG, "link=${link.stage} status=${link.status}")
+            HLog.i(TAG, "link=${link.stage} status=${link.status?.describe()}")
             val status = link.status
             when {
                 link.stage == LinkStage.CONNECTED && status != null && !status.setupComplete -> {

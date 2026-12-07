@@ -11,6 +11,7 @@ import com.heartline.wear.link.WatchCommandBus
 import com.heartline.wear.nav.WatchRoutes
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -63,5 +64,23 @@ class MainActivityRouteTest {
 
     @Test fun externalRoutesAllowBreathingScreen() {
         assertTrue(WatchRoutes.isExternal(WatchRoutes.BREATHE))
+    }
+
+    @Test fun externalQuickRoutesRejectUnsupportedMetrics() {
+        assertFalse(WatchRoutes.isExternal("quick/ECG"))
+        assertFalse(WatchRoutes.isExternal("quick/BLOOD_PRESSURE"))
+        assertFalse(WatchRoutes.isExternal("quick/HEART_RATE"))
+        assertTrue(WatchRoutes.isExternal("quick/SPO2"))
+        assertTrue(WatchRoutes.isExternal("quick/SKIN_TEMPERATURE"))
+        assertTrue(WatchRoutes.isExternal("quick/BODY_COMPOSITION"))
+        assertTrue(WatchRoutes.isExternal("quick/STRESS"))
+    }
+
+    @Test fun recentsLaunchFlagIgnoresStaleRoute() {
+        val recents = link(route).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
+        val controller = Robolectric.buildActivity(MainActivity::class.java, recents).create()
+        assertNull(bus.pending.value)
+        controller.newIntent(recents)
+        assertNull(bus.pending.value)
     }
 }

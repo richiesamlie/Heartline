@@ -15,6 +15,7 @@ import com.heartline.phone.diag.DiagnosticsRepository
 import com.heartline.phone.data.ProfileRepository
 import com.heartline.shared.diag.Redactor
 import com.heartline.shared.ecg.RhythmModel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import com.heartline.phone.widget.WidgetUpdater
@@ -65,15 +66,17 @@ class PhoneApplication : Application() {
             get<Updater>().cleanUp()
         }
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val cutoff = System.currentTimeMillis() - 86_400_000L
             listOf("reports", "exports").forEach { dirName ->
-                java.io.File(cacheDir, dirName).listFiles()
-                    ?.filter { it.isFile && it.lastModified() < cutoff }
-                    ?.forEach { it.delete() }
+                com.heartline.phone.export.pruneCacheDir(java.io.File(cacheDir, dirName))
             }
         }
         // Diagnostic logs: on for beta users, stable users are asked; names never reach the file.
-        get<DiagnosticsRepository>().start(scope)
-        get<ProfileRepository>().profile.onEach { HLog.setRedactor(Redactor.of(it)) }.launchIn(scope)
+        val profiles = get<ProfileRepository>()
+        val diagnostics = get<DiagnosticsRepository>()
+        scope.launch {
+            HLog.setRedactor(Redactor.of(runCatching { profiles.profile.first() }.getOrNull()))
+            diagnostics.start(scope)
+            profiles.profile.onEach { HLog.setRedactor(Redactor.of(it)) }.launchIn(scope)
+        }
     }
 }

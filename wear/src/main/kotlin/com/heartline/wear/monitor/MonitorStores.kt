@@ -3,6 +3,7 @@
 
 package com.heartline.wear.monitor
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -384,10 +385,14 @@ class WatchNotifier(private val context: Context) {
 
     init {
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_MONITOR, context.getString(R.string.channel_monitor), NotificationManager.IMPORTANCE_MIN),
+            NotificationChannel(CHANNEL_MONITOR, context.getString(R.string.channel_monitor), NotificationManager.IMPORTANCE_MIN).apply {
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            },
         )
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ALERTS, context.getString(R.string.channel_alerts), NotificationManager.IMPORTANCE_HIGH),
+            NotificationChannel(CHANNEL_ALERTS, context.getString(R.string.channel_alerts), NotificationManager.IMPORTANCE_HIGH).apply {
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            },
         )
     }
 
@@ -402,6 +407,7 @@ class WatchNotifier(private val context: Context) {
         .setSmallIcon(R.drawable.ic_heart)
         .setContentTitle(context.getString(R.string.monitor_notification_title))
         .setContentText(context.getString(R.string.monitor_notification_text))
+        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
         .setOngoing(true)
         .setCategory(NotificationCompat.CATEGORY_SERVICE)
         .setContentIntent(openApp())
@@ -409,11 +415,17 @@ class WatchNotifier(private val context: Context) {
 
     fun alert(alert: HealthAlert) {
         val (title, text) = AlertText.of(alert, context::getString)
+        val publicAlert = NotificationCompat.Builder(context, CHANNEL_ALERTS)
+            .setSmallIcon(R.drawable.ic_heart)
+            .setContentTitle(context.getString(R.string.channel_alerts))
+            .build()
         val builder = NotificationCompat.Builder(context, CHANNEL_ALERTS)
             .setSmallIcon(R.drawable.ic_heart)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicAlert)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
@@ -449,6 +461,7 @@ class WatchNotifier(private val context: Context) {
                 .setSmallIcon(R.drawable.ic_heart)
                 .setContentTitle(context.getString(R.string.bp_calibration_round, round))
                 .setContentText(context.getString(R.string.bp_calibrate_notification, round))
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setOnlyAlertOnce(true)
                 .setAutoCancel(true)
@@ -470,6 +483,7 @@ class WatchNotifier(private val context: Context) {
                 .setSmallIcon(R.drawable.ic_heart)
                 .setContentTitle(context.getString(R.string.open_request_title))
                 .setContentText(context.getString(R.string.open_request_text))
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)

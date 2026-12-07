@@ -71,7 +71,7 @@ class WatchLinkChecker(
         log("hello sent=$sent")
         if (!sent) return LinkState(LinkStage.NO_RESPONSE)
         val reply = withTimeoutOrNull(timeoutMs) { latest.first { it != null && it.receivedAtMs >= askedAt } }
-        log("reply=${reply?.status}")
+        log("reply=${reply?.status?.describe()}")
         return when {
             reply == null -> LinkState(LinkStage.NO_RESPONSE)
             !reply.status.isCompatible() -> LinkState(LinkStage.INCOMPATIBLE, reply.status)

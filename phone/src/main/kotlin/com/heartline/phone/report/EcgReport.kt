@@ -296,7 +296,11 @@ class EcgPdfExporter(private val context: Context) {
         ResourcesCompat.getFont(context, R.font.inter_semibold) ?: Typeface.DEFAULT_BOLD,
     )
 
-    private fun target(fileName: String) = File(File(context.cacheDir, "reports").apply { mkdirs() }, fileName)
+    private fun target(fileName: String): File {
+        val dir = File(context.cacheDir, "reports").apply { mkdirs() }
+        com.heartline.phone.export.pruneCacheDir(dir)
+        return File(dir, fileName)
+    }
 
     /** The same page as a PNG image, [scale]× the PDF size (3× ≈ 250 dpi, sharp on any phone). */
     fun exportImage(data: EcgReportData, fileName: String, scale: Float = 3f): File {

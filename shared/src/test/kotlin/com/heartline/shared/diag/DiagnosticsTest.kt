@@ -317,4 +317,57 @@ class DiagnosticsTest {
         assertTrue(sealedCount > 0)
         assertTrue(log.readAll().contains("line-49-"))
     }
+
+    @Test
+    fun describeAndRedactorScrubMedicalContextAndDisplayName() {
+        val settings = com.heartline.shared.hr.MonitorSettings(
+            health = com.heartline.shared.hr.HealthContext(
+                rateLoweringMedicine = com.heartline.shared.hr.Answer.YES,
+                atrialFibrillation = com.heartline.shared.hr.Answer.NO,
+                heartDevice = com.heartline.shared.hr.Answer.YES,
+                lungCondition = com.heartline.shared.hr.Answer.YES,
+                pregnant = true
+            )
+        )
+        val settingsText = settings.describe()
+        assertFalse(settingsText.contains("HealthContext"))
+        assertFalse(settingsText.contains("rateLowering"))
+        assertFalse(settingsText.contains("atrialFibrillation"))
+
+        val hello = com.heartline.shared.sync.Hello(appVersion = "1.0.0", settings = settings)
+        val helloText = hello.describe()
+        assertFalse(helloText.contains("HealthContext"))
+        assertFalse(helloText.contains("rateLowering"))
+
+        val namedStatus = com.heartline.shared.sync.PhoneStatus(displayName = "Al").describe()
+        assertFalse(namedStatus.contains("Al"))
+        assertTrue(namedStatus.contains("displayName=<name>"))
+        val blankStatus = com.heartline.shared.sync.PhoneStatus(displayName = "").describe()
+        assertTrue(blankStatus.contains("displayName=,"))
+
+        val structured = Redactor.NONE.redact(
+            "hello: HealthContext(rateLoweringMedicine=YES, pregnant=true) status=PhoneStatus(displayName=Al, ok=true) blank=PhoneStatus(displayName=, ok=true)"
+        )
+        assertFalse(structured.contains("rateLoweringMedicine"))
+        assertFalse(structured.contains("displayName=Al"))
+        assertTrue(structured.contains("HealthContext(<redacted>)"))
+        assertTrue(structured.contains("displayName=<name>"))
+        assertTrue(structured.contains("blank=PhoneStatus(displayName=, ok=true)"))
+    }
+
+    @Test
+    fun segmentedLogDeletesOversizedCurrentLogWhenCompressionRepeatedlyFails() {
+        val dir = Files.createTempDirectory("seg-fail").toFile()
+        try {
+            // Blocking .tmp as a non-empty directory forces compress() to fail with IOException.
+            val blockingTmp = java.io.File(dir, "seg-00000001.log.gz.tmp").apply { mkdirs() }
+            java.io.File(blockingTmp, "blocker").writeText("x")
+            val log = SegmentedLog(dir, budgetBytes = Long.MAX_VALUE, segmentBytes = 32, freeBytes = { Long.MAX_VALUE })
+            val err = runCatching { log.append("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n") }.exceptionOrNull()
+            assertTrue(err != null)
+            assertFalse(java.io.File(dir, SegmentedLog.CURRENT).exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

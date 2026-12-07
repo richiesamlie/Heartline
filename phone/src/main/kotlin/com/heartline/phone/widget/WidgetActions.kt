@@ -16,6 +16,7 @@ import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
 import com.heartline.datalayer.DeepLinks
+import com.heartline.phone.InternalEntryActivity
 import com.heartline.phone.R
 import com.heartline.phone.link.OpenResult
 import com.heartline.phone.link.WatchOpener
@@ -30,7 +31,7 @@ fun openApp(context: Context, route: String): Action = actionStartActivity(appIn
 
 internal fun appIntent(context: Context, route: String, source: EntrySource = EntrySource.WIDGET): Intent =
     Intent(Intent.ACTION_VIEW, Uri.parse(DeepLinks.phone(EntryLinks.tag(route, source))))
-        .setPackage(context.packageName)
+        .setClass(context, InternalEntryActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
 
 /** Opens the app's measurement screen [phoneRoute] (it starts the measurement on the watch and follows it). */

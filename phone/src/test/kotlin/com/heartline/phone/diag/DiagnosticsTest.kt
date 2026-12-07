@@ -391,4 +391,100 @@ class DiagnosticsTest {
             db.close()
         }
     }
+
+    @Test
+    fun exportStripsBpProfileRedactsHistoricalHealthContextAndNeutralizesCsvFormulas() = runBlocking {
+        val root = File(context.cacheDir, "zip-privacy").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val db = HeartlineDatabase.inMemory(context)
+        try {
+            val segDir = File(root, "segs").apply { mkdirs() }
+            val log = SegmentedLog(segDir, budgetBytes = Long.MAX_VALUE, segmentBytes = 8, freeBytes = { Long.MAX_VALUE })
+            log.append("hello HealthContext(rateLoweringMedicine=YES, pregnant=true) displayName=Al\n")
+            log.seal()
+
+            val records = com.heartline.phone.data.RecordRepository(db.records(), com.heartline.phone.data.WaveStore(root))
+            val bpRepo = com.heartline.phone.data.BpRepository(
+                dao = db.bp(),
+                records = records,
+                sender = com.heartline.shared.sync.PhoneSyncSender(com.heartline.shared.sync.InMemoryTransport.pair().first, records),
+            )
+            val point = com.heartline.shared.bp.CalibrationPoint(
+                features = com.heartline.shared.bp.PpgFeatureVector(
+                    heartRateBpm = 70.0,
+                    riseFraction = 0.25,
+                    widthFraction = 0.45,
+                    areaRatio = 1.1,
+                    beats = 15,
+                    quality = 0.9,
+                ),
+                cuffSystolic = 120,
+                cuffDiastolic = 80,
+                cuffPulse = 68,
+                atMs = 1_790_000_000_000L,
+            )
+            bpRepo.saveCalibration(
+                com.heartline.shared.bp.BpCalibration(
+                    id = "cal-privacy",
+                    createdAtMs = 1_790_000_000_000L,
+                    points = listOf(point, point, point),
+                    profile = com.heartline.shared.bp.BpProfile(betaBlocker = true, diabetesOrKidney = true),
+                ),
+            )
+            records.save(
+                com.heartline.shared.model.RecordMeta(
+                    id = "rec-csv-formula",
+                    kind = com.heartline.shared.model.RecordKind.ECG,
+                    startedAtMs = 1_790_000_000_000L,
+                    durationMs = 30_000L,
+                    sampleRateHz = 500,
+                    sampleCount = 0,
+                    summary = com.heartline.shared.model.RecordSummary.Ecg(72, com.heartline.shared.model.EcgResult.SINUS_RHYTHM, 0f),
+                ),
+                wave = null,
+            )
+            records.updateEcgSymptoms("rec-csv-formula", emptyList(), "=CMD('calc')")
+
+            HLog.setRedactor(Redactor.NONE)
+            val exporter = PhoneLogExporter(
+                context,
+                SettingsRepository(context),
+                UpdateRepository(context, "1.0.0"),
+                RemoteLogs(send = { false }),
+                records = records,
+                bpExporter = com.heartline.phone.bp.BpDatasetExporter(bpRepo, records)
+            )
+            val bytes = ByteArrayOutputStream()
+            java.util.zip.ZipOutputStream(bytes).use { zip ->
+                exporter.writeAll(
+                    zip,
+                    PhoneLogExporter.LogParts("head\n", log.segments(), null),
+                    PhoneLogExporter.WatchParts(PhoneLogExporter.LogParts("watch\n", emptyList(), null), emptyList()),
+                )
+            }
+            val entries = linkedMapOf<String, String>()
+            java.util.zip.ZipInputStream(bytes.toByteArray().inputStream()).use { zip ->
+                generateSequence { zip.nextEntry }.forEach { entries[it.name] = zip.readBytes().decodeToString() }
+            }
+            val phoneLog = entries.getValue("phone.log")
+            assertFalse(phoneLog.contains("rateLoweringMedicine"))
+            assertFalse(phoneLog.contains("displayName=Al"))
+            assertTrue(phoneLog.contains("HealthContext(<redacted>)"))
+            assertTrue(phoneLog.contains("displayName=<name>"))
+
+            val calibrationsJson = entries.getValue("bp/calibrations.json")
+            assertTrue(calibrationsJson.contains("cal-privacy"))
+            assertFalse(calibrationsJson.contains("\"profile\""))
+            assertFalse(calibrationsJson.contains("betaBlocker"))
+            assertFalse(calibrationsJson.contains("diabetesOrKidney"))
+
+            val recordsCsv = entries.getValue("records/records.csv")
+            assertTrue(recordsCsv.contains("'=CMD('calc')"))
+        } finally {
+            db.close()
+            root.deleteRecursively()
+        }
+    }
 }

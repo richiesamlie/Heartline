@@ -24,6 +24,11 @@ data class Hello(
     val features: List<String> = emptyList()
 ) {
     fun isCompatible() = protocol == Protocol.VERSION
+
+    /** Diagnostic log summary that omits medical answers in [settings]. */
+    fun describe(): String = "Hello(protocol=$protocol, appVersion=$appVersion, capabilities=$capabilities, " +
+        "sensorServiceVersion=$sensorServiceVersion, role=$role, deviceName=$deviceName, " +
+        "settings=${settings?.describe()}, features=$features)"
 }
 
 @Serializable
@@ -49,6 +54,9 @@ data class PhoneStatus(
     fun isCompatible() = protocol == Protocol.VERSION
 
     val setupComplete: Boolean get() = termsAccepted && onboarded && profileComplete
+
+    /** Diagnostic log summary that hides [displayName]. */
+    fun describe(): String = copy(displayName = if (displayName.isBlank()) "" else "<name>").toString()
 }
 
 /** Where the watch sends the user on the phone. */

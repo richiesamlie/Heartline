@@ -117,6 +117,8 @@ class PhoneNotifier(
                 .setSmallIcon(R.drawable.ic_heart)
                 .setContentTitle(context.getString(title))
                 .setContentText(context.getString(text))
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicVersion(CHANNEL_ALERTS, R.string.notif_private_alert))
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(open)
@@ -129,6 +131,7 @@ class PhoneNotifier(
         context.getString(R.string.reminder_calibration_title),
         context.resources.getQuantityString(R.plurals.reminder_calibration_text, daysLeft, daysLeft),
         SetupTarget.BP_CALIBRATION.phoneRoute,
+        publicTitleRes = R.string.notif_private_reminder,
     )
 
     /** The Friday summary: [title] and one line of the week in numbers; opens Home. */
@@ -203,6 +206,7 @@ class PhoneNotifier(
         context.getString(R.string.reminder_daily_title),
         context.getString(R.string.reminder_daily_text),
         SetupTarget.HOME.phoneRoute,
+        publicTitleRes = R.string.notif_private_reminder,
     )
 
     private fun canNotify() = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED

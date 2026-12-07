@@ -44,7 +44,7 @@ class PhoneStatusPublisher(
         scope.launch {
             status.drop(1).collect {
                 // The name stays out of logs.
-                HLog.i(TAG, "status changed -> ${it.copy(displayName = if (it.displayName.isBlank()) "" else "<name>")}")
+                HLog.i(TAG, "status changed -> ${it.describe()}")
                 sender.sendStatus(it)
             }
         }

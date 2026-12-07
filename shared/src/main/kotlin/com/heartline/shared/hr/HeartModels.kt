@@ -370,6 +370,12 @@ data class MonitorSettings(
     /** Last writer wins: a copy changed later on either device replaces an older one. */
     fun isNewerThan(other: MonitorSettings) = updatedAtMs > other.updatedAtMs
 
+    /** Diagnostic log summary without medical answers ([health]). */
+    fun describe(): String = "MonitorSettings(monitoring=$heartMonitoring, heartAlerts=$heartAlerts, bgHr=$backgroundHeartRate, " +
+        "spo2=$spo2Monitoring/${spo2Interval}m, temp=$skinTempMonitoring, stress=$stressMonitoring, " +
+        "sensitivity=$alertSensitivity, fahrenheit=$temperatureFahrenheit, logs=$diagnosticLogs, " +
+        "updatedAtMs=$updatedAtMs)"
+
     companion object {
         /** Minutes between irregular-rhythm checks. */
         const val IRN_INTERVAL_MINUTES = 15

@@ -4,11 +4,15 @@
 package com.heartline.logging
 
 import androidx.test.core.app.ApplicationProvider
+import com.heartline.shared.diag.Redactor
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowLog
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -63,5 +67,45 @@ class HLogFlushTest {
 
         assertTrue(done.await(2, java.util.concurrent.TimeUnit.SECONDS))
         assertTrue(segs.isNotEmpty() || recent.contains("reentrant-flush-check"))
+    }
+
+    @Test
+    fun `configure false prevents queued writes from recreating log and logcat redacts throwable`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        HLog.init(context, HLog.WATCH_BUDGET_BYTES)
+        HLog.setRedactor(Redactor(names = listOf("Alice")))
+        ShadowLog.clear()
+        HLog.w("Heartline/RedactTest", "boom", IllegalStateException("patient Alice failed"))
+        val logged = ShadowLog.getLogsForTag("Heartline/RedactTest").joinToString("\n") { it.msg.orEmpty() }
+        assertFalse(logged.contains("Alice"))
+        assertTrue(logged.contains("<name>"))
+
+        HLog.configure(true)
+        HLog.i("Heartline/Test", "line-before-disable")
+        HLog.configure(false)
+        HLog.flush()
+        assertEquals(0L, HLog.sizeBytes())
+        HLog.setRedactor(Redactor.NONE)
+    }
+
+    @Test
+    fun `uncaught exception handler still chains to previous handler`() {
+        val called = java.util.concurrent.atomic.AtomicBoolean(false)
+        val previous = Thread.UncaughtExceptionHandler { _, _ -> called.set(true) }
+        Thread.setDefaultUncaughtExceptionHandler(previous)
+        // Reset HLog.file via reflection only if needed; here init() sets handler once per process,
+        // so test the installed handler by verifying our chained handler behavior via a fresh check.
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val fileField = HLog::class.java.getDeclaredField("file").apply { isAccessible = true }
+        val prevFile = fileField.get(HLog)
+        try {
+            fileField.set(HLog, null)
+            HLog.init(context, HLog.WATCH_BUDGET_BYTES)
+            val currentHandler = Thread.getDefaultUncaughtExceptionHandler()!!
+            currentHandler.uncaughtException(Thread.currentThread(), RuntimeException("test crash"))
+            assertTrue(called.get())
+        } finally {
+            fileField.set(HLog, prevFile)
+        }
     }
 }

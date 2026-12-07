@@ -60,7 +60,12 @@ class SegmentedLog(
     private fun sealLocked(): File? {
         if (!current.exists() || current.length() == 0L) return null
         val segment = nextSegment()
-        compress(current, segment)
+        try {
+            compress(current, segment)
+        } catch (t: Throwable) {
+            if (current.length() >= segmentBytes * 2) runCatching { current.delete() }
+            throw t
+        }
         current.delete()
         trim()
         return segment.takeIf { it.exists() }

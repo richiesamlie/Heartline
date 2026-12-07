@@ -4,6 +4,7 @@
 package com.heartline.datalayer
 
 import android.content.Context
+import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.google.android.gms.wearable.Node
 import com.google.common.util.concurrent.ListenableFuture
@@ -15,6 +16,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -101,5 +103,14 @@ class RemoteOpenerTest {
         assertTrue(opener.open("heartline://watch/remote/HEART_RATE?session=s1", nodeId = "cached-node"))
         assertEquals("cached-node", targetNode)
         assertEquals(0, lookups)
+    }
+
+    @Test
+    fun deepLinksRoutePreservesPercentEncodingAgainstParamSmuggling() {
+        val uri = Uri.parse("heartline://watch/remote/SPO2?session=s1%26round%3D4%26capture%3Dbad&src=tile")
+        val route = DeepLinks.route(uri, DeepLinks.WATCH_HOST)
+        assertEquals("remote/SPO2?session=s1%26round%3D4%26capture%3Dbad&src=tile", route)
+        val entry = com.heartline.shared.nav.EntryLinks.parse(route!!)
+        assertNull(com.heartline.shared.measure.RemoteMeasureLink.parse(entry.route))
     }
 }

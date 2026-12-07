@@ -29,7 +29,9 @@ data class RemoteMeasureLink(val metric: Metric, val sessionId: String, val roun
                 val (k, v) = it.split('=', limit = 2).takeIf { p -> p.size == 2 } ?: return@mapNotNull null
                 k to v
             }.toMap()
-            val session = params["session"]?.takeIf { it.isNotBlank() && it.length <= 64 } ?: return null
+            val session = params["session"]?.takeIf {
+                it.isNotBlank() && it.length <= 64 && com.heartline.shared.sync.Protocol.isSafeId(it)
+            } ?: return null
             val round = params["round"]?.toIntOrNull()?.takeIf { it in 1..4 }
             val captureId = if (round != null) {
                 params["capture"]?.takeIf { it.isNotBlank() && it.length <= 64 && com.heartline.shared.sync.Protocol.isSafeId(it) }

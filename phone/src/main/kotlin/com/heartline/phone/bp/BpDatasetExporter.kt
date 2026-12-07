@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -29,7 +30,9 @@ class BpDatasetExporter(
 ) {
     /** Every saved calibration and cuff check (with session id) for diagnostic archives. */
     suspend fun diagnosticsFiles(): Map<String, ByteArray> {
-        val calibrations = bp.calibrationJsonElements()
+        val calibrations = bp.calibrationJsonElements().map { elem ->
+            if (elem is JsonObject) JsonObject(elem.filterKeys { it != "profile" }) else elem
+        }
         val checks = StringBuilder("atMs,readingId,sessionId,watchSystolic,watchDiastolic,cuffSystolic,cuffDiastolic\n")
         bp.validations.first().sortedBy { it.atMs }.forEach { v ->
             val sessionId = (records.get(v.readingId)?.summary as? RecordSummary.BloodPressure)?.sessionId.orEmpty()
