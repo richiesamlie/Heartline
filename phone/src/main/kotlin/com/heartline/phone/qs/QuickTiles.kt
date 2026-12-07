@@ -15,7 +15,9 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.widget.Toast
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.heartline.phone.R
@@ -40,7 +42,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.mp.KoinPlatform
 
-private val Context.quickTileStore by preferencesDataStore("quick_tiles")
+private val Context.quickTileStore by preferencesDataStore(
+    name = "quick_tiles",
+    corruptionHandler = ReplaceFileCorruptionHandler { e ->
+        HLog.w("Heartline/Data", "resetting corrupt quick_tiles preferences", e)
+        emptyPreferences()
+    },
+)
 
 /** Which measurement the "Measure" Quick Settings tile starts (chosen in the app's settings). */
 object QuickTilePrefs {

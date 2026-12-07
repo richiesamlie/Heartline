@@ -344,9 +344,14 @@ internal interface HeartDao {
     suspend fun deleteSleepStages()
 
     @Transaction
-    suspend fun replaceSleepStagesForDay(sleepDay: Long, stages: List<SleepStageEntity>) {
+    suspend fun replaceSleepStagesForDay(
+        sleepDay: Long,
+        stages: List<SleepStageEntity>,
+        pruneBeforeDay: Long? = null,
+    ) {
         deleteSleepStagesForDay(sleepDay)
         if (stages.isNotEmpty()) insertSleepStages(stages)
+        if (pruneBeforeDay != null) deleteSleepStagesBeforeDay(pruneBeforeDay)
     }
 
     @Transaction
@@ -365,16 +370,13 @@ internal interface HeartDao {
         if (incoming.isNotEmpty()) {
             val byMinute = incoming.map { it.minuteStartMs }.chunked(500).flatMap { minutesAt(it) }
                 .associate { it.minuteStartMs to with(HeartRepository) { it.toMinute() } }.toMutableMap()
-            val mergedList = mutableListOf<HrMinuteEntity>()
             for (e in incoming) {
                 val m = with(HeartRepository) { e.toMinute() }
                 val merged = byMinute[e.minuteStartMs]?.let { HeartRepository.merge(it, m) } ?: m
                 byMinute[e.minuteStartMs] = merged
-                mergedList += with(HeartRepository) { merged.toEntity() }
             }
-            insertMinutes(mergedList.distinctBy { it.minuteStartMs }.ifEmpty { emptyList() }.let { _ ->
-                byMinute.filterKeys { k -> incoming.any { it.minuteStartMs == k } }.values.map { with(HeartRepository) { it.toEntity() } }
-            })
+            val incomingKeys = incoming.mapTo(LinkedHashSet(incoming.size)) { it.minuteStartMs }
+            insertMinutes(incomingKeys.mapNotNull { k -> byMinute[k]?.let { with(HeartRepository) { it.toEntity() } } })
         }
         if (spo2.isNotEmpty()) insertSpo2(spo2)
         if (temps.isNotEmpty()) insertTemps(temps)

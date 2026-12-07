@@ -79,4 +79,27 @@ class PhoneApplication : Application() {
             profiles.profile.onEach { HLog.setRedactor(Redactor.of(it)) }.launchIn(scope)
         }
     }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        ) {
+            evictMlModelsAsync("trimMemory($level)")
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        evictMlModelsAsync("lowMemory")
+    }
+
+    private fun evictMlModelsAsync(reason: String) {
+        val scope = org.koin.core.context.GlobalContext.getOrNull()?.getOrNull<CoroutineScope>(APP_SCOPE) ?: return
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            com.heartline.phone.ml.MlModelRegistry.evictAll(reason)
+        }
+    }
 }

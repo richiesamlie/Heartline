@@ -4,12 +4,15 @@
 package com.heartline.phone.data
 
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.heartline.logging.HLog
 import com.heartline.shared.AppInfo
 import com.heartline.shared.hr.HeartLimits
 import com.heartline.shared.stress.StressLimits
@@ -22,7 +25,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
-private val Context.settingsStore by preferencesDataStore("settings")
+private val Context.settingsStore by preferencesDataStore(
+    name = "settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { e ->
+        HLog.w("Heartline/Data", "resetting corrupt settings preferences", e)
+        emptyPreferences()
+    },
+)
 
 /** Monitoring settings (source of truth on the phone; mirrored to the watch). */
 class SettingsRepository(private val context: Context, private val now: () -> Long = System::currentTimeMillis) {

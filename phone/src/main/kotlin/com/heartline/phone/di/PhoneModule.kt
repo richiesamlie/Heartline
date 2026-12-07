@@ -110,7 +110,7 @@ val phoneModule = module {
             }
         }
     }
-    single { EcgSecondOpinion.fromAssets(androidContext()) }
+    single { EcgSecondOpinion.fromAssets(androidContext(), idleScope = get(APP_SCOPE)) }
     single { SettingsRepository(androidContext()) }
     single { UpdateRepository(androidContext(), BuildConfig.VERSION_NAME) }
     single { ReleaseSource("Heartline/${BuildConfig.VERSION_NAME} (Android)") }
@@ -118,7 +118,7 @@ val phoneModule = module {
     single { ProfileRepository(androidContext(), get()) }
     single { get<HeartlineDatabase>().heart() }
     single { HeartRepository(get()) }
-    single { com.heartline.phone.sleep.SleepMlEvaluator.fromAssets(androidContext(), get()) }
+    single { com.heartline.phone.sleep.SleepMlEvaluator.fromAssets(androidContext(), get(), idleScope = get(APP_SCOPE)) }
     single {
         val settings = get<SettingsRepository>()
         val profiles = get<ProfileRepository>()
@@ -190,9 +190,17 @@ val phoneModule = module {
         )
     }
     single {
-        // PaPaGei is loaded on first use (only once there are enough cuff checks to train on).
-        val papagei = com.heartline.phone.ml.RetryableHolder { PapageiEmbedder.fromAssets(androidContext()) }
-        BpRefiner(get(), get(), embedders = { listOfNotNull(MorphologyEmbedder, papagei.get()) })
+        // PaPaGei is loaded on first use (only once there are enough cuff checks to train on)
+        // and wrapped in a stable delegate so idle/trim eviction cleanly releases the native session.
+        val papagei = com.heartline.phone.ml.RetryableHolder(
+            idleTimeoutMs = com.heartline.phone.ml.MlModelRegistry.DEFAULT_IDLE_TIMEOUT_MS,
+            idleScope = get(APP_SCOPE),
+            register = true,
+        ) { PapageiEmbedder.fromAssets(androidContext()) }
+        val papageiEmbedder = com.heartline.shared.bp.PpgEmbedder { ppg, fs, features ->
+            papagei.get()?.embed(ppg, fs, features)
+        }
+        BpRefiner(get(), get(), embedders = { listOf(MorphologyEmbedder, papageiEmbedder) })
     }
     single {
         val notifier = get<PhoneNotifier>()

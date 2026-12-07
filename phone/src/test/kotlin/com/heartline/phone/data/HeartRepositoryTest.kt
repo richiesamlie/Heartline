@@ -518,4 +518,44 @@ class HeartRepositoryTest {
         assertTrue(repo.minutes(0L, Long.MAX_VALUE).first().isEmpty())
         assertTrue(repo.alerts.first().isEmpty())
     }
+
+    @Test
+    fun replaceSleepStagesForDayPrunesOlderThanRetentionWindow() = runBlocking {
+        val oldDay = 20_000L
+        val oldEpochMs = oldDay * 86_400_000L
+        repo.replaceSleepStagesForDay(
+            oldDay,
+            listOf(SleepStageEpoch(oldEpochMs, SleepStage.LIGHT, 0.1f, 0.7f, 0.1f, 0.1f)),
+        )
+        assertEquals(1, repo.sleepStagesForDay(oldDay).size)
+
+        val recentDay = oldDay + HeartRepository.SLEEP_STAGES_KEPT_DAYS + 5L
+        val recentEpochMs = recentDay * 86_400_000L
+        repo.replaceSleepStagesForDay(
+            recentDay,
+            listOf(SleepStageEpoch(recentEpochMs, SleepStage.DEEP, 0.1f, 0.1f, 0.7f, 0.1f)),
+        )
+        assertTrue(repo.sleepStagesForDay(oldDay).isEmpty())
+        assertEquals(1, repo.sleepStagesForDay(recentDay).size)
+    }
+
+    @Test
+    fun storeBatchMergesLargeMultiMinuteBatchAccurately() = runBlocking {
+        val minutes1 = (0 until 120).map { i ->
+            HrMinute(i * 60_000L, 65 + (i % 10), 60, 75, null, activity = HrContext.REST)
+        }
+        val minutes2 = (0 until 120 step 2).map { i ->
+            HrMinute(i * 60_000L, 68 + (i % 10), 58, 82, 32.0, activity = HrContext.REST)
+        }
+        coordinator.saveBatch(HrBatch("bulk-1", minutes1))
+        coordinator.saveBatch(HrBatch("bulk-2", minutes2))
+
+        val stored = repo.minutes(0L, Long.MAX_VALUE).first()
+        assertEquals(120, stored.size)
+        val merged0 = stored.first { it.minuteStartMs == 0L }
+        assertEquals(58, merged0.minBpm)
+        assertEquals(82, merged0.maxBpm)
+        assertEquals(32.0, merged0.rmssdMs!!, 1e-9)
+        assertNull(stored.first { it.minuteStartMs == 60_000L }.rmssdMs)
+    }
 }

@@ -397,4 +397,60 @@ class SleepMlEvaluatorTest {
         assertEquals(1, calls)
         assertTrue(repo.sleepStagesForDay(SleepAnalyzer.dayOf(day2End, zone)).isEmpty())
     }
+
+    @Test
+    fun persistedSignatureStoreReStagesAfterRestartWhenMotionOrHrCountsChange() = runBlocking {
+        val zone = ZoneOffset.UTC
+        val sleepStart = 1_780_441_200_000L
+        val sleepEnd = sleepStart + 60 * 30_000L
+        val sleepDay = SleepAnalyzer.dayOf(sleepEnd, zone)
+        val persisted = mutableMapOf<Long, String>()
+        val sigStore = object : SleepSignatureStore {
+            override fun get(sleepDay: Long): String? = persisted[sleepDay]
+
+            override fun put(sleepDay: Long, signature: String, pruneBeforeDay: Long) {
+                persisted[sleepDay] = signature
+            }
+        }
+
+        // Initial arrival: 60 HR + 30 motion epochs (valid coverage >= 25%).
+        val fullHr = makeEpochs(sleepStart, 60, withMot = false, withHr = true)
+        val initialMot = makeEpochs(sleepStart, 60, withMot = true, withHr = false).take(30)
+        repo.storeBatch(
+            HrBatch(
+                id = "sig-1",
+                minutes = emptyList(),
+                activities = listOf(
+                    ActivityChange(sleepStart, WatchActivity.ASLEEP),
+                    ActivityChange(sleepEnd, WatchActivity.PASSIVE),
+                ),
+                sleepEpochs = fullHr + initialMot,
+            ),
+        )
+
+        var calls = 0
+        val stager = SleepStager { f ->
+            calls++
+            Array(f.size) { floatArrayOf(0.1f, 0.7f, 0.1f, 0.1f) }
+        }
+        val afterGrace = sleepEnd + 15 * 60_000L
+
+        assertEquals(1, SleepMlEvaluator(repo, { stager }, zone = { zone }, signatureStore = sigStore).evaluateRecentIfNeeded(afterGrace))
+        assertEquals(1, calls)
+        assertTrue(persisted.containsKey(sleepDay))
+
+        // Fresh process with identical motCount/hrCount skips re-staging.
+        assertEquals(0, SleepMlEvaluator(repo, { stager }, zone = { zone }, signatureStore = sigStore).evaluateRecentIfNeeded(afterGrace + 60_000L))
+        assertEquals(1, calls)
+
+        // Delayed motion epochs arrive later for the same night -> higher motCount triggers re-staging after restart.
+        val lateMot = makeEpochs(sleepStart, 60, withMot = true, withHr = false).drop(30).take(15)
+        repo.storeBatch(HrBatch(id = "sig-2", minutes = emptyList(), sleepEpochs = lateMot))
+        assertEquals(1, SleepMlEvaluator(repo, { stager }, zone = { zone }, signatureStore = sigStore).evaluateRecentIfNeeded(afterGrace + 120_000L))
+        assertEquals(2, calls)
+
+        // Subsequent restart skips again now that persisted signature reflects 45 motion epochs.
+        assertEquals(0, SleepMlEvaluator(repo, { stager }, zone = { zone }, signatureStore = sigStore).evaluateRecentIfNeeded(afterGrace + 180_000L))
+        assertEquals(2, calls)
+    }
 }

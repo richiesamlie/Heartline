@@ -4,8 +4,10 @@
 package com.heartline.phone.sleep
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.heartline.logging.HLog
 import com.heartline.phone.data.HeartRepository
+import com.heartline.phone.ml.MlModelRegistry
 import com.heartline.phone.ml.OnnxInferenceDispatcher
 import com.heartline.phone.ml.RetryableHolder
 import com.heartline.shared.hr.ActivityChange
@@ -21,9 +23,36 @@ import com.heartline.shared.sleep.SleepTimeMode
 import com.heartline.shared.sleep.SleepWakeClassifier
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+internal interface SleepSignatureStore {
+    fun get(sleepDay: Long): String?
+
+    fun put(sleepDay: Long, signature: String, pruneBeforeDay: Long)
+}
+
+internal class PrefsSleepSignatureStore(private val prefs: SharedPreferences) : SleepSignatureStore {
+    @Synchronized
+    override fun get(sleepDay: Long): String? = prefs.getString("$KEY_PREFIX$sleepDay", null)
+
+    @Synchronized
+    override fun put(sleepDay: Long, signature: String, pruneBeforeDay: Long) {
+        val editor = prefs.edit().putString("$KEY_PREFIX$sleepDay", signature)
+        for (k in prefs.all.keys) {
+            if (!k.startsWith(KEY_PREFIX)) continue
+            val day = k.removePrefix(KEY_PREFIX).toLongOrNull() ?: continue
+            if (day < pruneBeforeDay) editor.remove(k)
+        }
+        editor.apply()
+    }
+
+    private companion object {
+        const val KEY_PREFIX = "d_"
+    }
+}
 
 /**
  * Evaluates completed nights on the phone using the Track 2 MS-TCN + BiGRU ONNX stager
@@ -38,6 +67,7 @@ class SleepMlEvaluator internal constructor(
     private val onClose: () -> Unit = {},
     private val zone: () -> ZoneId = ZoneId::systemDefault,
     private val now: () -> Long = System::currentTimeMillis,
+    private val signatureStore: SleepSignatureStore? = null,
 ) : AutoCloseable {
     private val evalMutex = Mutex()
     private val lastSignature = ConcurrentHashMap<Long, String>()
@@ -151,7 +181,9 @@ class SleepMlEvaluator internal constructor(
             if (!lastSignature.containsKey(day.day)) {
                 val existing = heart.sleepStagesForDay(day.day)
                 val expectedLast = startEpoch + (nEpochs - 1L) * EPOCH_MS
-                if (existing.size == nEpochs &&
+                val persistedMatch = signatureStore?.let { it.get(day.day) == sig } ?: true
+                if (persistedMatch &&
+                    existing.size == nEpochs &&
                     existing.firstOrNull()?.epochStartMs == startEpoch &&
                     existing.lastOrNull()?.epochStartMs == expectedLast
                 ) {
@@ -183,6 +215,7 @@ class SleepMlEvaluator internal constructor(
                 )
             }
             heart.replaceSleepStagesForDay(day.day, staged)
+            signatureStore?.put(day.day, sig, pruneBeforeDay = day.day - HeartRepository.SLEEP_STAGES_KEPT_DAYS)
             lastSignature[day.day] = sig
             lastSkipSignature.remove(day.day)
             stagedNights++
@@ -269,20 +302,33 @@ class SleepMlEvaluator internal constructor(
         private const val DAY_MS = 86_400_000L
         private const val TAG = "Heartline/Sleep"
 
-        fun fromAssets(context: Context, heart: HeartRepository): SleepMlEvaluator {
-            val stagerHolder = RetryableHolder { OnnxSleepStager.fromAssets(context) }
-            val overnightHolder = RetryableHolder {
+        fun fromAssets(context: Context, heart: HeartRepository, idleScope: CoroutineScope? = null): SleepMlEvaluator {
+            val stagerHolder = RetryableHolder(
+                idleTimeoutMs = MlModelRegistry.DEFAULT_IDLE_TIMEOUT_MS,
+                idleScope = idleScope,
+                register = true,
+            ) { OnnxSleepStager.fromAssets(context) }
+            val overnightHolder = RetryableHolder(
+                idleTimeoutMs = MlModelRegistry.DEFAULT_IDLE_TIMEOUT_MS,
+                idleScope = idleScope,
+                register = true,
+            ) {
                 runCatching {
                     val text = context.assets.open(OVERNIGHT_MODEL_ASSET).use { it.readBytes().decodeToString() }
                     SleepWakeClassifier.parse(text, includeHr = true)
                 }.onFailure { HLog.w(TAG, "overnight GBDT unavailable", it) }.getOrNull()
             }
-            val freeLivingHolder = RetryableHolder {
+            val freeLivingHolder = RetryableHolder(
+                idleTimeoutMs = MlModelRegistry.DEFAULT_IDLE_TIMEOUT_MS,
+                idleScope = idleScope,
+                register = true,
+            ) {
                 runCatching {
                     val text = context.assets.open(FREELIVING_MODEL_ASSET).use { it.readBytes().decodeToString() }
                     SleepWakeClassifier.parse(text, includeHr = false)
                 }.onFailure { HLog.w(TAG, "free-living GBDT unavailable", it) }.getOrNull()
             }
+            val sigStore = PrefsSleepSignatureStore(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE))
             return SleepMlEvaluator(
                 heart = heart,
                 stager = stagerHolder::get,
@@ -293,7 +339,10 @@ class SleepMlEvaluator internal constructor(
                     overnightHolder.close()
                     freeLivingHolder.close()
                 },
+                signatureStore = sigStore,
             )
         }
+
+        private const val PREFS_NAME = "sleep_ml_signatures"
     }
 }
