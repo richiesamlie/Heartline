@@ -7,7 +7,7 @@ original app, send them upstream to
 [selin2005/heartline](https://github.com/selin2005/heartline)).
 
 ## Before you start
-- **Questions and ideas:** talk to us in the [Heartline community on Telegram](https://t.me/HeartlineCommunity).
+- **Questions and ideas:** open an issue at [richiesamlie/Heartline Issues](https://github.com/richiesamlie/Heartline/issues) (upstream's Telegram group is for the official `selin2005/heartline` app only).
 - **Bugs:** open an issue using the *Bug report* form. It asks for the app versions (phone and
   watch), the watch model with its One UI Watch and Health Platform versions, and the phone
   model with its One UI / Android version.

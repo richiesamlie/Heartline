@@ -37,22 +37,23 @@ OpenCode console). The repository variable `OPENCODE_MODEL` picks another model 
 commit subjects (the run shows a warning with the reason).
 
 ### 3. Telegram announcements (optional)
-Releases are announced in the *Announcements & Builds* topic of the
-[community group](https://t.me/HeartlineCommunity) when the Build form's **Telegram** box is ticked
-(the default), for any channel, dev builds too: title, a short summary, the release notes and
-buttons to the download and the install guide.
+Releases can be announced in a Telegram group or forum topic when the Build or Promote form's
+**Telegram** box is ticked (**off by default** in `build.yml` and `promote.yml`), for any channel,
+dev builds too: title, a short summary, the release notes and buttons to the download and the install
+guide.
 
 1. In Telegram, open [@BotFather](https://t.me/BotFather), send `/newbot` and copy the token.
-2. Add the bot to the group as an **admin** that can post messages (and manage topics, if the
-   group asks for it).
-3. Find the topic's ID: open the *Announcements & Builds* topic, copy a message link
-   (`https://t.me/HeartlineCommunity/<topic id>/<message id>`); the first number is the topic ID.
+2. Add the bot to your target group as an **admin** that can post messages (and manage topics, if
+   the group uses forum topics).
+3. If posting to a forum topic, find its topic ID from a message link in that topic
+   (`https://t.me/<group>/<topic id>/<message id>`); the first number is the topic ID.
 4. In GitHub → Settings → Secrets and variables → Actions:
    - secret `TELEGRAM_BOT_TOKEN`: the bot token;
-   - variable `TELEGRAM_THREAD_ID`: the topic ID, only if it isn't `5` (*Announcements & Builds*,
-     the default). Set it under **Variables**, not Secrets;
-   - variable `TELEGRAM_CHAT_ID`: only if the group isn't `@HeartlineCommunity` (a private group
-     uses its numeric ID, `-100…`).
+   - variable `TELEGRAM_CHAT_ID`: the target chat username (`@group`) or numeric ID (`-100…`);
+     required — there is no default group, and announcements are skipped if either
+     `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID` is unset;
+   - variable `TELEGRAM_THREAD_ID`: optional forum topic ID (set under **Variables**, not Secrets;
+     leaving it empty posts to the General topic).
 
 The message is sent only after the whole build succeeded and the release is published. Network
 errors and Telegram rate limits are retried; if it still fails (wrong token, bot not an admin,
@@ -72,9 +73,9 @@ GitHub → Actions → **Build** → Run workflow:
 |---|---|
 | Branch | The branch to build (default `main`); a tag or commit SHA works too. Build stable releases from `main`; the workflow warns otherwise. |
 | Version | `X.Y.Z`, without suffix |
-| Channel | **stable**: `vX.Y.Z` (or `vX.Y.Z.W`), the latest release. **beta**: `…-beta.N` (N counts up by itself), a pre-release. **dev**: `…-dev.<run>`, the newest code for early testers. |
+| Channel | **stable**: `vX.Y.Z` (or `vX.Y.Z.W`), the latest release. **beta**: `…-beta.N` (N counts up by itself), a pre-release. **dev**: `…-dev.N` (N counts up sequentially per base), the newest code for early testers. |
 | Release | **publish**: released right away. **draft**: saved as a draft release (APKs, notes and checksums attached, not visible to the app or users), published later on GitHub. **off**: the APKs are only kept as run artifacts |
-| Telegram | Ticked (the default): the release is announced in the Telegram topic, for any channel, dev builds too; for a draft, when it's published. Unticked: no post. Promote has the same box. |
+| Telegram | Unticked by default in Build and Promote. When ticked (and `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` are set), the release is announced in Telegram, for any channel, dev builds too; for a draft, when it's published. |
 | Run lint and tests | Leave on for anything users will get |
 
 Who is offered what in the app depends on the user's update channel (Settings → Updates):
@@ -223,6 +224,22 @@ Tests: `ReleaseSourceTest` (a local HTTP server: `206`, `200`, `416`, the hash),
 (reuse, damaged file, continuing, other versions, checksum, cleanup) and
 `UpdateDownloadWorkerTest` (ready notification, retry, the screen's states, the installer
 hand-over).
+
+## In-app updates (watch)
+The Wear OS GitHub build can also update itself directly on the watch (`wear/.../update/WatchUpdater.kt`),
+reusing the shared `GitHubReleaseClient` in `:shared` (disabled in the `play` build type via
+`BuildConfig.UPDATER` and `wear/src/play/AndroidManifest.xml`).
+
+- **Checking & channels.** Open *Settings → Version* on the watch to check GitHub Releases for the
+  selected update channel (**Stable**, **Beta**, or **Development**).
+- **Downloading & verifying.** Downloads `Heartline-watch-<version>.apk` over allowlisted HTTPS
+  GitHub hosts, resumes partial downloads, and verifies the full APK's SHA-256 against `SHA256SUMS`
+  before staging.
+- **Installing.** Requests "Install unknown apps" when needed and commits the verified APK through
+  `PackageInstaller`, with `WatchInstallResultReceiver` surfacing system confirmation notifications
+  when the watch screen is not in the foreground.
+
+Tests: `WatchUpdaterTest` (`wear/src/test/kotlin/com/heartline/wear/update/WatchUpdaterTest.kt`).
 
 ## Google Play
 This fork ships via GitHub Releases only, so Play bundle builds are off by default in the **Build**

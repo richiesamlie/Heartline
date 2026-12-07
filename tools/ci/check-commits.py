@@ -11,10 +11,19 @@ import subprocess
 import sys
 
 rng = sys.argv[1] if len(sys.argv) > 1 else "origin/main..HEAD"
-AUTHOR = re.compile(r"claude|anthropic", re.I)
-TRAILER = re.compile(r"^\s*(co-authored-by:.*(claude|anthropic)|claude-session:|.*generated with \[?claude code|.*claude\.ai/code)", re.I | re.M)
+if not rng or rng.startswith("-") or any(c.isspace() for c in rng):
+    print(f"invalid revision range: {rng!r}", file=sys.stderr)
+    sys.exit(1)
+AUTHOR = re.compile(
+    r"\b(claude|anthropic|openai|chatgpt|copilot|github-copilot|cursor|gemini|codex|windsurf|aider|devin|antigravity)\b|noreply@anthropic\.com",
+    re.I,
+)
+TRAILER = re.compile(
+    r"^\s*(co-authored-by:.*\b(claude|anthropic|openai|chatgpt|copilot|cursor|gemini|codex|windsurf|aider|devin|antigravity)\b|claude-session:|.*generated (with|by) \[?(claude|chatgpt|openai|copilot|cursor|gemini|codex|ai)\b|.*claude\.ai/code)",
+    re.I | re.M,
+)
 
-log = subprocess.run(["git", "log", "--format=%H%x1f%an <%ae>%x1f%cn <%ce>%x1f%B%x1e", rng], capture_output=True, text=True, check=True).stdout
+log = subprocess.run(["git", "log", "--format=%H%x1f%an <%ae>%x1f%cn <%ce>%x1f%B%x1e", rng, "--"], capture_output=True, text=True, check=True).stdout
 bad = []
 for entry in filter(str.strip, log.split("\x1e")):
     sha, author, committer, body = entry.strip().split("\x1f", 3)

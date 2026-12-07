@@ -41,14 +41,14 @@ is also a prerequisite for the Google Play release (see [PLAY_STORE.md](PLAY_STO
 | Feature | Tracker | Rate / length | Where in the code |
 |---|---|---|---|
 | ECG | `ECG_ON_DEMAND` (+ its PPG channel for pulse arrival time) | 500 Hz, 30 s | `wear/.../sensor/sdk/SdkEcgSource.kt` |
-| Blood pressure, quick | `PPG_ON_DEMAND` (green + IR + red when offered, green alone otherwise) + Android accelerometer, gyroscope, rotation vector (fastest) | 100 Hz, 20–60 s | `SdkPpgSource.kt`, `ImuRecorder.kt` |
-| Blood pressure, precise | `ECG_ON_DEMAND` (ECG + its PPG) + the same motion sensors, with the arm-raise maneuver | 500 Hz, 34 s | `SdkEcgSource.kt`, `ui/bp/BpMeasureViewModel.kt` |
-| Blood pressure, before recording | `SKIN_TEMPERATURE_ON_DEMAND`, then `EDA_CONTINUOUS` (5 s) when available | a few seconds each | `BpAuxSensors.kt` |
-| Heart rate, HRV, irregular rhythm | `HEART_RATE_CONTINUOUS` (heart rate + inter-beat intervals) | 1 Hz, background | `SdkHrSource.kt`, `monitor/` |
-| SpO₂ | `SPO2_ON_DEMAND` | ~30 s | `SdkQuickSources.kt` |
-| Skin temperature | `SKIN_TEMPERATURE_ON_DEMAND` (Watch5 and newer) | a few seconds | `SdkQuickSources.kt` |
-| Stress | `HEART_RATE_CONTINUOUS` IBIs + `EDA_CONTINUOUS` (Watch8 and newer) | ~1 min | `QuickSources.kt` |
-| Body composition | `BIA_ON_DEMAND` with a `TrackerUserProfile` (age, sex, height, weight) | ~15 s | `SdkQuickSources.kt` |
+| Blood pressure, quick | `PPG_ON_DEMAND` (green + IR + red when offered, green alone otherwise) + Android accelerometer, gyroscope, rotation vector (fastest) | 100 Hz, 20–60 s | `wear/.../sensor/sdk/SdkPpgSource.kt`, `wear/.../sensor/ImuRecorder.kt` |
+| Blood pressure, precise | `ECG_ON_DEMAND` (ECG + its PPG) + the same motion sensors, with the arm-raise maneuver | 500 Hz, 34 s | `wear/.../sensor/sdk/SdkEcgSource.kt`, `wear/.../bp/BpSessionRunner.kt`, `wear/.../ui/bp/BpMeasureViewModel.kt` |
+| Blood pressure, before recording | `SKIN_TEMPERATURE_ON_DEMAND`, then `EDA_CONTINUOUS` (5 s) when available | a few seconds each | `wear/.../sensor/sdk/SdkBpAuxSensors.kt`, `wear/.../sensor/BpAuxSensors.kt` |
+| Heart rate, HRV, irregular rhythm | `HEART_RATE_CONTINUOUS` (heart rate + inter-beat intervals) | 1 Hz, background | `wear/.../sensor/sdk/SdkHrSource.kt`, `wear/.../monitor/` |
+| SpO₂ | `SPO2_ON_DEMAND` | ~30 s | `wear/.../sensor/sdk/SdkQuickSources.kt` |
+| Skin temperature | `SKIN_TEMPERATURE_ON_DEMAND` (Watch5 and newer) | a few seconds | `wear/.../sensor/sdk/SdkQuickSources.kt` |
+| Stress | `HEART_RATE_CONTINUOUS` IBIs + `EDA_CONTINUOUS` (Watch8 and newer) | ~1 min | `wear/.../sensor/sdk/SdkQuickSources.kt`, `wear/.../sensor/QuickSources.kt` |
+| Body composition | `BIA_ON_DEMAND` with a `TrackerUserProfile` (age, sex, height, weight) | ~15 s | `wear/.../sensor/sdk/SdkQuickSources.kt` |
 
 Only one on-demand tracker can run at a time, only in the foreground, and for about 30 seconds.
 Several continuous trackers can run together. With the screen off they deliver batched data, and
@@ -62,12 +62,16 @@ Several continuous trackers can run together. With the screen off they deliver b
 | Heart rate | `android.permission.health.READ_HEART_RATE` |
 | SpO₂ | `android.permission.health.READ_OXYGEN_SATURATION` |
 | Skin temperature | `android.permission.health.READ_SKIN_TEMPERATURE` |
-| Accelerometer (motion check) | `android.permission.ACTIVITY_RECOGNITION` |
+| Accelerometer (motion check, sleep epochs) | `android.permission.ACTIVITY_RECOGNITION` |
+| High-rate IMU during blood pressure capture | `android.permission.HIGH_SAMPLING_RATE_SENSORS` |
 | Background heart rate | `android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND` |
 
-On Android 15 and older, `BODY_SENSORS` (and `BODY_SENSORS_BACKGROUND`) cover them. The watch
-manifest also declares `<queries><package android:name="com.samsung.android.service.health" /></queries>`
-so the SDK can find the service.
+On Android 15 and older, `BODY_SENSORS` (and `BODY_SENSORS_BACKGROUND`) cover them. Alongside the
+Samsung Health Sensor SDK, background passive HR, steps, and sleep/activity transitions come from
+Android Health Services (`PassiveHeartRateService`), and low-power 20 Hz hardware-batched
+accelerometry is collected by `wear/.../monitor/SleepEpochCollector.kt` for sleep stage estimation.
+The watch manifest declares `<queries>` for both `com.samsung.android.service.health` and
+`com.google.android.wearable.healthservices`.
 
 ## Things we learned on real watches
 - **ECG contact:** `LEAD_OFF` only reports a meaningful value on the first sample of a batch; the

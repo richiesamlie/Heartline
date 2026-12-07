@@ -4,12 +4,12 @@
 """
 Release helpers for the Build workflow.
 
-  release.py version --base 1.2.0 --channel beta --run 57
+  release.py version --base 1.2.0 --channel beta
       Prints the version name for the channel: 1.2.0 (stable), 1.2.0-beta.N (next free N for
-      that base), 1.2.0-dev.57 (dev), the previous tag the notes start from and the Android
-      versionCode (minutes since 2026, so it counts up with every build of every channel), as
-      GitHub output lines (version=…, previous=…, code=…). Every build must sort above every
-      stable and beta release so far.
+      that base), 1.2.0-dev.N (next free N for that base), the previous tag the notes start from
+      and the Android versionCode (minutes since 2026, so it counts up with every build of every
+      channel), as GitHub output lines (version=…, previous=…, code=…). Every build must sort
+      above every stable and beta release so far.
 
   release.py notes --version 1.2.0-beta.3 --out notes.md --changelog CHANGELOG.md [--previous TAG]
       Writes user-facing release notes. With --changelog they cover the commits since the newest
@@ -68,6 +68,16 @@ def git(*args: str) -> str:
     return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout.strip()
 
 
+def _safe_ref(ref: str, label: str = "ref") -> str:
+    if not ref or ref.startswith("-") or any(c.isspace() for c in ref):
+        sys.exit(f"::error::Invalid {label}: {ref!r}")
+    return ref
+
+
+def redact_secret(text: str, secret: str) -> str:
+    return text.replace(secret, "[REDACTED]") if secret else text
+
+
 def parse(tag: str):
     m = SEMVER.match(tag)
     if not m:
@@ -95,7 +105,7 @@ def same_base(a, b) -> bool:
 def tags(extra=()):
     """The version tags, plus [extra] (the tags of draft releases, which have no git tag yet)."""
     out = {}
-    for t in [*git("tag", "--list", "v*").splitlines(), *extra]:
+    for t in [*git("tag", "--list", "--", "v*").splitlines(), *extra]:
         v = parse(t.strip())
         if v:
             out[t.strip()] = v
@@ -103,6 +113,8 @@ def tags(extra=()):
 
 
 def is_ancestor(tag: str) -> bool:
+    if not tag or tag.startswith("-") or any(c.isspace() for c in tag):
+        return False
     return subprocess.run(["git", "merge-base", "--is-ancestor", tag, "HEAD"], capture_output=True).returncode == 0
 
 
@@ -118,7 +130,11 @@ def cmd_version(a) -> None:
     if not base or base[3]:
         sys.exit(f"::error::The version must look like 1.2.0 or 0.0.2.102 (no suffix; the channel adds it), got '{a.base}'")
     # Drafts count too: their tag only exists once they're published.
-    known = open(a.known_tags, encoding="utf-8").read().split() if a.known_tags and os.path.exists(a.known_tags) else []
+    if a.known_tags and os.path.exists(a.known_tags):
+        with open(a.known_tags, encoding="utf-8") as f:
+            known = f.read().split()
+    else:
+        known = []
     all_tags = tags(known)
     b = base_of(base)
     if a.channel == "stable":
@@ -147,23 +163,26 @@ def cmd_version(a) -> None:
     wanted = {"stable": ("stable",), "beta": ("stable", "beta"), "dev": ("stable", "beta", "dev")}[a.channel]
     previous = ""
     for t, v in reversed(all_tags):
-        if sort_key(v) < sort_key(current) and channel_of(v) in wanted and git("tag", "--list", t) and is_ancestor(t):
+        if sort_key(v) < sort_key(current) and channel_of(v) in wanted and git("tag", "--list", "--", t) and is_ancestor(t):
             previous = t
             break
     print(f"version={name}")
     print(f"previous={previous}")
-    print(f"code={version_code()}")
+    print(f"code={version_code(min_code=getattr(a, 'min_code', None))}")
 
 
 # 2026-01-01 00:00 UTC. Every build's versionCode is the minutes since then.
 CODE_EPOCH = 1767225600
 
 
-def version_code(now=None) -> int:
+def version_code(now=None, min_code: int | None = None) -> int:
     """The Android versionCode: minutes since 2026-01-01 UTC. Counts up with every build of every
     channel (dev, beta, stable and Promote), so any later build installs over any earlier one, and
     stays below Google Play's 2100000000 for thousands of years."""
-    return int(((time.time() if now is None else now) - CODE_EPOCH) // 60)
+    code = int(((time.time() if now is None else now) - CODE_EPOCH) // 60)
+    if min_code is not None and code <= min_code:
+        return min_code + 1
+    return code
 
 
 # Commits that only touch these never reach the release notes: agent and CI setup, workflows,
@@ -180,8 +199,12 @@ DOCS_LINE = "Documentation, terms and policy updates"
 def commits(previous: str):
     """Commit messages since [previous] that matter to users, whether docs changed too, and the
     outside contributors to thank as (login, commit subject)."""
-    rng = f"{previous}..HEAD" if previous else "HEAD"
-    raw = git("log", "--no-merges", "--format=%x1e%s%n%b%x1f", "--name-only", rng)
+    if previous:
+        _safe_ref(previous, "previous")
+        rng = f"{previous}..HEAD"
+    else:
+        rng = "HEAD"
+    raw = git("log", "--no-merges", "--format=%x1e%s%n%b%x1f", "--name-only", rng, "--")
     entries, docs, thanks = [], False, []
     for block in raw.split("\x1e"):
         if not block.strip():
@@ -345,13 +368,28 @@ def plain_notes(entries, docs: bool = False) -> str:
 
 
 def add_to_changelog(path: str, version: str, notes: str) -> None:
-    today = datetime.date.today().isoformat()
+    today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     section = f"## {version} — {today}\n\n{notes.strip()}\n"
-    text = open(path, encoding="utf-8").read() if os.path.exists(path) else "# Changelog\n"
-    text = re.sub(rf"^## {re.escape(version)} .*?(?=^## |\Z)", "", text, flags=re.M | re.S)
-    m = re.search(r"^## ", text, flags=re.M)
-    text = (text[: m.start()] + section + "\n" + text[m.start():]) if m else text.rstrip() + "\n\n" + section
-    open(path, "w", encoding="utf-8").write(text)
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    else:
+        text = "# Changelog\n"
+    text = re.sub(rf"^## {re.escape(version)}(?:\s|$).*?(?=^## |\Z)", "", text, flags=re.M | re.S)
+    headings = list(re.finditer(r"^## (.*)$", text, flags=re.M))
+    if not headings:
+        text = text.rstrip() + "\n\n" + section
+    elif re.match(r"^unreleased(?:\s|$)", headings[0].group(1).strip(), re.I):
+        if len(headings) > 1:
+            pos = headings[1].start()
+            text = text[:pos].rstrip() + "\n\n" + section + "\n" + text[pos:].lstrip("\n")
+        else:
+            text = text.rstrip() + "\n\n" + section
+    else:
+        pos = headings[0].start()
+        text = text[:pos] + section + "\n" + text[pos:]
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
 
 
 def changelog_base(path: str, version: str):
@@ -364,13 +402,16 @@ def changelog_base(path: str, version: str):
         return ""
     current = parse(version)
     stable_only = current is not None and channel_of(current) == "stable"
-    text = open(path, encoding="utf-8").read()
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
     missing = []
     for listed in re.findall(r"^## (\S+)", text, flags=re.M):
         v = parse(listed)
-        if stable_only and (v is None or channel_of(v) != "stable"):
+        if v is None:
             continue
-        if listed != version and git("tag", "--list", f"v{listed}"):
+        if stable_only and channel_of(v) != "stable":
+            continue
+        if listed != version and git("tag", "--list", "--", f"v{listed}"):
             if missing:
                 print(
                     f"Note: {len(missing)} version(s) in {path} have no git tag (newest: {missing[0]}); using v{listed}",
@@ -395,10 +436,15 @@ def bump_base(v) -> str:
 
 def cmd_next_base(a) -> None:
     """Picks the base X.Y.Z[.W] version for an automatic dev build on main."""
-    known = open(a.known_tags, encoding="utf-8").read().split() if a.known_tags and os.path.exists(a.known_tags) else []
+    if a.known_tags and os.path.exists(a.known_tags):
+        with open(a.known_tags, encoding="utf-8") as f:
+            known = f.read().split()
+    else:
+        known = []
     candidates = [v for _, v in tags(known)]
     if a.changelog and os.path.exists(a.changelog):
-        text = open(a.changelog, encoding="utf-8").read()
+        with open(a.changelog, encoding="utf-8") as f:
+            text = f.read()
         for listed in re.findall(r"^## (\S+)", text, flags=re.M):
             v = parse(listed)
             if v:
@@ -431,7 +477,7 @@ def cmd_notes(a) -> None:
         a.previous = changelog_base(a.changelog, a.version) or a.previous
     print(f"Release notes for {a.version}: commits since {a.previous or 'the first commit'}", file=sys.stderr)
     entries, docs, thanks = commits(a.previous)
-    stat = git("diff", "--shortstat", a.previous, "HEAD") if a.previous else "first release"
+    stat = git("diff", "--shortstat", _safe_ref(a.previous, "previous"), "HEAD", "--") if a.previous else "first release"
     notes = ai_notes(a.version, entries, docs, stat, thanks) or plain_notes(entries, docs)
     notes = no_mentions(with_thanks(notes, thanks), keep=[login for login, _ in thanks])
     with open(a.out, "w", encoding="utf-8") as f:
@@ -444,11 +490,32 @@ def cmd_notes(a) -> None:
 def inline_html(text: str) -> str:
     """Markdown inline code, bold and links to Telegram HTML, everything else escaped."""
     out = html.escape(text, quote=False)
-    out = re.sub(r"`([^`]+)`", r"<code>\1</code>", out)
+    placeholders: dict[str, str] = {}
+
+    def hold_code(m: re.Match) -> str:
+        token = f"\x00PH{len(placeholders)}\x00"
+        placeholders[token] = f"<code>{m.group(1)}</code>"
+        return token
+
+    def hold_link(m: re.Match) -> str:
+        token = f"\x00PH{len(placeholders)}\x00"
+        label = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", m.group(1))
+        href = m.group(2).replace('"', "&quot;").replace("'", "&#x27;")
+        placeholders[token] = f'<a href="{href}">{label}</a>'
+        return token
+
+    out = re.sub(r"`([^`]+)`", hold_code, out)
+    out = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", hold_link, out)
     out = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", out)
-    out = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r'<a href="\2">\1</a>', out)
-    # A tagged contributor is a GitHub login: Telegram would link "@name" to its own user of that name.
-    return re.sub(r"(?<![\w>/.-])@([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)(?![\w<])", r'<a href="https://github.com/\1">@\1</a>', out)
+    # Link @user mentions only outside code spans, links, and existing HTML tags.
+    mention_re = re.compile(r"(?<![\w>/.-])@([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)(?![\w<])")
+    parts = re.split(r"(<[^>]+>|\x00PH\d+\x00)", out)
+    for i in range(0, len(parts), 2):
+        parts[i] = mention_re.sub(r'<a href="https://github.com/\1">@\1</a>', parts[i])
+    out = "".join(parts)
+    if placeholders:
+        out = re.sub(r"\x00PH\d+\x00", lambda m: placeholders[m.group(0)], out)
+    return out
 
 
 def notes_html(notes: str) -> str:
@@ -463,6 +530,20 @@ def notes_html(notes: str) -> str:
         elif s:
             lines.append(inline_html(s))
     return "\n".join(lines)
+
+
+def _fit_escaped_plain(plain: str, budget: int) -> str:
+    if budget <= 0 or not plain:
+        return ""
+    out = []
+    used = 0
+    for ch in plain:
+        esc = html.escape(ch, quote=False)
+        if used + len(esc) > budget:
+            break
+        out.append(esc)
+        used += len(esc)
+    return "".join(out)
 
 
 def summary(version: str, notes: str):
@@ -488,11 +569,34 @@ def telegram_message(version: str, channel: str, notes: str, release_url: str, s
     head = title + ("\n\n" + html.escape(summary_text, quote=False) if summary_text else "")
     tail = f"\n\n{html.escape(how, quote=False)}"
     body = notes_html(notes)
-    room = TELEGRAM_LIMIT - len(head) - len(tail) - 80
-    if len(body) > room:
-        # Cut on a line boundary so no HTML tag is split, and point to the full notes.
-        body = body[:room].rsplit("\n", 1)[0] + f'\n… <a href="{html.escape(release_url)}">full notes</a>'
-    return f"{head}\n\n{body}{tail}"
+    max_body = TELEGRAM_LIMIT - len(head) - len(tail) - 2
+    if len(body) <= max_body:
+        return f"{head}\n\n{body}{tail}"
+    more_bare = f'… <a href="{html.escape(release_url, quote=True)}">full notes</a>'
+    more_line = "\n" + more_bare
+    room = max_body - len(more_line)
+    if room > 0:
+        kept = []
+        used = 0
+        for line in body.splitlines():
+            needed = len(line) if not kept else len(line) + 1
+            if used + needed > room:
+                break
+            kept.append(line)
+            used += needed
+        if kept:
+            body = "\n".join(kept) + more_line
+        else:
+            first_plain = html.unescape(re.sub(r"<[^>]+>", "", body.splitlines()[0]))
+            prefix = _fit_escaped_plain(first_plain, room)
+            body = (prefix + more_line) if prefix else more_bare
+        return f"{head}\n\n{body}{tail}"
+    if len(head) + 2 + len(more_bare) + len(tail) <= TELEGRAM_LIMIT:
+        return f"{head}\n\n{more_bare}{tail}"
+    summary_budget = TELEGRAM_LIMIT - len(title) - 2 - 2 - len(more_bare) - len(tail) - 2
+    trimmed_summary = _fit_escaped_plain(summary_text or "", max(0, summary_budget))
+    head = title + ("\n\n" + trimmed_summary if trimmed_summary else "")
+    return f"{head}\n\n{more_bare}{tail}"
 
 
 def notes_from_body(body: str) -> str:
@@ -505,13 +609,14 @@ def notes_from_body(body: str) -> str:
 
 
 def cmd_release_notes(a) -> None:
+    tag = _safe_ref(a.tag, "tag")
     body = subprocess.run(
-        ["gh", "release", "view", a.tag, "--json", "body", "--jq", ".body"],
+        ["gh", "release", "view", "--json", "body", "--jq", ".body", "--", tag],
         capture_output=True, text=True, check=True,
     ).stdout
     notes = notes_from_body(body)
     if not notes:
-        sys.exit(f"::error::No release notes found in {a.tag}")
+        sys.exit(f"::error::No release notes found in {tag}")
     with open(a.out, "w", encoding="utf-8") as f:
         f.write(notes + "\n")
     print(notes)
@@ -521,7 +626,8 @@ def cmd_telegram(a) -> None:
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
     chat = os.environ.get("TELEGRAM_CHAT_ID", "")
     thread = os.environ.get("TELEGRAM_THREAD_ID", "")
-    notes = open(a.notes, encoding="utf-8").read()
+    with open(a.notes, encoding="utf-8") as f:
+        notes = f.read()
     text = telegram_message(a.version, a.channel, notes, a.release_url, summary(a.version, notes))
     guide = f"https://github.com/{a.repo}/blob/main/docs/DEVICE_TESTING.md#2-install"
     payload = {
@@ -563,10 +669,10 @@ def cmd_telegram(a) -> None:
                 print(f"::warning::Telegram posted outside topic {wanted}; check TELEGRAM_THREAD_ID")
             break
         except urllib.error.HTTPError as e:
-            reason = f"{e.code} {e.read().decode(errors='replace')}"
+            reason = redact_secret(f"{e.code} {e.read().decode(errors='replace')}", token)
             retry = e.code == 429 or e.code >= 500
         except (urllib.error.URLError, TimeoutError, OSError) as e:
-            reason, retry = str(e), True
+            reason, retry = redact_secret(str(e), token), True
         if not retry or attempt == 4:
             sys.exit(f"::error::Telegram announcement failed: {reason}")
         print(f"Telegram attempt {attempt} failed ({reason}); retrying", file=sys.stderr)
@@ -591,7 +697,7 @@ def cmd_ai_check(a) -> None:
         problems.append("the model gave no answer")
 
     entries, docs, thanks = commits(a.previous)
-    stat = git("diff", "--shortstat", a.previous, "HEAD") if a.previous else "first release"
+    stat = git("diff", "--shortstat", _safe_ref(a.previous, "previous"), "HEAD", "--") if a.previous else "first release"
     started = time.time()
     notes = ai_notes(a.version, entries, docs, stat, thanks)
     print(f"\n2. Release notes from {len(entries)} commits since {a.previous or 'the first commit'} ({time.time() - started:.1f} s):\n{notes}")
@@ -627,7 +733,8 @@ def main() -> None:
     v = sub.add_parser("version")
     v.add_argument("--base", required=True)
     v.add_argument("--channel", choices=["stable", "beta", "dev"], required=True)
-    v.add_argument("--run", default="0")
+    v.add_argument("--run", default="", help="ignored; dev builds use sequential dev.N per base")
+    v.add_argument("--min-code", type=int, default=None, help="ensure versionCode is strictly greater than this value")
     v.add_argument("--known-tags", help="file with the tags of every GitHub release, drafts included")
     n = sub.add_parser("notes")
     n.add_argument("--version", required=True)
@@ -665,7 +772,9 @@ def main() -> None:
     elif a.cmd == "release-notes":
         cmd_release_notes(a)
     else:
-        add_to_changelog(a.changelog, a.version, open(a.notes, encoding="utf-8").read())
+        with open(a.notes, encoding="utf-8") as f:
+            notes = f.read()
+        add_to_changelog(a.changelog, a.version, notes)
 
 
 if __name__ == "__main__":

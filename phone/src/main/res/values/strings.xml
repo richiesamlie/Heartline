@@ -75,7 +75,7 @@
 
     <string name="ecg_explain_sinus">Your heart beat in a uniform pattern between 50 and 100 bpm. This is the pattern usually seen in a normally beating heart.</string>
     <string name="ecg_explain_afib">Your heart beat in an irregular pattern. This can be a sign of atrial fibrillation (AFib). If you haven\'t been told you have AFib, talk to your doctor.</string>
-    <string name="ecg_explain_high_hr">Your heart rate was over 120 bpm, so the rhythm couldn\'t be checked. Exercise, stress, alcohol or dehydration can raise your heart rate.</string>
+    <string name="ecg_explain_high_hr">Your heart rate was over 120 bpm, so sinus rhythm couldn\'t be confirmed (signs of AFib are still checked up to 150 bpm). Exercise, stress, alcohol or dehydration can raise your heart rate.</string>
     <string name="ecg_explain_low_hr">Your heart rate was under 50 bpm, so the rhythm couldn\'t be checked. Some medicines and very good fitness can lower your heart rate.</string>
     <string name="ecg_explain_inconclusive">The recording couldn\'t be classified. Make sure your arm is resting and try again.</string>
     <string name="ecg_explain_frequent_extra_beats">Your heart beat in a sinus rhythm, but more than one in ten beats came early. Extra beats are common and often harmless; if you have many of them, or they come with symptoms, talk to your doctor.</string>
@@ -208,8 +208,8 @@
     <string name="alert_stress_score">stress %1$d</string>
     <string name="alert_stress_title">Signs of stress for a while</string>
     <string name="alert_stress_text">For about an hour your heart rate and its variability have looked stressed. A minute of slow breathing can help.</string>
-    <string name="alert_combined_title">Your body may be fighting something</string>
-    <string name="alert_combined_text">Last night your skin temperature was about %1$s °C higher than usual and your heart rate in sleep was raised too. Rest, drink enough, and measure your body temperature if you feel unwell.</string>
+    <string name="alert_combined_title">Warmer skin and higher sleeping heart rate</string>
+    <string name="alert_combined_text">Last night your skin temperature was about %1$s °C higher than usual and your heart rate in sleep was higher too. Consider resting, drinking enough, and checking your body temperature with a thermometer if you feel unwell.</string>
     <string name="alert_high_rest_normal_text">While you were resting, your heart rate stayed high for over 10 minutes: up to %1$d bpm, %2$d%% above your usual %3$d bpm.</string>
     <string name="alert_high_sleep_normal_text">While you were asleep, your heart rate stayed high for over 10 minutes: up to %1$d bpm, %2$d%% above your usual %3$d bpm.</string>
     <string name="alert_low_rest_normal_text">While you were resting, your heart rate stayed low for over 10 minutes: down to %1$d bpm, %2$d%% below your usual %3$d bpm.</string>
@@ -268,7 +268,7 @@
     <string name="postural_report_rise">Rise</string>
     <string name="postural_report_date">Date</string>
     <string name="postural_report_time">Time</string>
-    <string name="postural_report_guidance">Each rise compares the resting heart rate in the minutes before getting up with the highest rate held within 10 minutes after. A rise of 30 bpm or more counts (40 bpm from 12 to 19 years). Brisk walking and workouts are left out.</string>
+    <string name="postural_report_guidance">Each rise compares the resting heart rate in the minutes before getting up with the highest rate held within 10 minutes after. A rise of 30 bpm or more counts. Brisk walking and workouts are left out.</string>
     <string name="postural_report_patient">%1$s · %2$s</string>
     <string name="postural_report_period">%1$s – %2$s</string>
     <string name="postural_report_summary_rows">Summary</string>
@@ -467,7 +467,7 @@
     <string name="about_disclaimer_body">Heartline isn\'t a medical device. It can\'t diagnose, treat or rule out any condition, and it can\'t detect heart attacks, blood clots or stroke. Don\'t change your medication or treatment based on it. If you think you\'re having a medical emergency, call emergency services.</string>
     <string name="about_privacy_title">Your data</string>
     <string name="about_privacy_body">Measurements stay on your watch and phone. There\'s no account, no server, no analytics and no ads. Data only leaves your devices when you share or export it.</string>
-    <string name="about_licenses_body">Heartline is free software under the GNU AGPL-3.0-or-later. It includes: Samsung Health Sensor SDK 1.4.1 (Samsung Health Partner Service &amp; SDK License); ECGFounder model and ONNX Runtime (MIT); PaPaGei model (BSD-3-Clause-Clear); Inter typeface (SIL Open Font License 1.1); AndroidX, Kotlin, kotlinx and Koin (Apache License 2.0); Google Play services (Android SDK License). Details: THIRD_PARTY_NOTICES.md in the source code.</string>
+    <string name="about_licenses_body">Heartline is free software under the GNU AGPL-3.0-or-later. It includes: Samsung Health Sensor SDK 1.4.1 (Samsung Health Partner Service &amp; SDK License); ECGFounder model and ONNX Runtime (MIT); PaPaGei model (BSD-3-Clause-Clear); sleep staging models trained on open-access datasets (ODC-By 1.0 and CC BY 4.0); Inter typeface (SIL Open Font License 1.1); AndroidX, Kotlin, kotlinx and Koin (Apache License 2.0); Google Play services (Android SDK License). Details: THIRD_PARTY_NOTICES.md in the source code.</string>
 
     <string name="a11y_ecg_strip">ECG waveform, %1$d seconds. Scroll sideways to see all of it.</string>
     <string name="a11y_hr_chart">Heart rate today, from %1$d to %2$d beats per minute</string>
@@ -891,8 +891,6 @@
     <string name="about_source_code">Source code</string>
     <string name="about_license">Licensed under the %1$s</string>
     <string name="about_report_issue">Report a problem</string>
-    <string name="about_community">Community on Telegram</string>
-    <string name="about_community_sub">Questions, tips and news</string>
     <string name="whats_new_title">What\'s new</string>
 
     <!-- Updates -->

@@ -192,7 +192,8 @@ Applied to every PPG before analysis (quick green and IR, precise PPG):
 1. **Missing values.** The SDK's placeholder `-1`, non-finite values, and exact zeros before the
    first non-zero sample become missing.
 2. If fewer than `MIN_VALID_SHARE = 0.15` of samples remain, the channel is unusable (repair returns
-   null; quick mode then uses the raw array, precise mode returns "poor signal").
+   null, and `BpPipeline.run` fails closed with `BpOutcome.PoorSignal` for both quick and precise
+   modes; only the `extractWave` waveform-display helper falls back to raw samples).
 3. **Gain steps first.** On the valid samples only, with consecutive differences $d_k$ and
    $\tilde d = \mathrm{median}\,\{|d_k| : d_k > 0\}$, any step with $|d_k| > 60\,\tilde d$
    (`STEP_FACTOR`) is cancelled by shifting subsequent valid samples by $-d_k$.

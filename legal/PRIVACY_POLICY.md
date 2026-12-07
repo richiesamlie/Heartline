@@ -20,13 +20,17 @@ Heartline by Selin).
 |---|---|---|
 | **Profile:** name or nickname, birth date, sex, height, weight, preferences | Greetings, age- and sex-dependent calculations (body composition, heart rate ranges), names on reports | Phone, and a copy on the paired watch |
 | **Sensor readings:** ECG waveforms and results, PPG-based blood pressure estimates and features, heart rate, inter-beat intervals and HRV, blood oxygen, skin temperature, stress, body composition, motion used to check you are still | The features of the app | Watch until synced, then the phone |
+| **Sleep tracking:** Health Services sleep/activity transitions, 30-second motion and heart-rate epoch summaries from 20 Hz accelerometer and passive HR, estimated sleep bouts, naps, and sleep stage estimates (Wake / Light / Deep / REM) | Automatic sleep summaries, trends, and stage estimates | Watch until synced, then the phone |
 | **Your entries:** cuff readings for calibration, symptoms, notes | Calibration and your history | Phone (calibration also on the watch) |
 | **Settings:** alerts, thresholds, goals, update channel | App behaviour | Phone and watch |
 | **Health answers** from the monitoring setup (heart-rate lowering medicine, atrial fibrillation, pacemaker or ICD, a lung condition, endurance training, pregnancy; each optional to disclose with "not sure") | Adapting the background checks so they don't give false or useless notices | Phone and watch only: not in data exports or diagnostic logs |
 | **Diagnostic logs** (if on, see section 3) | Fixing problems you report | Phone and watch, until exported or deleted |
 
-Heartline reads sensors through the Samsung Health Sensor SDK on the watch. Heartline does not
-read from or write to Samsung Health, Google Fit or Health Connect.
+Heartline reads sensors on the watch through the Samsung Health Sensor SDK 1.4.1, Android Health
+Services (`com.google.android.wearable.healthservices`), and Android hardware motion sensors
+(accelerometer, gyroscope, and rotation vector, including low-power 20 Hz hardware-batched
+accelerometry for sleep stage estimates). Heartline does not read from or write to Samsung Health,
+Google Fit, or Health Connect.
 
 ## 2. How the data moves
 - **Watch ↔ phone:** records are sent directly between your paired devices through Google's
@@ -36,8 +40,10 @@ read from or write to Samsung Health, Google Fit or Health Connect.
   exported it.
 - **Exports and sharing:** PDF reports, images, CSV and JSON exports are created only when you
   tap *Share* or *Export*, and go only to the app or person you pick. The optional *Share with
-  AI* feature hands a summary to an AI app installed on your phone, only after you confirm, and
-  under that app's privacy policy.
+  AI* feature queries Android locally for installed assistant apps (`com.anthropic.claude`,
+  `com.openai.chatgpt`, `com.google.android.apps.bard`, `ai.x.grok`, and standard share targets)
+  solely to show app shortcuts on your device, and hands a summary to an app you choose only
+  after you confirm, under that app's privacy policy.
 
 ## 3. Diagnostic logs
 To help fix problems, the apps can keep a **diagnostic log** on each device: what the app did,
@@ -50,9 +56,11 @@ removed before anything is written.
   the device is low on space); older entries are removed first. The watch moves its finished
   parts to your phone over the watch connection, where they take up to 300 MB more; they never
   leave your two devices this way.
-- Logs are **never sent automatically** to anyone. *Export logs* saves one zip file with both
-  devices' logs, the raw sensor values of each measurement and your saved measurements into a
-  folder you choose; you decide whether to send it to us, for example with a bug report.
+- Logs are **never sent automatically** to anyone. *Export logs* saves one zip file containing
+  `phone.log`, `watch.log`, raw sensor `sessions/`, saved measurements (`records/`), and sleep
+  epoch/stage diagnostics (`sleep/sleep_epochs.csv`, `sleep/sleep_stages.csv`) into a folder you
+  choose; while profile names and birth dates are redacted from logs, the archive contains your
+  measurement and sensor data and should not be posted publicly without removing sensitive files.
 - Turning diagnostic logs off, or *Delete logs*, erases them on both devices.
 
 ## 4. Network access
@@ -71,10 +79,13 @@ removed before anything is written.
 | Permission | Used for |
 |---|---|
 | Body sensors / health data (heart rate, SpO₂, skin temperature, additional Samsung health data) | Taking the measurements you start, and the background health monitoring you turn on: heart rate, rhythm, blood oxygen, skin temperature and stress |
-| Background health data | Health monitoring notices (heart rate, rhythm, blood oxygen, temperature, stress) while you're not using the app |
-| Physical activity | Checking you are still during a measurement |
-| Notifications | Alerts, reminders and update notices |
-| Internet, install apps (GitHub version only) | Checking for, downloading and installing updates |
+| Background health data (`BODY_SENSORS_BACKGROUND`, `READ_HEALTH_DATA_IN_BACKGROUND`) | Health monitoring notices (heart rate, rhythm, blood oxygen, temperature, stress) while you're not using the app |
+| Physical activity (`ACTIVITY_RECOGNITION`) | Checking movement during measurements, automatic sleep and activity state tracking, and 20 Hz accelerometer sleep epoch collection |
+| High sampling rate sensors (`HIGH_SAMPLING_RATE_SENSORS`) | Reading fast watch IMU/motion sensors during precise and quick blood pressure measurements |
+| Foreground services (`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_HEALTH`, `FOREGROUND_SERVICE_DATA_SYNC`) | Keeping active background rhythm checks on the watch (`health`) and in-app update downloads on the phone (`dataSync`, GitHub builds only) running reliably |
+| Notifications (`POST_NOTIFICATIONS`) | Alerts, reminders and update notices |
+| Vibration, wake locks, and boot completed (`VIBRATE`, `WAKE_LOCK`, `RECEIVE_BOOT_COMPLETED`) | Measurement feedback, completing sensor capture windows, and restoring monitoring schedules after watch reboot |
+| Internet, install apps (`INTERNET`, `REQUEST_INSTALL_PACKAGES`, GitHub version only) | Checking for, downloading and installing updates |
 
 You can revoke any permission in the system settings. The related features stop working.
 

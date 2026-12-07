@@ -13,7 +13,7 @@ PRIVATE BY DESIGN
 Your data stays on your watch and phone. There is no account, no server, no ads and no analytics. Data only leaves your devices when you export or share it.
 
 FREE SOFTWARE
-Heartline is free software under the GNU AGPL-3.0. The source code is at github.com/selin2005/heartline.
+Heartline is free software under the GNU AGPL-3.0. The source code is at github.com/richiesamlie/Heartline.
 
 REQUIREMENTS
 A Galaxy Watch4 or newer, paired with an Android phone. Install Heartline on both.

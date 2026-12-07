@@ -1,11 +1,11 @@
 # Publishing on Google Play
 
-Heartline is prepared for Google Play: the application ID is `io.github.selin2005.heartline`, the
-Build workflow produces **Play bundles** (`Heartline-phone-X.aab` and `Heartline-watch-X.aab`,
-run artifacts of stable and beta builds), and the `play` build type leaves out the GitHub
-updater together with the `INTERNET` and `REQUEST_INSTALL_PACKAGES` permissions (Play doesn't
-allow apps to update themselves). The store texts are in
-[`fastlane/metadata/android/en-US`](../fastlane/metadata/android/en-US).
+Heartline is prepared for Google Play: the application ID is `io.github.selin2005.heartline`, this
+fork distributes via GitHub Releases by default (`play_bundles: false` in the Build workflow, so
+**Play bundles** `Heartline-phone-X.aab` and `Heartline-watch-X.aab` are opt-in run artifacts of
+stable and beta builds), and the `play` build type leaves out the GitHub updater together with the
+`INTERNET` and `REQUEST_INSTALL_PACKAGES` permissions (Play doesn't allow apps to update
+themselves). The store texts are in [`fastlane/metadata/android/en-US`](../fastlane/metadata/android/en-US).
 
 ## ⚠️ Blockers to clear first
 1. **Samsung Health partner approval.** Without it the watch sensors only work with developer
@@ -37,14 +37,14 @@ allow apps to update themselves). The store texts are in
 
 | Declaration | Answer |
 |---|---|
-| Privacy policy | `https://github.com/selin2005/heartline/blob/main/legal/PRIVACY_POLICY.md` (or the GitHub Pages copy) |
+| Privacy policy | `https://github.com/richiesamlie/Heartline/blob/main/legal/PRIVACY_POLICY.md` (or the fork's hosted copy) |
 | Ads | No ads |
 | App access | All functions need a Galaxy Watch4 or newer with Heartline installed; describe developer mode until partner approval |
 | Content rating | IARC questionnaire: health / reference, no user-generated content |
 | Target audience | 18 and over |
 | Health apps | Category *Health and fitness* / *wellness*; not a medical device; no regulatory clearance claimed |
 | Health permissions | Body sensors and health data: taking measurements the user starts. Background health data (`BODY_SENSORS_BACKGROUND`, `READ_HEALTH_DATA_IN_BACKGROUND`): optional irregular rhythm and heart rate alerts. Record a short video of the feature for the review. |
-| Foreground service | Type `health`: the one-minute background rhythm check on the watch |
+| Foreground service | Watch: type `health` for background rhythm/vitals checks. Phone (GitHub build only): type `dataSync` for background update downloads (`src/play/AndroidManifest.xml` removes it in Play builds) |
 | Exact alarms, SMS, call log, location | Not used |
 
 ### Data safety form

@@ -338,7 +338,6 @@ private fun AppNavHost(nav: NavHostController, gate: SetupGateViewModel, haptics
                 onDevMode = { nav.navigate(Routes.DEV_MODE) },
                 onDiagnostics = { nav.navigate(Routes.DIAGNOSTICS) },
                 onSourceCode = { vm.openUrl(AppInfo.REPO_URL) },
-                onCommunity = { vm.openUrl(AppInfo.COMMUNITY_URL) },
                 onUpdates = { nav.navigate(Routes.UPDATES) },
             )
         }

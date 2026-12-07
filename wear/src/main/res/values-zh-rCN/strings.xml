@@ -84,8 +84,8 @@
     <string name="breathe_done">做得很好。现在感觉如何？</string>
     <string name="breathe_measure">测量压力</string>
     <string name="breathe_close">关闭</string>
-    <string name="alert_combined_title">身体可能正在抵抗某些问题</string>
-    <string name="alert_combined_text">昨晚你的皮肤温度比平时高约 %1$s °C，睡眠心率也偏高。请多休息、补充水分；如果感到不适，请测量体温。</string>
+    <string name="alert_combined_title">皮肤偏暖且睡眠心率偏高</string>
+    <string name="alert_combined_text">昨晚你的皮肤温度比平时高约 %1$s °C，睡眠心率也偏高。建议多休息、补充水分；如果感到不适，请用体温计测量体温。</string>
     <string name="alert_high_rest_normal_text">你在休息时，心率持续偏高超过 10 分钟：最高 %1$d bpm，比你平时的 %3$d bpm 高 %2$d%%。</string>
     <string name="alert_high_sleep_normal_text">你在睡眠时，心率持续偏高超过 10 分钟：最高 %1$d bpm，比你平时的 %3$d bpm 高 %2$d%%。</string>
     <string name="alert_low_rest_normal_text">你在休息时，心率持续偏低超过 10 分钟：最低 %1$d bpm，比你平时的 %3$d bpm 低 %2$d%%。</string>
@@ -449,8 +449,6 @@
     <string name="live_pulse">%1$d bpm</string>
     <string name="source_code">源代码</string>
     <string name="source_code_sub">自由软件（AGPL-3.0）。在手机上打开。</string>
-    <string name="community">社区</string>
-    <string name="community_sub">Telegram 群组。在手机上打开。</string>
     <string name="diag_logs">诊断日志</string>
     <string name="diag_logs_off">关</string>
     <string name="diag_logs_on">开 · 已保留 %1$s（最多 50 MB）</string>
