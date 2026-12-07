@@ -198,7 +198,18 @@ object SleepAnalyzer {
             if (c.activity == WatchActivity.ASLEEP) {
                 if (sleepStart == null) sleepStart = c.atMs
             } else if (sleepStart != null) {
-                if (c.atMs > sleepStart) rawIntervals += sleepStart to c.atMs
+                if (c.atMs > sleepStart) {
+                    if (c.atMs - MAX_OPEN_SLEEP_MS <= sleepStart) {
+                        rawIntervals += sleepStart to c.atMs
+                    } else {
+                        val endByMinute = sortedMinutes.firstOrNull {
+                            it.minuteStartMs > sleepStart && it.minuteStartMs <= c.atMs && it.activity != HrContext.SLEEP
+                        }?.minuteStartMs
+                        if (endByMinute != null && endByMinute - MAX_OPEN_SLEEP_MS <= sleepStart) {
+                            rawIntervals += sleepStart to endByMinute
+                        }
+                    }
+                }
                 sleepStart = null
             }
         }
@@ -442,28 +453,54 @@ object SleepAnalyzer {
         }
         val grid = neededDays.associateWith { d ->
             val wStart = LocalDate.ofEpochDay(d - 1).atTime(NIGHT_CUTOFF_HOUR, 0).atZone(zone).toInstant().toEpochMilli()
-            val wEnd = wStart + MINUTES_PER_DAY * MINUTE_MS
-            BooleanArray(MINUTES_PER_DAY).also { arr ->
-                for (seg in asleepSegments) {
-                    if (seg.endMs <= wStart || seg.startMs >= wEnd) continue
-                    val s = maxOf(seg.startMs, wStart)
-                    val e = minOf(seg.endMs, wEnd)
-                    val mStart = ((s - wStart + 30_000L) / MINUTE_MS).toInt().coerceIn(0, MINUTES_PER_DAY)
-                    val mEnd = ((e - wStart + 30_000L) / MINUTE_MS).toInt().coerceIn(0, MINUTES_PER_DAY)
-                    for (m in mStart until mEnd) arr[m] = true
+            val wEnd = LocalDate.ofEpochDay(d).atTime(NIGHT_CUTOFF_HOUR, 0).atZone(zone).toInstant().toEpochMilli()
+            val nextTransition = zone.rules.nextTransition(Instant.ofEpochMilli(wStart))
+            val normalDay = wEnd - wStart == MINUTES_PER_DAY * MINUTE_MS &&
+                (nextTransition == null || nextTransition.instant.toEpochMilli() >= wEnd)
+            if (normalDay) {
+                val asleep = BooleanArray(MINUTES_PER_DAY).also { arr ->
+                    for (seg in asleepSegments) {
+                        if (seg.endMs <= wStart || seg.startMs >= wEnd) continue
+                        val s = maxOf(seg.startMs, wStart)
+                        val e = minOf(seg.endMs, wEnd)
+                        val mStart = ((s - wStart + 30_000L) / MINUTE_MS).toInt().coerceIn(0, MINUTES_PER_DAY)
+                        val mEnd = ((e - wStart + 30_000L) / MINUTE_MS).toInt().coerceIn(0, MINUTES_PER_DAY)
+                        for (m in mStart until mEnd) arr[m] = true
+                    }
                 }
+                asleep to null
+            } else {
+                val minuteCount = ((wEnd - wStart) / MINUTE_MS).toInt().coerceAtLeast(0)
+                val asleep = BooleanArray(MINUTES_PER_DAY)
+                val observed = BooleanArray(MINUTES_PER_DAY)
+                val daySegments = asleepSegments.filter { it.endMs > wStart && it.startMs < wEnd }
+                for (k in 0 until minuteCount) {
+                    val tMs = wStart + k * MINUTE_MS
+                    val midMs = tMs + 30_000L
+                    val slot = sleepMinutesRelativeToEvening(tMs, zone).coerceIn(0, MINUTES_PER_DAY - 1)
+                    observed[slot] = true
+                    if (daySegments.any { it.startMs < midMs && midMs <= it.endMs }) {
+                        asleep[slot] = true
+                    }
+                }
+                asleep to observed
             }
         }
 
         var matchingMinutes = 0L
+        var totalMinutes = 0L
         for (d in pairs) {
-            val a = grid.getValue(d)
-            val b = grid.getValue(d + 1)
+            val (a, obsA) = grid.getValue(d)
+            val (b, obsB) = grid.getValue(d + 1)
             for (m in 0 until MINUTES_PER_DAY) {
-                if (a[m] == b[m]) matchingMinutes++
+                if ((obsA == null || obsA[m]) && (obsB == null || obsB[m])) {
+                    totalMinutes++
+                    if (a[m] == b[m]) matchingMinutes++
+                }
             }
         }
-        val matchRate = matchingMinutes.toDouble() / (pairs.size.toLong() * MINUTES_PER_DAY)
+        if (totalMinutes == 0L) return null
+        val matchRate = matchingMinutes.toDouble() / totalMinutes
         return ((200.0 * matchRate) - 100.0).roundToInt().coerceIn(0, 100)
     }
 

@@ -167,10 +167,18 @@ class SleepEpochAccumulator(
         val last = endEpochMs ?: occupied.last()
         val keys: List<Long> = if (fillGaps) {
             if (last < first) return emptyList()
+            val maxSpanMs = (MAX_FLUSH_EPOCHS.toLong() - 1L) * epochMs
+            val minFirst = if (last >= Long.MIN_VALUE + maxSpanMs) last - maxSpanMs else Long.MIN_VALUE
+            val effectiveFirst = if (startEpochMs == null && first < minFirst) {
+                maxOf(first, bucketStartMs(minFirst))
+            } else {
+                first
+            }
             val out = ArrayList<Long>()
-            var t = first
-            while (t <= last) {
+            var t = effectiveFirst
+            while (t <= last && out.size < MAX_FLUSH_EPOCHS) {
                 out += t
+                if (t > Long.MAX_VALUE - epochMs) break
                 t += epochMs
             }
             out
@@ -187,9 +195,15 @@ class SleepEpochAccumulator(
      */
     fun drainCompleted(cutoffMs: Long, maxRetainedBuckets: Int = 720): List<SleepEpoch> {
         require(maxRetainedBuckets > 0) { "maxRetainedBuckets must be positive, got $maxRetainedBuckets" }
+        if (cutoffMs <= Long.MAX_VALUE - MAX_FUTURE_SKEW_MS) {
+            val maxFutureKey = cutoffMs + MAX_FUTURE_SKEW_MS
+            motBuckets.keys.removeAll { it > maxFutureKey }
+            hrBuckets.keys.removeAll { it > maxFutureKey }
+        }
         evictOldestIfNeeded(maxRetainedBuckets)
+        val maxCompletedStart = if (cutoffMs >= Long.MIN_VALUE + epochMs) cutoffMs - epochMs else Long.MIN_VALUE
         val completedKeys = (motBuckets.keys + hrBuckets.keys)
-            .filter { it + epochMs <= cutoffMs }
+            .filter { it <= maxCompletedStart }
             .distinct()
             .sorted()
         if (completedKeys.isEmpty()) return emptyList()
@@ -331,5 +345,7 @@ class SleepEpochAccumulator(
         const val STANDARD_GRAVITY = 9.80665
         const val MIN_HR_BPM = 25.0
         const val MAX_HR_BPM = 230.0
+        const val MAX_FLUSH_EPOCHS = 7 * 24 * 120
+        const val MAX_FUTURE_SKEW_MS = 24 * 3_600_000L
     }
 }

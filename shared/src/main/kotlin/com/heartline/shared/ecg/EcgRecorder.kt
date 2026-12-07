@@ -244,11 +244,13 @@ object EcgContactCheck {
     fun diagnose(raw: FloatArray, fs: Int, lenient: Boolean = false): Diagnosis {
         fun no(reason: String, p2p: Double? = null, k: Double? = null, peaks: Int = 0, rr: List<Int> = emptyList(), h: Double? = null) =
             Diagnosis(p2p, k, peaks, rr, h, lenient, reason)
+        if (fs <= 0) return no("invalid sample rate")
         if (raw.size < 2 * fs) return no("too short")
         if (raw.any { !it.isFinite() }) return no("non-finite samples")
         val clean = EcgFilter.clean(raw, fs)
         // The filters' first and last 200 ms are unreliable on such a short window.
         val edge = (0.2 * fs).toInt()
+        if (edge >= clean.size - edge) return no("too short")
         val core = clean.copyOfRange(edge, clean.size - edge)
         val p2p = (core.max() - core.min()).toDouble()
         if (p2p < MIN_P2P_MV) return no("amplitude < $MIN_P2P_MV mV", p2p)
@@ -261,8 +263,11 @@ object EcgContactCheck {
         if (peaks.size < 2) return no("fewer than 2 beats", p2p, k, peaks.size, rr)
         if (rr.any { it !in 250..2200 }) return no("beat interval outside 250-2200 ms", p2p, k, peaks.size, rr)
         val heights = peaks.map { abs(clean[it]).toDouble() }
-        val ratio = heights.max() / heights.min()
-        if (!lenient && ratio > 3) return no("beat heights differ > 3x", p2p, k, peaks.size, rr, ratio)
+        val minHeight = heights.min()
+        val ratio = if (minHeight <= 0.0) null else heights.max() / minHeight
+        if (!lenient && (ratio == null || !ratio.isFinite() || ratio > 3)) {
+            return no("beat heights differ > 3x", p2p, k, peaks.size, rr, ratio)
+        }
         return Diagnosis(p2p, k, peaks.size, rr, ratio, lenient, null)
     }
 
@@ -273,6 +278,7 @@ object EcgContactCheck {
     const val LENIENT_KURTOSIS = 3.5
 
     internal fun kurtosis(x: FloatArray): Double {
+        if (x.isEmpty()) return 0.0
         val m = x.average()
         var m2 = 0.0
         var m4 = 0.0

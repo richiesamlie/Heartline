@@ -55,7 +55,7 @@ object Hrv {
                 continue
             }
             if (s.rawIbiMs.isEmpty()) continue
-            if (lastBeatTs != null && s.tsMs > lastBeatTs && s.tsMs - lastBeatTs > s.rawIbiMs.sum() + 2_000) {
+            if (lastBeatTs != null && (s.tsMs < lastBeatTs || s.tsMs - lastBeatTs > s.rawIbiMs.sum() + 2_000)) {
                 if (current.isNotEmpty()) {
                     runs += current
                     current = mutableListOf()

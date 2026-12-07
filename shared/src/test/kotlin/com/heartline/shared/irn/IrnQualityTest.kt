@@ -195,4 +195,24 @@ class IrnQualityTest {
         }
         org.junit.Assert.assertNotNull("Future-dated window must not wedge IRN forever", fired)
     }
+
+    @Test
+    fun futureDatedAlertAndEcgTimestampsDoNotLockOutIrnAfterClockStepBack() {
+        val detector = IrregularRhythmDetector()
+        var ids = 0
+        val hour = 3_600_000L
+        var state = IrnState(
+            lastAlertMs = 30 * 24 * hour,
+            regularEcgAtMs = 30 * 24 * hour,
+            rule = com.heartline.shared.irn.IrnThresholds.RULE
+        )
+        var fired: HealthAlert? = null
+        for (i in 0 until 5) {
+            val w = SyntheticHr.samples(i * window, 60, bpm = 95.0, irregularity = 0.35, seed = 50 + i)
+            val (s, a) = detector.onWindow(state, w, { "irn-${ids++}" }, IrnSensitivity.STANDARD)
+            state = s
+            if (a != null) fired = a
+        }
+        org.junit.Assert.assertNotNull("Future lastAlertMs/regularEcgAtMs after clock step-back must not block IRN", fired)
+    }
 }

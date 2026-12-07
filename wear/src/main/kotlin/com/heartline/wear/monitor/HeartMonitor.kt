@@ -98,10 +98,19 @@ class HeartMonitor(
 
         val cfg = settings()
         if (!cfg.irregularRhythmEnabled) return
-        if (window.isEmpty() && sample.tsMs - lastWindowStart < windowEveryMs) return
+        if (window.isEmpty() && sample.tsMs >= lastWindowStart && sample.tsMs - lastWindowStart < windowEveryMs) return
         // A window only starts on a good reading: the tracker's first seconds are often still searching.
         if (window.isEmpty() && !(sample.reliable && sample.onBody)) return
-        if (window.isEmpty()) lastWindowStart = sample.tsMs
+        if (window.isNotEmpty() && sample.tsMs < window.first().tsMs) {
+            window.clear()
+            if (!(sample.reliable && sample.onBody)) {
+                lastWindowStart = Long.MIN_VALUE / 2
+                return
+            }
+            lastWindowStart = sample.tsMs
+        } else if (window.isEmpty()) {
+            lastWindowStart = sample.tsMs
+        }
         window += sample
         if (sample.tsMs - window.first().tsMs >= 60_000) {
             val read = judge(window.toList(), cfg)
@@ -244,11 +253,11 @@ class HeartMonitor(
         HeartBaseline.restingTrend(h, today, health)?.let { trend ->
             // Raised nights never become the new normal.
             h = h.markUnusual(trend.days)
-            if (last[TREND_KEY]?.let { atMs - it < TREND_COOLDOWN_MS } != true) {
+            if (last[TREND_KEY]?.let { atMs >= it && atMs - it < TREND_COOLDOWN_MS } != true) {
                 found += HealthAlert(newId(), AlertKind.HIGH_HEART_RATE, atMs, trend.latestNight, threshold = trend.threshold, context = HrContext.SLEEP, normal = trend.usual, trend = HeartTrend.ELEVATED_RESTING)
             }
         }
-        if (HeartBaseline.highNormal(h, today, limits) && last[HIGH_NORMAL_KEY]?.let { atMs - it < HIGH_NORMAL_COOLDOWN_MS } != true) {
+        if (HeartBaseline.highNormal(h, today, limits) && last[HIGH_NORMAL_KEY]?.let { atMs >= it && atMs - it < HIGH_NORMAL_COOLDOWN_MS } != true) {
             found += HealthAlert(newId(), AlertKind.HIGH_HEART_RATE, atMs, limits.restNormal, threshold = HeartBaseline.HIGH_NORMAL, context = HrContext.REST, normal = limits.restNormal, trend = HeartTrend.HIGH_NORMAL)
         }
         return h to found

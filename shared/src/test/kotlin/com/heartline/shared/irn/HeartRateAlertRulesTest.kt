@@ -158,4 +158,15 @@ class HeartRateAlertRulesTest {
         assertFalse(allDayOff.passiveHeartRate)
         assertTrue(allDayOff.withHeartAlerts(true).passiveHeartRate)
     }
+
+    @Test
+    fun negativeClockStepBackDoesNotLockOutFutureAlerts() {
+        val restKey = HeartRateAlertRules.key(AlertKind.HIGH_HEART_RATE, HrContext.REST)
+        val high = (0 until 12).map { minute(it, 130) }
+        val nowMs = 12 * 60_000L
+        val futureAlert = mapOf(restKey to nowMs + 24 * 3_600_000L)
+        val alerts = rules.evaluate(high, on, limits(high = 110), futureAlert, id)
+        assertEquals(1, alerts.size)
+        assertEquals(AlertKind.HIGH_HEART_RATE, alerts.single().kind)
+    }
 }

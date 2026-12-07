@@ -5,19 +5,21 @@ package com.heartline.shared.ecg
 
 import com.heartline.shared.dsp.Biquad
 import com.heartline.shared.dsp.filtFilt
+import com.heartline.shared.dsp.forwardFillNonFinite
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Cleans a raw single-lead ECG for display and analysis. */
 object EcgFilter {
     fun clean(samples: FloatArray, fs: Int, mainsHz: List<Double> = listOf(50.0, 60.0)): FloatArray {
-        if (samples.size < fs) return samples.copyOf()
+        if (fs <= 0 || samples.size < fs) return samples.copyOf()
         val f = fs.toDouble()
         val stages = buildList {
-            add(Biquad.highPass(0.5, f))
-            add(Biquad.lowPass(40.0, f))
-            mainsHz.filter { it < f / 2 }.forEach { add(Biquad.notch(it, f)) }
+            if (0.5 < f / 2) add(Biquad.highPass(0.5, f))
+            if (40.0 < f / 2) add(Biquad.lowPass(40.0, f))
+            mainsHz.filter { it > 0.0 && it < f / 2 }.forEach { add(Biquad.notch(it, f)) }
         }
+        if (stages.isEmpty()) return samples.forwardFillNonFinite().copyOf()
         // Mirror-pad 1 s at each end so the filters don't ring at the edges. Even (not odd)
         // reflection: a recording that stops mid-QRS would otherwise gain a huge inverted spike.
         val pad = minOf(fs, samples.size - 1)
@@ -38,7 +40,7 @@ object EcgFilter {
  */
 object RPeakDetector {
     fun detect(signal: FloatArray, fs: Int): IntArray {
-        if (signal.size < fs * 2) return IntArray(0)
+        if (fs <= 0 || signal.size < fs * 2 || 15.0 >= fs / 2.0) return IntArray(0)
         val f = fs.toDouble()
         val band = signal.filtFilt(Biquad.highPass(5.0, f), Biquad.lowPass(15.0, f))
 
@@ -51,7 +53,7 @@ object RPeakDetector {
             slope[i] = abs(d)
         }
         // Moving-window integration.
-        val window = (0.150 * fs).roundToInt()
+        val window = (0.150 * fs).roundToInt().coerceAtLeast(1)
         val mwi = FloatArray(sq.size)
         var acc = 0.0
         for (i in sq.indices) {
@@ -60,7 +62,7 @@ object RPeakDetector {
             mwi[i] = (acc / window).toFloat()
         }
 
-        val refractory = (0.200 * fs).roundToInt()
+        val refractory = (0.200 * fs).roundToInt().coerceAtLeast(1)
         // Initialise thresholds from the median per-second maximum of the first 8 s. The plain
         // maximum (textbook) lets one artefact, e.g. the electrode settling spike when the finger
         // lands on the key, lift the threshold above every real beat.
@@ -70,7 +72,7 @@ object RPeakDetector {
         var npk = mwi.copyOfRange(0, learn * fs).average() * 0.5
         var threshold = npk + 0.25 * (spk - npk)
 
-        val candidates = localMaxima(mwi, refractory / 2)
+        val candidates = localMaxima(mwi, (refractory / 2).coerceAtLeast(1))
         val peaks = mutableListOf<Int>()
         val rr = ArrayDeque<Int>()
         val tWindow = (0.360 * fs).roundToInt()
@@ -174,10 +176,12 @@ object RPeakDetector {
     }
 
     /** RR intervals in milliseconds. */
-    fun rrIntervalsMs(peaks: IntArray, fs: Int): List<Double> = peaks.toList().zipWithNext { a, b -> (b - a) * 1000.0 / fs }
+    fun rrIntervalsMs(peaks: IntArray, fs: Int): List<Double> =
+        if (fs <= 0) emptyList() else peaks.toList().zipWithNext { a, b -> (b - a) * 1000.0 / fs }
 
     /** Median-based heart rate, robust to a single missed or extra beat. */
     fun heartRateBpm(peaks: IntArray, fs: Int): Int? {
+        if (fs <= 0) return null
         val rr = rrIntervalsMs(peaks, fs).filter { it in 250.0..2500.0 }.sorted()
         if (rr.size < 3) return null
         val median = rr[rr.size / 2]
@@ -193,10 +197,10 @@ object RPeakDetector {
  */
 object GradientQrsDetector {
     fun detect(clean: FloatArray, fs: Int): IntArray {
-        if (clean.size < fs) return IntArray(0)
+        if (fs <= 0 || clean.size < fs) return IntArray(0)
         val grad = FloatArray(clean.size) { i -> if (i in 1 until clean.size - 1) abs(clean[i + 1] - clean[i - 1]) / 2f else 0f }
-        val qrs = boxcar(grad, (0.1 * fs).roundToInt())
-        val avg = boxcar(grad, (0.75 * fs).roundToInt())
+        val qrs = boxcar(grad, (0.1 * fs).roundToInt().coerceAtLeast(1))
+        val avg = boxcar(grad, (0.75 * fs).roundToInt().coerceAtLeast(1))
         val minLen = (0.4 * 0.1 * fs).roundToInt()
         // 200 ms hard refractory; within 200–360 ms drop only T-wave-level slopes (< 50 % of last QRS).
         val hardRefractory = (0.20 * fs).roundToInt()
@@ -267,6 +271,7 @@ object QrsDetector {
 
     /** Share of beats both detectors agree on in [from, to): matched / (n1 + n2 − matched); 1 when neither finds any. */
     fun agreement(d: QrsDetection, from: Int, to: Int, fs: Int): Double {
+        if (fs <= 0) return 1.0
         val a = d.primary.filter { it in from until to }
         val b = d.secondary.filter { it in from until to }
         if (a.isEmpty() && b.isEmpty()) return 1.0

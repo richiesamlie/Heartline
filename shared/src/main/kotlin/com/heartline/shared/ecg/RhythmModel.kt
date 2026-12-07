@@ -7,15 +7,18 @@ import com.heartline.shared.dsp.Biquad
 import com.heartline.shared.dsp.filtFilt
 import com.heartline.shared.dsp.forwardFillNonFinite
 import com.heartline.shared.hr.RrFeatures
+import java.lang.ref.SoftReference
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
 
 /**
  * The recording-level features the learned rhythm model reads. Computed by the same Kotlin code
@@ -89,8 +92,12 @@ object RhythmFeatures {
         val early = premature.toList()
         // Short interval + the next one against twice the median: 1 for a full compensatory pause
         // (typical after a ventricular beat), less when the sinus node was reset (atrial beats).
-        val compensatory = runs.flatMap { run ->
-            run.indices.filter { run[it].beat in premature && it + 1 < run.size }.map { (run[it].ms + run[it + 1].ms) / (2 * median) }
+        val compensatory = if (median > 0.0) {
+            runs.flatMap { run ->
+                run.indices.filter { run[it].beat in premature && it + 1 < run.size }.map { (run[it].ms + run[it + 1].ms) / (2 * median) }
+            }
+        } else {
+            emptyList()
         }
         return doubleArrayOf(
             bpm?.toDouble() ?: 0.0,
@@ -113,7 +120,7 @@ object RhythmFeatures {
             if (v.isEmpty()) 0.0 else EcgQuality.median(v.map { ln(it.k.coerceAtLeast(1e-3)) }),
             sd1sd2,
             if (all.isEmpty()) 0.0 else all.count { abs(it - median) <= 15.0 }.toDouble() / all.size,
-            if (all.isEmpty()) 0.0 else all.max() / all.min(),
+            if (all.isEmpty() || all.min() <= 0.0) 0.0 else all.max() / all.min(),
             pauses.toDouble(),
             qrsWidthMs,
             amplitudeMv,
@@ -176,36 +183,56 @@ class RhythmModel(
     val logitBias: List<Double> = emptyList()
 ) {
     @Transient
+    @Volatile
     private var featureIndexMap: IntArray? = null
 
     @Serializable
     class Tree(val feature: IntArray, val threshold: DoubleArray, val left: IntArray, val right: IntArray, val value: DoubleArray) {
         fun predict(x: DoubleArray, featureMap: IntArray? = null): Double {
+            if (left.isEmpty() || right.isEmpty() || value.isEmpty()) return 0.0
             var n = 0
-            while (left[n] >= 0) {
-                val f = feature[n]
-                val idx = featureMap?.get(f) ?: f
-                n = if (x[idx] <= threshold[n]) left[n] else right[n]
+            var steps = 0
+            while (n in left.indices && left[n] >= 0 && steps < left.size) {
+                steps++
+                val f = if (n in feature.indices) feature[n] else return 0.0
+                val idx = if (featureMap != null) {
+                    if (f !in featureMap.indices) return 0.0
+                    featureMap[f]
+                } else {
+                    f
+                }
+                if (idx !in x.indices || n !in threshold.indices || n !in right.indices) return 0.0
+                val xv = x[idx]
+                val th = threshold[n]
+                if (!xv.isFinite() || !th.isFinite()) return 0.0
+                n = if (xv <= th) left[n] else right[n]
             }
-            return value[n]
+            val out = if (n in value.indices) value[n] else 0.0
+            return if (out.isFinite()) out else 0.0
         }
     }
 
     /** Class probabilities in [classes] order. */
     fun predict(x: DoubleArray): DoubleArray {
-        if (classes.isEmpty()) return DoubleArray(0)
+        if (classes.isEmpty() || init.size < classes.size) return DoubleArray(0)
         val map = featureIndexMap
         val raw = DoubleArray(classes.size) { init[it] }
-        for (round in trees) for (k in round.indices) raw[k] += learningRate * round[k].predict(x, map)
+        for (round in trees) {
+            for (k in round.indices) {
+                if (k in raw.indices) raw[k] += learningRate * round[k].predict(x, map)
+            }
+        }
         val temp = temperature.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
         if (logitBias.isNotEmpty() || temp != 1.0) {
             for (k in raw.indices) {
                 raw[k] = (raw[k] + logitBias.getOrElse(k) { 0.0 }) / temp
             }
         }
+        if (raw.any { !it.isFinite() }) return DoubleArray(raw.size) { 1.0 / raw.size }
         val max = raw.max()
         val e = raw.map { exp(it - max) }
         val sum = e.sum()
+        if (!sum.isFinite() || sum <= 0.0) return DoubleArray(raw.size) { 1.0 / raw.size }
         return DoubleArray(raw.size) { e[it] / sum }
     }
 
@@ -224,6 +251,37 @@ class RhythmModel(
         if (idx !in classes.indices) return 0.0
         val p = predict(x)
         return if (idx in p.indices) p[idx] else 0.0
+    }
+
+    internal class SoftModelCache(private val path: String, private val features: List<String>) {
+        @Volatile
+        private var ref: SoftReference<RhythmModel>? = null
+
+        @Volatile
+        private var missing = false
+
+        fun get(): RhythmModel? {
+            ref?.get()?.let { return it }
+            if (missing) return null
+            return synchronized(this) {
+                ref?.get()?.let { return it }
+                if (missing) return null
+                val loaded = resource(path, features)
+                if (loaded != null) {
+                    ref = SoftReference(loaded)
+                } else {
+                    missing = true
+                }
+                loaded
+            }
+        }
+
+        fun clear() {
+            synchronized(this) {
+                ref = null
+                missing = false
+            }
+        }
     }
 
     companion object {
@@ -250,14 +308,21 @@ class RhythmModel(
 
         fun parse(text: String): RhythmModel = json.decodeFromString(text)
 
-        /** The bundled model, or null if it isn't there (the rules alone then decide). */
-        val bundled: RhythmModel? by lazy { resource("/ecg/rhythm_model.json", RhythmFeatures.NAMES) }
+        private val bundledCache = SoftModelCache("/ecg/rhythm_model.json", RhythmFeatures.NAMES)
+
+        /** The bundled model, or null if it isn't there (reclaimable under memory pressure). */
+        val bundled: RhythmModel? get() = bundledCache.get()
+
+        internal fun clearBundledCache() {
+            bundledCache.clear()
+        }
 
         /** A model bundled as a resource, if it is there and reads a subset of [features]. */
+        @OptIn(ExperimentalSerializationApi::class)
         internal fun resource(path: String, features: List<String>): RhythmModel? {
             val stream = RhythmModel::class.java.getResourceAsStream(path) ?: return reportFailure(path, "missing resource")
             val model = try {
-                stream.use { json.decodeFromString<RhythmModel>(it.readBytes().decodeToString()) }
+                stream.use { json.decodeFromStream<RhythmModel>(it) }
             } catch (t: Throwable) {
                 return reportFailure(path, "decode failed: ${t.message ?: t::class.simpleName}", t)
             }

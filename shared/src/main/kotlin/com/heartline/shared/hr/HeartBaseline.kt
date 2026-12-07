@@ -4,6 +4,7 @@
 package com.heartline.shared.hr
 
 import com.heartline.shared.profile.Sex
+import com.heartline.shared.sleep.SleepAnalyzer
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.abs
@@ -202,8 +203,13 @@ object HeartBaseline {
 
     /** Day a minute belongs to: its local date, or for sleep the date the night ends (18:00–18:00). */
     fun dayOf(ms: Long, kind: HrContext, zone: ZoneId): Long {
-        val shifted = if (kind == HrContext.SLEEP) ms + 6 * 3_600_000L else ms
-        return Instant.ofEpochMilli(shifted).atZone(zone).toLocalDate().toEpochDay()
+        val t = Instant.ofEpochMilli(ms).atZone(zone)
+        val date = if (kind == HrContext.SLEEP && t.hour >= SleepAnalyzer.NIGHT_CUTOFF_HOUR) {
+            t.toLocalDate().plusDays(1)
+        } else {
+            t.toLocalDate()
+        }
+        return date.toEpochDay()
     }
 
     fun limits(

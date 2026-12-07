@@ -231,7 +231,7 @@ class BpSessionRecorder(
 
     @Synchronized
     fun value(key: String, v: Double?) {
-        if (v != null && !v.isNaN()) values[key] = v
+        if (v != null && v.isFinite()) values[key] = v
     }
 
     /** Every numeric field of [f] under "[prefix].name". */
@@ -353,17 +353,22 @@ object BpSessionStreams {
  */
 object BpSessionReplay {
     fun input(log: BpSessionLog): BpSessionInput {
-        val ppg = log.stream(BpSessionStreams.PPG)
+        val ppg = log.stream(BpSessionStreams.PPG)?.takeIf { s ->
+            s.columns.isNotEmpty() &&
+                s.size <= s.timestampsNs.size &&
+                s.size.toLong() * s.columns.size <= s.values.size
+        }
+        val cols = ppg?.columns?.size ?: 0
         val rows = ppg?.let { s ->
             (0 until s.size).filter {
-                s.values[it * s.columns.size].isFinite() ||
-                    (s.columns.size > 1 && s.values[it * s.columns.size + 1].isFinite())
+                s.values[it * cols].isFinite() ||
+                    (cols > 1 && s.values[it * cols + 1].isFinite())
             }
         }.orEmpty()
-        val green = FloatArray(rows.size) { ppg!!.values[rows[it] * ppg.columns.size] }
+        val green = FloatArray(rows.size) { ppg!!.values[rows[it] * cols] }
         val times = LongArray(rows.size) { ppg!!.timestampsNs[rows[it]] }
-        val ir = ppg?.let { s ->
-            FloatArray(rows.size) { s.values[rows[it] * s.columns.size + 1] }.takeIf { a -> a.any { it.isFinite() } }
+        val ir = ppg?.takeIf { cols > 1 }?.let { s ->
+            FloatArray(rows.size) { s.values[rows[it] * cols + 1] }.takeIf { a -> a.any { it.isFinite() } }
         }
         val ecg = log.stream(BpSessionStreams.ECG)
         val precise = ecg?.takeIf { it.size > 0 }?.let { s ->

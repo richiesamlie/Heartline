@@ -171,6 +171,9 @@ object BpPipeline {
         // heart-level part of its ECG-synchronised PPG.
         // Keep the unrepaired precise PPG so TransitTimes / PulseArrival can reject bridged dropout gaps.
         val rawPrecise = input.precise
+        if ((rawPrecise != null && rawPrecise.fs <= 0) || (rawPrecise == null && input.fs <= 0)) {
+            return done(BpOutcome.PoorSignal)
+        }
         val precise = rawPrecise?.let { p ->
             p.copy(
                 ppg =
@@ -373,7 +376,8 @@ object BpPipeline {
         val calPoints = calibration.timedPoints().map { it.first }
         val refSys = base.channels.firstOrNull()?.let { it.systolic - base.deltaSystolic }
             ?: calPoints.map { it.cuffSystolic }.average()
-        val refDia = calPoints.map { it.cuffDiastolic }.average()
+        val refDia = base.channels.firstOrNull()?.let { it.diastolic - base.deltaDiastolic }
+            ?: calPoints.map { it.cuffDiastolic }.average()
         val minSys = calPoints.minOf { it.cuffSystolic }.toDouble()
         val maxSys = calPoints.maxOf { it.cuffSystolic }.toDouble()
         val deltaSys = fused.systolic - refSys
@@ -400,7 +404,8 @@ object BpPipeline {
             ectopicBeats = features.ectopicCount,
             notValidated = calibration.profile.pregnancy,
             state = state,
-            channels = fused.channels
+            channels = fused.channels,
+            deltaDiastolic = deltaDia
         )
         log?.value("fusion.systolic", fused.systolic)
         log?.value("fusion.diastolic", fused.diastolic)
@@ -431,6 +436,7 @@ object BpPipeline {
      */
     fun capture(input: BpSessionInput, greenPolarity: Boolean? = null, irPolarity: Boolean? = null): ChannelCapture? {
         val rawPrecise = input.precise
+        if ((rawPrecise != null && rawPrecise.fs <= 0) || (rawPrecise == null && input.fs <= 0)) return null
         val precise = rawPrecise?.let { p -> p.copy(ppg = com.heartline.shared.dsp.PpgRepair.repair(p.ppg) ?: return null) }
         val (raw, fs, times) = if (precise != null) {
             val level = levelSegment(precise)
