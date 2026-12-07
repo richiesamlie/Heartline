@@ -11,8 +11,6 @@ import com.heartline.shared.update.Release
 import com.heartline.wear.link.AppForeground
 import com.heartline.wear.update.WatchUpdateStore
 import com.heartline.wear.update.WatchUpdater
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,23 +46,42 @@ data class WatchUpdatesUi(
 class WatchUpdatesViewModel(
     private val updater: WatchUpdater,
     private val store: WatchUpdateStore,
-    installed: String,
-    private val appScope: CoroutineScope
+    installed: String
 ) : ViewModel() {
     private val state = MutableStateFlow(WatchUpdatesUi(installed, updater.enabled, store.current().track))
-    val ui: StateFlow<WatchUpdatesUi> = combine(state, store.prefs) { s, p ->
-        s.copy(track = p.track, readyVersion = p.ready?.version)
+    val ui: StateFlow<WatchUpdatesUi> = combine(state, store.prefs, updater.downloadState) { s, p, dl ->
+        val running = (dl as? WatchUpdater.DownloadState.Running)
+            ?.takeIf { p.ready == null && (s.available == null || it.version == s.available.version.toString()) }
+            ?.let { it.done to it.total }
+        val dlError = (dl as? WatchUpdater.DownloadState.Failed)?.message
+        s.copy(
+            track = p.track,
+            readyVersion = p.ready?.version,
+            downloading = running,
+            error = s.error ?: dlError
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), state.value)
 
     private val intents = MutableSharedFlow<Intent>(extraBufferCapacity = 1)
     val startActivity: SharedFlow<Intent> = intents.asSharedFlow()
 
     private var checkJob: Job? = null
-    private var downloadJob: Job? = null
     private var waitingForPermission = false
+
+    init {
+        viewModelScope.launch {
+            updater.completedDownloads.collect { file ->
+                if (AppForeground.resumed) {
+                    runCatching { updater.install(file) }
+                        .onFailure { e -> state.update { it.copy(error = e.message ?: e.javaClass.simpleName) } }
+                }
+            }
+        }
+    }
 
     fun check() {
         if (checkJob?.isActive == true || !updater.enabled) return
+        updater.clearDownloadError()
         checkJob = viewModelScope.launch {
             state.update { it.copy(checking = true, error = null) }
             state.update { current ->
@@ -81,34 +98,22 @@ class WatchUpdatesViewModel(
         val channels = AppVersion.Channel.entries
         val next = channels[(ui.value.track.ordinal + 1) % channels.size]
         store.setTrack(next)
+        updater.clearDownloadError()
         state.update { it.copy(available = null, upToDate = false, error = null) }
         check()
     }
 
     fun install() {
         val current = ui.value
-        if (!updater.enabled || downloadJob?.isActive == true) return
+        if (!updater.enabled || updater.downloadState.value is WatchUpdater.DownloadState.Running) return
         if (!askedToAllow()) return
         if (current.ready != null) {
             installReady()
             return
         }
         val release = current.available ?: return
-        state.update { it.copy(error = null, downloading = 0L to (release.watchApk?.size ?: 0L)) }
-        downloadJob = appScope.launch {
-            try {
-                val file = updater.download(release) { done, total ->
-                    state.update { it.copy(downloading = done to total) }
-                }
-                state.update { it.copy(downloading = null) }
-                if (AppForeground.resumed) updater.install(file)
-            } catch (e: CancellationException) {
-                state.update { it.copy(downloading = null) }
-                throw e
-            } catch (e: Throwable) {
-                state.update { it.copy(downloading = null, error = e.message ?: e.javaClass.simpleName) }
-            }
-        }
+        state.update { it.copy(error = null) }
+        updater.startDownload(release)
     }
 
     private fun installReady() {
@@ -125,9 +130,8 @@ class WatchUpdatesViewModel(
     }
 
     fun cancelDownload() {
-        downloadJob?.cancel()
-        downloadJob = null
-        state.update { it.copy(downloading = null) }
+        updater.cancelDownload()
+        state.update { it.copy(error = null) }
     }
 
     private fun askedToAllow(): Boolean {

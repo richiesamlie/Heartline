@@ -128,19 +128,20 @@ class Updater(
         null
     }
 
-    /** Called on every start: once the ready update (or a newer one) is installed, its file is deleted. */
-    suspend fun cleanUp() = withContext(Dispatchers.IO) {
+    /** Called on every start: cleans old files once installed, plus orphaned `.part` files when idle. */
+    suspend fun cleanUp(hasActiveDownload: suspend () -> Boolean = { false }) = withContext(Dispatchers.IO) {
+        // Also the old cache folder of versions before this one.
+        File(context.cacheDir, "updates").deleteRecursively()
         val ready = repository.current().ready
         val installed = AppVersion.parse(installedVersion)
         val readyVersion = ready?.let { AppVersion.parse(it.version) }
-        if (ready != null && (installed == null || readyVersion == null || installed < readyVersion)) return@withContext
-        if (ready != null) {
+        if (ready != null && installed != null && readyVersion != null && installed >= readyVersion) {
             HLog.i(TAG, "update ${ready.version} installed: deleting its download")
             repository.clearReady()
+            dir().deleteRecursively()
+            return@withContext
         }
-        // Also the old cache folder of versions before this one.
-        File(context.cacheDir, "updates").deleteRecursively()
-        if (ready != null) dir().deleteRecursively()
+        if (!hasActiveDownload()) deletePartFiles(context)
     }
 
     private fun dir() = File(context.filesDir, "updates").apply { mkdirs() }
@@ -216,7 +217,13 @@ class Updater(
         return signatures.orEmpty().map { it.toCharsString() }.toSet()
     }
 
-    private companion object {
-        const val TAG = "Heartline/Update"
+    internal companion object {
+        private const val TAG = "Heartline/Update"
+
+        fun deletePartFiles(context: Context) {
+            val updatesDir = File(context.filesDir, "updates")
+            if (!updatesDir.isDirectory) return
+            updatesDir.listFiles()?.filter { it.isFile && it.name.endsWith(".part") }?.forEach { it.delete() }
+        }
     }
 }

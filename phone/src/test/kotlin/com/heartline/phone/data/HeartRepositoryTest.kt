@@ -558,4 +558,31 @@ class HeartRepositoryTest {
         assertEquals(32.0, merged0.rmssdMs!!, 1e-9)
         assertNull(stored.first { it.minuteStartMs == 60_000L }.rmssdMs)
     }
+
+    @Test
+    fun duplicateBatchIdDoesNotReMergeStoredMinuteOrReEmitLimits() = runBlocking {
+        var limitsCalls = 0
+        val coord = HeartIngestionCoordinator(repo, onLimits = { limitsCalls++ })
+        val limits = HeartLimits(60, 52, high = 95, low = 45, sleepLow = 38, exerciseMax = 185)
+        coord.saveBatch(
+            HrBatch(
+                id = "seed-1",
+                minutes = listOf(HrMinute(120_000L, 60, 58, 62, activity = HrContext.REST, sampleCount = 1)),
+            ),
+        )
+        val batch = HrBatch(
+            id = "dup-1",
+            minutes = listOf(HrMinute(120_000L, 90, 80, 95, activity = HrContext.REST, sampleCount = 1)),
+            limits = limits,
+        )
+        coord.saveBatch(batch)
+        coord.saveBatch(batch)
+
+        // Merged once with seed-1: (60 + 90) / 2 = 75; duplicate dup-1 does not re-merge towards 90.
+        assertEquals(75, repo.minutes(0L, Long.MAX_VALUE).first().single().avgBpm)
+        assertEquals(1, limitsCalls)
+
+        coord.saveBatch(batch.copy(id = "next-1", minutes = listOf(HrMinute(120_000L, 91, 80, 95, activity = HrContext.REST, sampleCount = 1)), limits = null))
+        assertEquals(83, repo.minutes(0L, Long.MAX_VALUE).first().single().avgBpm)
+    }
 }

@@ -8,6 +8,7 @@ import android.app.Application
 import com.heartline.phone.data.BpRepository
 import com.heartline.phone.link.PhoneStatusPublisher
 import com.heartline.phone.notify.Reminders
+import com.heartline.phone.update.UpdateDownloadWorker
 import com.heartline.phone.update.UpdateWorker
 import com.heartline.phone.update.UpdateRepository
 import com.heartline.phone.update.Updater
@@ -63,7 +64,7 @@ class PhoneApplication : Application() {
         scope.launch {
             get<UpdateRepository>().recordInstalled()
             // Deletes the downloaded update once it's installed.
-            get<Updater>().cleanUp()
+            get<Updater>().cleanUp { UpdateDownloadWorker.isActive(this@PhoneApplication) }
         }
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             listOf("reports", "exports").forEach { dirName ->

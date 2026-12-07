@@ -44,6 +44,7 @@ import com.heartline.shared.AppInfo
 import com.heartline.shared.text.Markdown
 import com.heartline.shared.update.AppVersion
 import com.heartline.phone.ui.settings.ChoiceDialog
+import java.net.URI
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -87,7 +88,8 @@ fun UpdatesScreen(
     val colors = HeartlineTheme.colors
     val uri = LocalUriHandler.current
     fun open(url: String) {
-        runCatching { uri.openUri(url) }
+        val trimmed = url.trim()
+        if (isSafeExternalUrl(trimmed)) runCatching { uri.openUri(trimmed) }
     }
     ReachabilityScaffold(title = stringResource(R.string.updates_title), subtitle = stringResource(R.string.settings_version, ui.installed), onBack = onBack) {
         if (!ui.enabled) {
@@ -225,3 +227,10 @@ private fun DownloadProgress(download: UpdateDownloadWorker.State) {
 }
 
 private fun megabytes(bytes: Long) = "%.1f".format(bytes / 1_048_576.0)
+
+internal fun isSafeExternalUrl(raw: String): Boolean {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return false
+    val parsed = runCatching { URI(trimmed) }.getOrNull() ?: return false
+    return parsed.scheme.equals("https", ignoreCase = true) && !parsed.host.isNullOrBlank()
+}

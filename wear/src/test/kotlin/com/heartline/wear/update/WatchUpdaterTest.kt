@@ -17,6 +17,11 @@ import java.io.IOException
 import java.net.URL
 import java.security.MessageDigest
 import kotlin.random.Random
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -175,5 +180,52 @@ class WatchUpdaterTest {
         }
         assertFalse(realSource.isAllowedUpdateUrl(URL("https://raw.githubusercontent.com/org/repo/main/app.apk")))
         assertTrue(realSource.isAllowedUpdateUrl(URL("https://release-assets.githubusercontent.com/github-production-release-asset/1")))
+    }
+
+    @Test
+    fun cleanUpDeletesOrphanedPartFilesWhenReadyIsNull() = runBlocking {
+        dir.mkdirs()
+        val part = File(dir, "Heartline-watch-1.3.0.apk.part").apply { writeBytes(ByteArray(128)) }
+
+        updater().cleanUp()
+        assertFalse(part.exists())
+    }
+
+    @Test
+    fun singletonStartDownloadReusesActiveJobAndCancelDeletesPartFile() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val releaseGate = CompletableDeferred<Unit>()
+        val blockingSource = object : WatchReleaseSource("test") {
+            var downloads = 0
+            override suspend fun text(url: String) = "${sha(apkBytes)}  ${apk.name}\n"
+            override suspend fun download(url: String, target: File, onProgress: (Long, Long) -> Unit): String {
+                downloads++
+                target.parentFile?.mkdirs()
+                target.writeBytes(apkBytes.copyOf(1_000))
+                started.complete(Unit)
+                releaseGate.await()
+                return sha(apkBytes)
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val u = WatchUpdater(context, blockingSource, WatchUpdateStore(context, "1.2.0"), "1.2.0", enabled = true, scope = scope)
+            val release = source.releaseList.single()
+
+            val first = u.startDownload(release)!!
+            val second = u.startDownload(release)!!
+            assertTrue(first === second)
+            started.await()
+            assertTrue(u.downloadState.value is WatchUpdater.DownloadState.Running)
+
+            u.cancelDownload()
+            first.join()
+            assertEquals(1, blockingSource.downloads)
+            assertNull(u.downloadState.value)
+            assertFalse(File(dir, "${apk.name}.part").exists())
+        } finally {
+            releaseGate.complete(Unit)
+            scope.cancel()
+        }
     }
 }

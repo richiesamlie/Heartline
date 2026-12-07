@@ -48,7 +48,7 @@ class RemoteLogs(
         }
     }
 
-    private class Download(val target: File) {
+    private class Download(val target: File, val maxBytes: Long) {
         val bytes = AtomicLong(0)
         val started = CompletableDeferred<Unit>()
         val done = CompletableDeferred<Long>()
@@ -83,10 +83,10 @@ class RemoteLogs(
     }
 
     private suspend fun downloadOnce(segment: LogSegment, target: File, onBytes: (Long) -> Unit): Boolean {
-        if (segment.size <= 0L) return false
+        if (segment.size <= 0L || segment.size > MAX_SEGMENT_BYTES) return false
         val id = newId()
         val part = File(target.parentFile, "${target.name}.$id.part")
-        val download = Download(part)
+        val download = Download(part, maxBytes = segment.size)
         downloads[id] = download
         try {
             if (!send(LogRequest(id, segment = segment.name))) return false
@@ -124,13 +124,14 @@ class RemoteLogs(
         replies[requestId]?.complete(text)
     }
 
-    /** A segment stream: copied into the waiting download's file, whatever its size. */
+    /** A segment stream: copied into the waiting download's file up to its declared size. */
     suspend fun onSegment(requestId: String, input: InputStream) {
-        val download = downloads[requestId] ?: return input.close()
+        val download = downloads[requestId] ?: return runCatching { input.close() }.let {}
         download.stream = input
         download.started.complete(Unit)
         val result = runCatching {
             withContext(io) {
+                var written = 0L
                 input.use { stream ->
                     download.target.outputStream().buffered().use { out ->
                         val buffer = ByteArray(64 * 1024)
@@ -138,12 +139,17 @@ class RemoteLogs(
                             if (download.cancelled) throw IOException("stalled")
                             val n = stream.read(buffer)
                             if (n < 0) break
+                            val nextTotal = written + n
+                            if (nextTotal > download.maxBytes) {
+                                throw IOException("Segment exceeds expected size (${download.maxBytes} B)")
+                            }
                             out.write(buffer, 0, n)
-                            download.bytes.addAndGet(n.toLong())
+                            written = nextTotal
+                            download.bytes.set(written)
                         }
                     }
                 }
-                download.bytes.get()
+                written
             }
         }
         download.stream = null
@@ -158,6 +164,10 @@ class RemoteLogs(
         } finally {
             replies.remove(request.requestId)
         }
+    }
+
+    internal companion object {
+        const val MAX_SEGMENT_BYTES = 64L * 1024 * 1024
     }
 }
 

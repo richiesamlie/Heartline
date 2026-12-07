@@ -33,10 +33,19 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Reads the project's releases from the GitHub API and downloads watch release files. */
@@ -141,8 +150,25 @@ class WatchUpdater(
     private val source: WatchReleaseSource,
     private val store: WatchUpdateStore,
     private val installedVersion: String,
-    val enabled: Boolean
+    val enabled: Boolean,
+    private val scope: CoroutineScope? = null,
 ) {
+    sealed interface DownloadState {
+        val version: String
+
+        data class Running(override val version: String, val done: Long, val total: Long) : DownloadState
+
+        data class Failed(override val version: String, val message: String) : DownloadState
+    }
+
+    private val downloadMutex = Mutex()
+    private val downloadLock = Any()
+    private var activeDownloadJob: Job? = null
+    private val downloadStateMutable = MutableStateFlow<DownloadState?>(null)
+    val downloadState: StateFlow<DownloadState?> = downloadStateMutable.asStateFlow()
+    private val completedMutable = MutableSharedFlow<File>(extraBufferCapacity = 1)
+    val completedDownloads: SharedFlow<File> = completedMutable.asSharedFlow()
+
     sealed interface Check {
         data class Available(val release: Release) : Check
 
@@ -179,10 +205,10 @@ class WatchUpdater(
         apk: GitHubAsset,
         sums: GitHubAsset,
         onProgress: (Long, Long) -> Unit = { _, _ -> }
-    ): File {
+    ): File = downloadMutex.withLock {
         readyFile(version)?.let { file ->
             HLog.i(TAG, "$version already downloaded and verified: no download")
-            return file
+            return@withLock file
         }
         val name = GitHubReleaseClient.safeAssetName(apk.name)
         val expected = Releases.parseChecksums(source.text(sums.url))[name] ?: throw IOException("No checksum for $name")
@@ -194,7 +220,7 @@ class WatchUpdater(
             p
         }
         val actual = source.download(apk.url, part, onProgress)
-        return withContext(Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             if (!actual.equals(expected, ignoreCase = true)) {
                 part.delete()
                 HLog.w(TAG, "$name: checksum mismatch, deleted")
@@ -206,6 +232,69 @@ class WatchUpdater(
             HLog.i(TAG, "downloaded and verified $name: ready to install")
             file
         }
+    }
+
+    /** Starts (or joins) the single active background download of [release] and publishes progress via [downloadState]. */
+    fun startDownload(release: Release, targetScope: CoroutineScope? = scope): Job? {
+        if (!enabled) return null
+        val launchScope = requireNotNull(targetScope) { "WatchUpdater scope missing" }
+        val version = release.version.toString()
+        val expectedSize = release.watchApk?.size ?: 0L
+        synchronized(downloadLock) {
+            activeDownloadJob?.takeIf { it.isActive }?.let { return it }
+            downloadStateMutable.value = DownloadState.Running(version, 0L, expectedSize)
+            val job = launchScope.launch {
+                try {
+                    val file = download(release) { done, total ->
+                        downloadStateMutable.value = DownloadState.Running(version, done, if (total > 0L) total else expectedSize)
+                    }
+                    downloadStateMutable.value = null
+                    completedMutable.tryEmit(file)
+                } catch (e: CancellationException) {
+                    downloadStateMutable.value = null
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        downloadMutex.withLock { deletePartFiles() }
+                    }
+                    throw e
+                } catch (e: Throwable) {
+                    downloadStateMutable.value = DownloadState.Failed(version, e.message ?: e.javaClass.simpleName)
+                } finally {
+                    val currentJob = kotlin.coroutines.coroutineContext[Job]
+                    synchronized(downloadLock) {
+                        if (activeDownloadJob === currentJob) activeDownloadJob = null
+                    }
+                }
+            }
+            activeDownloadJob = job
+            return job
+        }
+    }
+
+    fun cancelDownload() {
+        val job = synchronized(downloadLock) {
+            activeDownloadJob.also { activeDownloadJob = null }
+        }
+        downloadStateMutable.value = null
+        if (job != null) {
+            job.cancel()
+        } else {
+            val targetScope = scope
+            if (targetScope != null) {
+                targetScope.launch(Dispatchers.IO) { downloadMutex.withLock { deletePartFiles() } }
+            } else {
+                deletePartFiles()
+            }
+        }
+    }
+
+    fun clearDownloadError() {
+        if (downloadStateMutable.value is DownloadState.Failed) downloadStateMutable.value = null
+    }
+
+    private fun deletePartFiles() {
+        val updatesDir = File(context.filesDir, "updates")
+        if (!updatesDir.isDirectory) return
+        updatesDir.listFiles()?.filter { it.isFile && it.name.endsWith(".part") }?.forEach { it.delete() }
     }
 
     /** Returns the verified APK file when present and matching its recorded SHA-256, or null otherwise. */
@@ -223,15 +312,24 @@ class WatchUpdater(
         null
     }
 
-    /** Deletes downloaded files once the ready update (or a newer one) is installed. */
-    suspend fun cleanUp() = withContext(Dispatchers.IO) {
-        val ready = store.current().ready ?: return@withContext
-        val installed = AppVersion.parse(installedVersion)
-        val readyVersion = AppVersion.parse(ready.version)
-        if (installed == null || readyVersion == null || installed < readyVersion) return@withContext
-        HLog.i(TAG, "update ${ready.version} installed: deleting its download")
-        store.clearReady()
-        dir().deleteRecursively()
+    /** Deletes downloaded files once installed and removes orphaned `.part` files when idle. */
+    suspend fun cleanUp() = downloadMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val ready = store.current().ready
+            if (ready == null) {
+                deletePartFiles()
+                return@withContext
+            }
+            val installed = AppVersion.parse(installedVersion)
+            val readyVersion = AppVersion.parse(ready.version)
+            if (installed == null || readyVersion == null || installed < readyVersion) {
+                deletePartFiles()
+                return@withContext
+            }
+            HLog.i(TAG, "update ${ready.version} installed: deleting its download")
+            store.clearReady()
+            dir().deleteRecursively()
+        }
     }
 
     fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()

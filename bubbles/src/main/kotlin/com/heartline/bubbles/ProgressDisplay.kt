@@ -24,6 +24,11 @@ class ProgressDisplay(
     private val restartDrop: Float = 0.2f,
     private val timeConstantMs: Float = 280f,
 ) {
+    init {
+        require(restartDrop.isFinite() && restartDrop >= 0f) { "restartDrop must be finite and non-negative" }
+        require(timeConstantMs.isFinite() && timeConstantMs > 0f) { "timeConstantMs must be finite and positive" }
+    }
+
     var shown = 0f
         private set
 
@@ -38,7 +43,8 @@ class ProgressDisplay(
      * only when [done].
      */
     fun update(target: Float, paused: Boolean, done: Boolean, dtMs: Long): Float {
-        val goal = if (done) 1f else target.coerceIn(0f, 1f).coerceAtMost(MAX_BEFORE_DONE)
+        val clampedTarget = if (target.isFinite()) target.coerceIn(0f, 1f) else shown
+        val goal = if (done) 1f else clampedTarget.coerceAtMost(MAX_BEFORE_DONE)
         if (!done && goal < shown - restartDrop) falling = true
         if (done || goal >= shown - 0.01f) falling = false
         val restart = falling
@@ -56,7 +62,8 @@ class ProgressDisplay(
 
     /** Jumps straight to [value] (a still frame, or a new measurement). */
     fun reset(value: Float = 0f) {
-        shown = value.coerceIn(0f, 1f)
+        shown = if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
+        falling = false
     }
 
     companion object {
@@ -71,19 +78,34 @@ class ProgressDisplay(
  */
 @Composable
 fun rememberShownProgress(progress: Float, paused: Boolean, done: Boolean, target: ((Long) -> Float)? = null): Float {
-    if (LocalInspectionMode.current) return if (done) 1f else progress.coerceIn(0f, ProgressDisplay.MAX_BEFORE_DONE)
-    val display = remember { ProgressDisplay().apply { reset(progress.coerceIn(0f, 1f)) } }
+    val safeProgress = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
+    if (LocalInspectionMode.current) return if (done) 1f else safeProgress.coerceAtMost(ProgressDisplay.MAX_BEFORE_DONE)
+    val display = remember { ProgressDisplay().apply { reset(safeProgress) } }
     var shown by remember { mutableFloatStateOf(display.shown) }
-    val latest = rememberUpdatedState(Triple(progress, paused, done))
+    val latestProgress = rememberUpdatedState(safeProgress)
+    val latestPaused = rememberUpdatedState(paused)
+    val latestDone = rememberUpdatedState(done)
     val predict = rememberUpdatedState(target)
-    LaunchedEffect(display) {
-        var last = withFrameMillis { it }
+    val restarting = !done && safeProgress < shown - 0.2f
+    val shouldTick = (!done || shown < 1f) && (!paused || done || restarting)
+    LaunchedEffect(display, shouldTick) {
+        if (!shouldTick) return@LaunchedEffect
+        var lastFrame = withFrameMillis { it }
+        var lastMonoMs = System.nanoTime() / 1_000_000L
+        var wallClockMs = System.currentTimeMillis()
         while (true) {
             val now = withFrameMillis { it }
-            val (p, hold, finished) = latest.value
-            val goal = predict.value?.invoke(System.currentTimeMillis()) ?: p
-            shown = display.update(goal, hold, finished, now - last)
-            last = now
+            val monoNow = System.nanoTime() / 1_000_000L
+            val monoDelta = (monoNow - lastMonoMs).coerceAtLeast(0L)
+            lastMonoMs = monoNow
+            wallClockMs = maxOf(wallClockMs + monoDelta, System.currentTimeMillis())
+            val p = latestProgress.value
+            val hold = latestPaused.value
+            val finished = latestDone.value
+            val goal = predict.value?.invoke(wallClockMs) ?: p
+            shown = display.update(goal, hold, finished, (now - lastFrame).coerceAtLeast(0L))
+            lastFrame = now
+            if (finished && shown >= 1f) break
         }
     }
     return shown

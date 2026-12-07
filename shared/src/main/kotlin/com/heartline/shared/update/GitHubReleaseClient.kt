@@ -23,7 +23,8 @@ open class GitHubReleaseClient(
     private val userAgent: String,
     private val allowLocalhostForTesting: Boolean = false,
     private val progressThrottleMs: Long = 0L,
-    private val log: (String) -> Unit = {}
+    private val log: (String) -> Unit = {},
+    private val maxDownloadBytes: Long = MAX_DOWNLOAD_BYTES
 ) {
     open suspend fun releases(): List<Release> = Releases.parse(text(RELEASES_API))
 
@@ -46,15 +47,29 @@ open class GitHubReleaseClient(
         withContext(Dispatchers.IO) {
             target.parentFile?.mkdirs()
             val have = if (target.isFile) target.length() else 0L
+            if (have > maxDownloadBytes) {
+                target.delete()
+                throw IOException("Partial download exceeds maximum size ($maxDownloadBytes B)")
+            }
             val connection = open(url, accept = "application/octet-stream", from = have)
             try {
                 val code = connection.responseCode
+                val contentRange = connection.getHeaderField("Content-Range")
                 val append = code == HttpURLConnection.HTTP_PARTIAL
+                if (append) {
+                    val rangeStart = rangeStartOf(contentRange)
+                    if (have <= 0L || rangeStart == null || rangeStart != have) {
+                        throw IOException("Unexpected HTTP 206 Content-Range '$contentRange' for offset $have")
+                    }
+                }
                 val length = connection.contentLengthLong
                 val total = when {
                     code == RANGE_NOT_SATISFIABLE -> have
-                    append -> totalOf(connection.getHeaderField("Content-Range")) ?: if (length > 0) have + length else 0L
+                    append -> totalOf(contentRange) ?: if (length > 0) have + length else 0L
                     else -> length.coerceAtLeast(0L)
+                }
+                if (total > maxDownloadBytes) {
+                    throw IOException("Update size $total B exceeds maximum $maxDownloadBytes B")
                 }
                 val mode = when {
                     append -> "resuming"
@@ -63,32 +78,41 @@ open class GitHubReleaseClient(
                 }
                 log("download ${target.name}: had $have bytes, HTTP $code, $mode, total $total")
                 if (code != RANGE_NOT_SATISFIABLE) {
-                    connection.inputStream.use { input ->
-                        FileOutputStream(target, append).use { output ->
-                            val buffer = ByteArray(64 * 1024)
-                            var done = if (append) have else 0L
-                            var lastReportedAt = if (progressThrottleMs > 0L) Long.MIN_VALUE else 0L
-                            onProgress(done, total)
-                            while (true) {
-                                coroutineContext.ensureActive()
-                                val n = input.read(buffer)
-                                if (n < 0) break
-                                output.write(buffer, 0, n)
-                                done += n
-                                if (progressThrottleMs <= 0L) {
-                                    onProgress(done, total)
-                                } else {
-                                    val now = System.nanoTime() / 1_000_000L
-                                    val due = lastReportedAt == Long.MIN_VALUE ||
-                                        now - lastReportedAt >= progressThrottleMs ||
-                                        (total > 0 && done >= total)
-                                    if (due) {
-                                        lastReportedAt = now
+                    var exceededCap = false
+                    try {
+                        connection.inputStream.use { input ->
+                            FileOutputStream(target, append).use { output ->
+                                val buffer = ByteArray(64 * 1024)
+                                var done = if (append) have else 0L
+                                var lastReportedAt = if (progressThrottleMs > 0L) Long.MIN_VALUE else 0L
+                                onProgress(done, total)
+                                while (true) {
+                                    coroutineContext.ensureActive()
+                                    val n = input.read(buffer)
+                                    if (n < 0) break
+                                    if (done + n > maxDownloadBytes) {
+                                        exceededCap = true
+                                        throw IOException("Download exceeded maximum size ($maxDownloadBytes B)")
+                                    }
+                                    output.write(buffer, 0, n)
+                                    done += n
+                                    if (progressThrottleMs <= 0L) {
                                         onProgress(done, total)
+                                    } else {
+                                        val now = System.nanoTime() / 1_000_000L
+                                        val due = lastReportedAt == Long.MIN_VALUE ||
+                                            now - lastReportedAt >= progressThrottleMs ||
+                                            (total > 0 && done >= total)
+                                        if (due) {
+                                            lastReportedAt = now
+                                            onProgress(done, total)
+                                        }
                                     }
                                 }
                             }
                         }
+                    } finally {
+                        if (exceededCap) target.delete()
                     }
                 }
             } finally {
@@ -143,6 +167,7 @@ open class GitHubReleaseClient(
     }
 
     companion object {
+        const val MAX_DOWNLOAD_BYTES = 256L * 1024 * 1024
         private const val RANGE_NOT_SATISFIABLE = 416
         private const val MAX_REDIRECTS = 5
         private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
@@ -153,6 +178,15 @@ open class GitHubReleaseClient(
             "release-assets.githubusercontent.com",
             "github-releases.githubusercontent.com"
         )
+
+        /** The start byte offset from a `Content-Range: bytes 100-199/200` header. */
+        fun rangeStartOf(contentRange: String?): Long? {
+            val raw = contentRange?.trim() ?: return null
+            if (!raw.startsWith("bytes ", ignoreCase = true)) return null
+            val rangePart = raw.substring(6).trim().substringBefore('/', "")
+            if (!rangePart.contains('-')) return null
+            return rangePart.substringBefore('-').trim().toLongOrNull()?.takeIf { it >= 0L }
+        }
 
         /** The total size from a `Content-Range: bytes 100-199/200` header. */
         fun totalOf(contentRange: String?): Long? = contentRange?.substringAfterLast('/', "")?.trim()?.toLongOrNull()

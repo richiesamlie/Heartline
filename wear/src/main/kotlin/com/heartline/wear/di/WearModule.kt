@@ -383,6 +383,6 @@ val wearModule = module {
     viewModel { RemoteMeasureViewModel(get(), get()) }
     single { com.heartline.wear.update.WatchUpdateStore(androidContext(), BuildConfig.VERSION_NAME) }
     single { com.heartline.wear.update.WatchReleaseSource("Heartline/${BuildConfig.VERSION_NAME} (Wear OS)") }
-    single { com.heartline.wear.update.WatchUpdater(androidContext(), get(), get(), BuildConfig.VERSION_NAME, enabled = BuildConfig.UPDATER) }
-    viewModel { com.heartline.wear.ui.settings.WatchUpdatesViewModel(get(), get(), BuildConfig.VERSION_NAME, get(APP_SCOPE)) }
+    single { com.heartline.wear.update.WatchUpdater(androidContext(), get(), get(), BuildConfig.VERSION_NAME, enabled = BuildConfig.UPDATER, scope = get(APP_SCOPE)) }
+    viewModel { com.heartline.wear.ui.settings.WatchUpdatesViewModel(get(), get(), BuildConfig.VERSION_NAME) }
 }

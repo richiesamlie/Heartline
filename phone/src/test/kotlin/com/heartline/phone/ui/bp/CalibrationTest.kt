@@ -317,4 +317,18 @@ class CalibrationTest {
         assertEquals(listOf("bp_calibration"), openedLegacy)
         watchJob.cancel()
     }
+
+    @Test
+    fun captureResultsReplaysLatestResultToLateSubscriber() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val (phoneSide, _) = InMemoryTransport.pair()
+        val records = RecordRepository(db.records(), WaveStore(File(context.cacheDir, "cal-replay")))
+        val bp = BpRepository(db.bp(), records, sender = PhoneSyncSender(phoneSide, records))
+        val features = PpgFeatures.extract(SyntheticPpg.generate(20.0), 100)!!
+        val emitted = CaptureResult("cap-res-1", "cap-1", 1, features)
+
+        bp.onCaptureResult(emitted)
+        val received = withTimeout(5_000) { bp.captureResults.first() }
+        assertEquals(emitted, received)
+    }
 }

@@ -9,10 +9,8 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,37 +62,28 @@ fun ParticleGlobeOrb(
     val globe = remember(style, seed) { ParticleGlobe(style, seed = seed) }
     val around = remember(style, seed, surroundings) { if (surroundings) GlobeSurroundings(style, seed) else null }
     val live = animate && frameMs == null && !LocalInspectionMode.current
-    var now by remember { mutableLongStateOf(0L) }
+    val nowState = remember { mutableLongStateOf(0L) }
+    val target = progress.coerceIn(0f, 1f)
+    val drawState = remember { OrbDrawState(phase, target) }
     if (live) {
         LaunchedEffect(maxFps) {
+            nowState.longValue = 0L
+            drawState.phaseStartMs = 0L
+            drawState.shownAtMs = Long.MIN_VALUE
             val start = withFrameMillis { it }
             val step = 1000L / maxFps.coerceIn(1, 120)
             var last = -step
             while (true) {
                 withFrameMillis { ms ->
-                    val elapsed = ms - start
+                    val elapsed = (ms - start).coerceAtLeast(0L)
                     if (elapsed - last >= step) {
-                        now = elapsed
+                        nowState.longValue = elapsed
                         last = elapsed
                     }
                 }
             }
         }
     }
-    val phaseStart = remember(phase) { now }
-    // Ease the progress so the light climbs smoothly between the sensor's updates.
-    val target = progress.coerceIn(0f, 1f)
-    val progressShown = remember { floatArrayOf(target) }
-    val shownAt = remember { longArrayOf(0L) }
-    if (live) {
-        val dt = (now - shownAt[0]).coerceIn(0, 200)
-        progressShown[0] += (target - progressShown[0]) * (1f - exp(-dt / 220f))
-        shownAt[0] = now
-    } else {
-        progressShown[0] = target
-    }
-    val clock = frameMs ?: if (live) now else STILL_FRAME_MS
-    val inPhase = phaseFrameMs ?: if (live) now - phaseStart else STILL_PHASE_MS
 
     Box(
         modifier.semantics {
@@ -103,16 +92,81 @@ fun ParticleGlobeOrb(
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            globe.frame(phase, clock, inPhase, progressShown[0], bpm)
+            if (!fit.isFinite() || fit <= 0f || size.width <= 0f || size.height <= 0f) return@Canvas
+            val now = if (live) nowState.longValue else 0L
+            if (drawState.lastPhase != phase) {
+                drawState.lastPhase = phase
+                drawState.phaseStartMs = now
+            }
+            if (live) {
+                val prevAt = drawState.shownAtMs
+                if (prevAt == Long.MIN_VALUE || now < prevAt) {
+                    drawState.shownAtMs = now
+                } else {
+                    val dt = (now - prevAt).coerceIn(0, 200)
+                    drawState.progressShown += (target - drawState.progressShown) * (1f - exp(-dt / 220f))
+                    drawState.shownAtMs = now
+                }
+            } else {
+                drawState.progressShown = target
+            }
+            val clock = frameMs ?: if (live) now else STILL_FRAME_MS
+            val inPhase = phaseFrameMs ?: if (live) (now - drawState.phaseStartMs).coerceAtLeast(0L) else STILL_PHASE_MS
+            globe.frame(phase, clock, inPhase, drawState.progressShown, bpm)
             val tone = toneOf(globe, accent)
             if (around != null) {
-                around.frame(phase, clock, inPhase, progressShown[0], bpm, globe.scale)
-                drawAround(around, tone, fit, dark, front = false)
+                around.frame(phase, clock, inPhase, drawState.progressShown, bpm, globe.scale)
+                drawAround(around, tone, fit, dark, front = false, drawState)
             }
-            drawGlobe(globe, accent, tone, fit, dark)
-            if (around != null) drawAround(around, tone, fit, dark, front = true)
+            drawGlobe(globe, tone, fit, dark, drawState)
+            if (around != null) drawAround(around, tone, fit, dark, front = true, drawState)
         }
         content()
+    }
+}
+
+private class OrbDrawState(var lastPhase: BubblePhase, var progressShown: Float) {
+    var phaseStartMs: Long = 0L
+    var shownAtMs: Long = Long.MIN_VALUE
+
+    private var haloColor: Color = Color.Unspecified
+    private var haloCenter: Offset = Offset.Unspecified
+    private var haloRadius: Float = Float.NaN
+    private var cachedHaloBrush: Brush? = null
+
+    private var rippleStrokeUnit: Float = Float.NaN
+    private var cachedRippleStroke: Stroke? = null
+
+    private var fillStrokeUnit: Float = Float.NaN
+    private var cachedFillStroke: Stroke? = null
+
+    fun haloBrush(color: Color, center: Offset, radius: Float): Brush {
+        val current = cachedHaloBrush
+        if (current != null && haloColor == color && haloCenter == center && haloRadius == radius) return current
+        return Brush.radialGradient(listOf(color, Color.Transparent), center, radius).also {
+            haloColor = color
+            haloCenter = center
+            haloRadius = radius
+            cachedHaloBrush = it
+        }
+    }
+
+    fun rippleStroke(unit: Float): Stroke {
+        val current = cachedRippleStroke
+        if (current != null && rippleStrokeUnit == unit) return current
+        return Stroke(unit * 0.012f).also {
+            rippleStrokeUnit = unit
+            cachedRippleStroke = it
+        }
+    }
+
+    fun fillStroke(unit: Float): Stroke {
+        val current = cachedFillStroke
+        if (current != null && fillStrokeUnit == unit) return current
+        return Stroke(unit * 0.02f).also {
+            fillStrokeUnit = unit
+            cachedFillStroke = it
+        }
     }
 }
 
@@ -132,15 +186,24 @@ private fun toneOf(g: ParticleGlobe, accent: Color): Color {
 }
 
 /** The surroundings: ripples and dust and the far half of the orbits behind the globe ([front] false), the near half in front. */
-private fun DrawScope.drawAround(s: GlobeSurroundings, tone: Color, fit: Float, dark: Boolean, front: Boolean) {
+private fun DrawScope.drawAround(
+    s: GlobeSurroundings,
+    tone: Color,
+    fit: Float,
+    dark: Boolean,
+    front: Boolean,
+    drawState: OrbDrawState,
+) {
     val unit = min(size.width, size.height) * 0.5f / fit
+    if (!unit.isFinite() || unit <= 0f) return
     val c = Offset(size.width / 2, size.height / 2)
     val faint = if (dark) Color.White else INK
     if (!front) {
+        val rippleStroke = drawState.rippleStroke(unit)
         for (k in 0 until GlobeSurroundings.RIPPLES) {
             val a = s.rippleAlpha[k]
             if (a <= 0.005f) continue
-            drawCircle(tone.copy(alpha = a), s.rippleRadius[k] * unit, c, style = Stroke(unit * 0.012f))
+            drawCircle(tone.copy(alpha = a), s.rippleRadius[k] * unit, c, style = rippleStroke)
         }
         for (j in 0 until GlobeSurroundings.DUST) {
             val a = s.dustAlpha[j]
@@ -149,25 +212,34 @@ private fun DrawScope.drawAround(s: GlobeSurroundings, tone: Color, fit: Float, 
             drawCircle(color.copy(alpha = a.coerceIn(0f, 1f)), s.dustSize[j] * unit, Offset(c.x + s.dustX[j] * unit, c.y + s.dustY[j] * unit))
         }
     }
+    val litOrbitColor = if (dark) lerp(tone, Color.White, 0.25f) else tone
     for (i in 0 until GlobeSurroundings.ORBIT_POINTS) {
         if (s.orbitFront[i] != front) continue
         val a = s.orbitAlpha[i]
         if (a <= 0.01f) continue
-        val color = if (s.orbitLit[i]) (if (dark) lerp(tone, Color.White, 0.25f) else tone) else faint
+        val color = if (s.orbitLit[i]) litOrbitColor else faint
         drawCircle(color.copy(alpha = a.coerceIn(0f, 1f)), s.orbitSize[i] * unit, Offset(c.x + s.orbitX[i] * unit, c.y + s.orbitY[i] * unit))
     }
 }
 
-private fun DrawScope.drawGlobe(g: ParticleGlobe, accent: Color, tone: Color, fit: Float, dark: Boolean) {
+private fun DrawScope.drawGlobe(g: ParticleGlobe, tone: Color, fit: Float, dark: Boolean, drawState: OrbDrawState) {
     val unit = min(size.width, size.height) * 0.5f / fit
+    if (!unit.isFinite() || unit <= 0f) return
     val c = Offset(size.width / 2, size.height / 2)
 
     // A faint halo behind the globe, in its colour.
-    drawCircle(
-        Brush.radialGradient(listOf(tone.copy(alpha = if (dark) 0.18f else 0.12f), Color.Transparent), c, unit * 1.5f * g.scale),
-        radius = unit * 1.5f * g.scale,
-        center = c,
-    )
+    val haloRadius = unit * 1.5f * g.scale
+    if (haloRadius.isFinite() && haloRadius > 0f) {
+        val haloColor = tone.copy(alpha = if (dark) 0.18f else 0.12f)
+        drawCircle(
+            drawState.haloBrush(haloColor, c, haloRadius),
+            radius = haloRadius,
+            center = c,
+        )
+    }
+    val waterTone = if (g.style == BubbleStyle.BODY) lerp(lerp(WATER, AMBER, g.amber), GREY, g.grey) else tone
+    val fatTone = if (g.style == BubbleStyle.BODY) lerp(lerp(FAT, AMBER, g.amber), GREY, g.grey) else tone
+    val unlitColor = if (dark) Color.White else INK
     for (k in 0 until g.count) {
         val i = g.order[k]
         val a = g.alpha[i]
@@ -175,9 +247,9 @@ private fun DrawScope.drawGlobe(g: ParticleGlobe, accent: Color, tone: Color, fi
         val color = if (g.lit[i]) {
             val base = if (g.style == BubbleStyle.BODY) {
                 when (g.layer[i]) {
-                    0 -> lerp(lerp(WATER, AMBER, g.amber), GREY, g.grey)
+                    0 -> waterTone
                     1 -> tone
-                    else -> lerp(lerp(FAT, AMBER, g.amber), GREY, g.grey)
+                    else -> fatTone
                 }
             } else {
                 tone
@@ -185,16 +257,16 @@ private fun DrawScope.drawGlobe(g: ParticleGlobe, accent: Color, tone: Color, fi
             // On a light background the highlights go darker, not whiter, so the points keep their edge.
             if (dark) lerp(base, Color.White, g.light[i]) else lerp(base, INK, g.light[i] * 0.35f)
         } else {
-            if (dark) Color.White else INK
+            unlitColor
         }
         drawCircle(color.copy(alpha = (if (!dark && !g.lit[i]) a * 0.9f else a).coerceIn(0f, 1f)), g.size[i] * unit, Offset(c.x + g.x[i] * unit, c.y + g.y[i] * unit))
     }
-    if (g.fillAlpha > 0f) {
+    if (g.fillAlpha > 0f && g.fillRx > 0f && g.fillRy > 0f) {
         drawOval(
             (if (dark) lerp(tone, Color.White, 0.5f) else tone).copy(alpha = g.fillAlpha),
             topLeft = Offset(c.x - g.fillRx * unit, c.y + g.fillY * unit - g.fillRy * unit),
             size = Size(g.fillRx * unit * 2, g.fillRy * unit * 2),
-            style = Stroke(unit * 0.02f),
+            style = drawState.fillStroke(unit),
         )
     }
 }

@@ -69,6 +69,7 @@ class ParticleGlobe(val style: BubbleStyle, val count: Int = DEFAULT_COUNT, seed
         private set
 
     init {
+        require(count >= 0) { "count must be non-negative" }
         val random = Random(seed + style.ordinal * 31)
         for (i in 0 until count) {
             // A Fibonacci lattice: evenly spread points, from the top (y = -1) to the bottom.
@@ -79,6 +80,7 @@ class ParticleGlobe(val style: BubbleStyle, val count: Int = DEFAULT_COUNT, seed
             py[i] = yy
             pz[i] = sin(a) * r
             noise[i] = random.nextFloat()
+            order[i] = i
         }
     }
 
@@ -88,10 +90,11 @@ class ParticleGlobe(val style: BubbleStyle, val count: Int = DEFAULT_COUNT, seed
      */
     fun frame(phase: BubblePhase, timeMs: Long, phaseMs: Long, progress: Float, bpm: Int? = null) {
         val t = timeMs / 1000f
-        val p = phaseMs / 1000f
+        val p = phaseMs.coerceAtLeast(0L) / 1000f
         val prog = progress.coerceIn(0f, 1f)
         val beatMs = 60_000f / (bpm ?: 72).coerceIn(35, 200)
-        val beat = beatScale((timeMs % beatMs.toLong()) / beatMs, 1f) - 1f
+        val beatPeriod = beatMs.toLong().coerceAtLeast(1L)
+        val beat = beatScale(Math.floorMod(timeMs, beatPeriod) / beatMs, 1f) - 1f
 
         var form = 1f
         var lift = 0f
@@ -194,7 +197,8 @@ class ParticleGlobe(val style: BubbleStyle, val count: Int = DEFAULT_COUNT, seed
 
     /** Back (largest z) to front, by insertion into [order] (the order changes little between frames). */
     private fun sortByDepth() {
-        if (order[0] == order[1] && count > 1) for (i in 0 until count) order[i] = i
+        if (count <= 1) return
+        if (count > 1 && order[0] == order[1]) for (i in 0 until count) order[i] = i
         for (i in 1 until count) {
             val v = order[i]
             val key = depthKey[v]

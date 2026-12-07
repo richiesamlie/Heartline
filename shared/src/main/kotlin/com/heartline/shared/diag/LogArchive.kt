@@ -48,7 +48,7 @@ class WatchLogArchive(
         if (!LogFiles.valid(type, name)) return null
         val folder = File(dir, type).apply { mkdirs() }
         val tmp = File(folder, "$name.${UUID.randomUUID()}$TMP")
-        val maxBytes = maxOf(budgetBytes, MAX_SINGLE_FILE_BYTES)
+        val maxBytes = minOf(budgetBytes, MAX_SINGLE_FILE_BYTES)
         try {
             tmp.outputStream().buffered().use { out ->
                 val buf = ByteArray(64 * 1024)
@@ -99,9 +99,9 @@ class WatchLogArchive(
 
     private fun files(type: String): List<File> = File(dir, type).listFiles { f -> LogFiles.valid(type, f.name) }.orEmpty().toList()
 
-    private companion object {
-        const val TMP = ".tmp"
-        const val STALE_TMP_MS = 3_600_000L
+    internal companion object {
+        private const val TMP = ".tmp"
+        private const val STALE_TMP_MS = 3_600_000L
         const val MAX_SINGLE_FILE_BYTES = 64L * 1024 * 1024
     }
 
