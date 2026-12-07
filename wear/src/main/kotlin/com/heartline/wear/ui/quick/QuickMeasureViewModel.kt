@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.launch
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 sealed interface QuickState {
     data object Idle : QuickState
@@ -73,14 +74,17 @@ class QuickMeasureViewModel(
     private val mutable = MutableStateFlow<QuickState>(QuickState.Idle)
     val state: StateFlow<QuickState> = mutable.asStateFlow()
     private var job: Job? = null
+    private var activeRelease: (() -> Unit)? = null
+    private var activeSessionId: String? = null
 
     val metric get() = source.metric
 
     /** How long the measurement takes, for the countdown before it starts. */
     val seconds: Int get() = source.seconds
 
-    fun start() {
+    fun start(remoteSessionId: String? = null) {
         if (job?.isActive == true) return
+        activeSessionId = remoteSessionId
         if (source.metric == Metric.BODY_COMPOSITION && settingsStore?.settings?.value?.health?.device == true) {
             mutable.value = QuickState.Contraindicated
             return
@@ -108,23 +112,35 @@ class QuickMeasureViewModel(
         measure(updated)
     }
 
+    fun onPermissionDenied() {
+        mutable.value = QuickState.Failed(SensorProblem.PERMISSION, null)
+    }
+
     private fun measure(profile: UserProfile?) {
         val startedAt = now()
+        val sessionId = activeSessionId
         mutable.value = QuickState.Measuring(0f, source.seconds, null)
         val raw = RawCapture.begin(source.kind.name.lowercase(), mapOf("metric" to source.metric.name))
-        coordinator?.recording(true)
+        coordinator?.recording(true, sessionId)
+        val released = AtomicBoolean(false)
+        val release: () -> Unit = {
+            if (released.compareAndSet(false, true)) coordinator?.recording(false, sessionId)
+        }
+        activeRelease = release
         job = try {
             viewModelScope.launch {
                 try {
                     collect(profile, startedAt)
                 } finally {
-                    coordinator?.recording(false)
+                    release()
+                    if (activeRelease === release) activeRelease = null
                     // Every value of every sensor in this measurement, whatever the outcome.
                     RawCapture.end(raw, notes = mapOf("result" to mutable.value.forLog().toString().take(4000)))
                 }
             }
         } catch (t: Throwable) {
-            coordinator?.recording(false)
+            release()
+            if (activeRelease === release) activeRelease = null
             RawCapture.end(raw, notes = mapOf("result" to mutable.value.forLog().toString().take(4000)))
             throw t
         }
@@ -153,6 +169,7 @@ class QuickMeasureViewModel(
     /** One run of the sensor; the failure it ended with, or null when it gave a result. */
     private suspend fun measureOnce(profile: UserProfile?, startedAt: Long): QuickEvent.Failed? {
         var failure: QuickEvent.Failed? = null
+        var gotResult = false
         run {
             source.measure(profile)
                 .catch { e -> emit(QuickEvent.Failed((e as? SensorException)?.problem ?: SensorProblem.NOT_SUPPORTED)) }
@@ -185,6 +202,7 @@ class QuickMeasureViewModel(
                         }
                         is QuickEvent.Failed -> failure = event
                         is QuickEvent.Result -> {
+                            gotResult = true
                             val previous = store.recent.first().firstOrNull { it.kind == source.kind }?.summary
                             val meta = RecordMeta(UUID.randomUUID().toString(), source.kind, startedAt, now() - startedAt, 0, 0, event.summary)
                             store.add(meta, null)
@@ -194,12 +212,21 @@ class QuickMeasureViewModel(
                     }
                 }
         }
-        return failure
+        if (gotResult) return null
+        return failure ?: QuickEvent.Failed(null, QuickHint.LOW_SIGNAL)
     }
 
     fun cancel() {
+        activeRelease?.invoke()
+        activeRelease = null
+        activeSessionId = null
         job?.cancel()
         mutable.value = QuickState.Idle
+    }
+
+    override fun onCleared() {
+        if (job?.isActive == true || activeRelease != null) cancel()
+        super.onCleared()
     }
 
     fun reset() {

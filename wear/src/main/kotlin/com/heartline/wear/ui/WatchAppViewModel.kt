@@ -132,7 +132,12 @@ class WatchAppViewModel(
                 HLog.i(OPEN_TAG, "already finished ${link.sessionId}")
                 return null
             }
-        } else if (!entry.external && coordinator.busy) {
+            if (coordinator.isBusyFor(link.sessionId)) {
+                HLog.i(OPEN_TAG, "busy for ${link.metric} ${link.sessionId}")
+                coordinator.reject(link, MeasureProblem.BUSY)
+                return null
+            }
+        } else if (!entry.external && coordinator.isBusyFor(null)) {
             HLog.i(OPEN_TAG, "ignoring $target while measuring")
             return null
         }

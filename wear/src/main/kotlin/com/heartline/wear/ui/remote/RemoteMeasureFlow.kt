@@ -3,6 +3,7 @@
 
 package com.heartline.wear.ui.remote
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -29,6 +30,7 @@ import com.heartline.wear.ui.heart.HeartRateCheckScreen
 import com.heartline.wear.ui.heart.HeartRateCheckState
 import com.heartline.wear.ui.heart.HeartRateCheckViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import org.koin.androidx.compose.koinViewModel
 
 /**
@@ -41,19 +43,22 @@ fun RemoteMeasureFlow(
     onExit: () -> Unit,
     remoteVm: RemoteMeasureViewModel = koinViewModel(key = link.sessionId),
 ) {
-    if (remember(link) { remoteVm.isCancelled(link.sessionId) || remoteVm.isFinished(link.sessionId) }) {
+    val alreadyEnded = remember(link) {
+        !remoteVm.hasActiveReporter && (remoteVm.isCancelled(link.sessionId) || remoteVm.isFinished(link.sessionId))
+    }
+    if (alreadyEnded) {
         LaunchedEffect(link) { onExit() }
         return
     }
-    val reporter = remember(link) { remoteVm.reporter(link) }
-    val busy = remember(link) { remoteVm.busy }
+    val busy = remember(link) { !remoteVm.hasActiveReporter && remoteVm.isBusyFor(link.sessionId) }
     if (busy) {
         LaunchedEffect(link) {
-            reporter.reject(MeasureProblem.BUSY)
+            remoteVm.reject(link, MeasureProblem.BUSY)
             onExit()
         }
         return
     }
+    val reporter = remember(link) { remoteVm.acquireReporter(link) }
     when (link.metric) {
         Metric.HEART_RATE -> HeartRateCheckFlow(reporter, onExit, remoteVm)
         Metric.BLOOD_PRESSURE -> BpFlow(onExit = onExit, calibrationSession = link.round != null, remote = reporter)
@@ -73,6 +78,7 @@ private fun HeartRateCheckFlow(
     val vibrate = rememberBuzz(prefs.haptics)
     val recording = state is HeartRateCheckState.Measuring
     val view = LocalView.current
+    val activity = LocalActivity.current
     DisposableEffect(recording) {
         view.keepScreenOn = recording
         onDispose { view.keepScreenOn = false }
@@ -83,9 +89,11 @@ private fun HeartRateCheckFlow(
             onExit()
             return@LaunchedEffect
         }
-        remote.report(MeasureStage.ACCEPTED)
-        vm.start()
-        vibrate(Buzz.STARTED)
+        if (vm.state.value is HeartRateCheckState.Idle) {
+            if (!remote.hasReported) remote.report(MeasureStage.ACCEPTED)
+            vm.start(remote.link.sessionId)
+            vibrate(Buzz.STARTED)
+        }
     }
     LaunchedEffect(remote) {
         remoteVm.cancels.collect { id ->
@@ -98,17 +106,21 @@ private fun HeartRateCheckFlow(
     }
     // Started from the phone, the check goes on while the watch screen is off (the wrist lowered
     // to look at the phone); leaving the screen (back) still cancels it, below.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { remoteVm.logHidden(remote.link) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        if (activity?.isChangingConfigurations != true && !remote.finished) remoteVm.logHidden(remote.link)
+    }
     DisposableEffect(Unit) {
         onDispose {
-            vm.cancel()
-            remote.finish(MeasureOutcome.CANCELLED, MeasureProblem.WATCH_LEFT)
+            if (activity?.isChangingConfigurations != true) {
+                vm.cancel()
+                remote.finish(MeasureOutcome.CANCELLED, MeasureProblem.WATCH_LEFT)
+            }
         }
     }
     // From the view model, not the screen's state: the phone hears every step even while the
     // watch screen is off and the screen doesn't update.
     LaunchedEffect(remote) {
-        vm.state.collect { s -> when (s) {
+        vm.state.collectLatest { s -> when (s) {
             HeartRateCheckState.Idle -> Unit
             is HeartRateCheckState.Measuring -> remote.report(
                 MeasureStage.MEASURING,

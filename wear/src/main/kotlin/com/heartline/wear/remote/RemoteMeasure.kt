@@ -15,7 +15,7 @@ import com.heartline.shared.sync.MeasureState
 import com.heartline.wear.sensor.QuickHint
 import com.heartline.wear.sensor.SensorProblem
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -37,8 +37,10 @@ class RemoteMeasureCoordinator(
     private val onBusy: () -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis,
 ) {
-    private val measuring = AtomicInteger(0)
-    private val open = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val stateLock = Any()
+    private var localMeasuring = 0
+    private val remoteMeasuring = mutableMapOf<String, Int>()
+    private val open = mutableSetOf<String>()
     private val cancelledIds = ArrayDeque<String>()
     private val finishedIds = ArrayDeque<String>()
     private val cancelled = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -47,20 +49,39 @@ class RemoteMeasureCoordinator(
     val cancels: SharedFlow<String> = cancelled.asSharedFlow()
 
     /** True while any measurement screen on the watch is recording. */
-    val busy: Boolean get() = measuring.get() > 0
+    val busy: Boolean
+        get() = synchronized(stateLock) { localMeasuring > 0 || remoteMeasuring.isNotEmpty() }
+
+    /**
+     * True while an uncancelled measurement (other than [sessionId]) is active or open.
+     * Cancelled remote sessions still tearing down in UI do not block a replacement request.
+     */
+    fun isBusyFor(sessionId: String?): Boolean = synchronized(stateLock) {
+        localMeasuring > 0 ||
+            remoteMeasuring.keys.any { it != sessionId && it !in cancelledIds } ||
+            open.any { it != sessionId && it !in cancelledIds }
+    }
 
     /** A measurement started (true) or stopped (false) recording. */
-    fun recording(on: Boolean) {
-        if (on) {
-            if (measuring.getAndIncrement() == 0) onBusy()
-        } else {
-            measuring.updateAndGet { (it - 1).coerceAtLeast(0) }
+    fun recording(on: Boolean, sessionId: String? = null) {
+        val becameBusy = synchronized(stateLock) {
+            val wasBusy = localMeasuring > 0 || remoteMeasuring.isNotEmpty()
+            if (sessionId == null) {
+                localMeasuring = if (on) localMeasuring + 1 else (localMeasuring - 1).coerceAtLeast(0)
+            } else if (on) {
+                remoteMeasuring[sessionId] = (remoteMeasuring[sessionId] ?: 0) + 1
+            } else {
+                val next = (remoteMeasuring[sessionId] ?: 0) - 1
+                if (next > 0) remoteMeasuring[sessionId] = next else remoteMeasuring.remove(sessionId)
+            }
+            !wasBusy && (localMeasuring > 0 || remoteMeasuring.isNotEmpty())
         }
+        if (becameBusy) onBusy()
     }
 
     fun onCancel(sessionId: String) {
         HLog.i(TAG, "phone cancelled $sessionId")
-        synchronized(cancelledIds) {
+        synchronized(stateLock) {
             if (sessionId !in cancelledIds) {
                 if (cancelledIds.size >= MAX_CANCELLED_IDS) cancelledIds.removeFirst()
                 cancelledIds.addLast(sessionId)
@@ -70,34 +91,40 @@ class RemoteMeasureCoordinator(
     }
 
     /** True if the phone already cancelled [sessionId] (e.g. before the launch intent arrived). */
-    fun isCancelled(sessionId: String): Boolean = synchronized(cancelledIds) { sessionId in cancelledIds }
+    fun isCancelled(sessionId: String): Boolean = synchronized(stateLock) { sessionId in cancelledIds }
 
     fun reporter(link: RemoteMeasureLink): RemoteMeasureReporter {
-        open += link.sessionId
+        synchronized(stateLock) { open += link.sessionId }
         return RemoteMeasureReporter(link, sendState, sendResult, scope, now) {
-            open -= link.sessionId
-            synchronized(finishedIds) {
-                if (link.sessionId !in finishedIds) {
-                    if (finishedIds.size >= MAX_FINISHED_IDS) finishedIds.removeFirst()
-                    finishedIds.addLast(link.sessionId)
-                }
+            synchronized(stateLock) {
+                open -= link.sessionId
+                markFinishedLocked(link.sessionId)
             }
         }
     }
 
+    private fun markFinishedLocked(sessionId: String) {
+        if (sessionId !in finishedIds) {
+            if (finishedIds.size >= MAX_FINISHED_IDS) finishedIds.removeFirst()
+            finishedIds.addLast(sessionId)
+        }
+    }
+
     /** True once [sessionId] has finished (so delayed deep-link intents can never re-run it). */
-    fun isFinished(sessionId: String): Boolean = synchronized(finishedIds) { sessionId in finishedIds }
+    fun isFinished(sessionId: String): Boolean = synchronized(stateLock) { sessionId in finishedIds }
 
     /**
      * True while [sessionId] is being measured: the phone asks again when it hears nothing for a
      * few seconds, and that repeat must not start a second measurement.
      */
-    fun isOpen(sessionId: String): Boolean = sessionId in open
+    fun isOpen(sessionId: String): Boolean = synchronized(stateLock) { sessionId in open }
 
     /** Tells the phone at once that [link] cannot start (the watch app isn't ready or is busy). */
     fun reject(link: RemoteMeasureLink, problem: MeasureProblem) {
         HLog.i(TAG, "rejected ${link.metric} ${link.sessionId}: $problem")
-        reporter(link).reject(problem)
+        RemoteMeasureReporter(link, sendState, sendResult, scope, now) {
+            synchronized(stateLock) { markFinishedLocked(link.sessionId) }
+        }.reject(problem)
     }
 
     companion object {
@@ -122,6 +149,9 @@ class RemoteMeasureReporter(
     private val now: () -> Long,
     private val onFinished: () -> Unit = {},
 ) {
+    private val stateLock = Any()
+    private val sendQueue = ArrayDeque<suspend () -> Unit>()
+    private var draining = false
     private var seq = 0
     private var last: MeasureState? = null
     private var lastSentAt = Long.MIN_VALUE
@@ -132,6 +162,39 @@ class RemoteMeasureReporter(
     var finished = false
         private set
 
+    val hasReported: Boolean
+        get() = synchronized(stateLock) { last != null }
+
+    private fun enqueueSendLocked(block: suspend () -> Unit): Boolean {
+        sendQueue.addLast(block)
+        if (draining) return false
+        draining = true
+        return true
+    }
+
+    private fun startDrain() {
+        scope.launch {
+            while (true) {
+                val next = synchronized(stateLock) {
+                    if (sendQueue.isEmpty()) {
+                        draining = false
+                        null
+                    } else {
+                        sendQueue.removeFirst()
+                    }
+                } ?: return@launch
+                try {
+                    next()
+                } catch (e: CancellationException) {
+                    synchronized(stateLock) { draining = false }
+                    throw e
+                } catch (t: Throwable) {
+                    HLog.w(RemoteMeasureCoordinator.TAG, "${link.metric} ${link.sessionId}: send failed", t)
+                }
+            }
+        }
+    }
+
     fun report(
         stage: MeasureStage,
         progress: Float = 0f,
@@ -140,21 +203,27 @@ class RemoteMeasureReporter(
         live: Int? = null,
         reason: MeasureProblem? = null,
     ) {
-        if (finished) return
-        val previous = last
-        val t = now()
-        // A hint stays at least HINT_HOLD_MS, so the phone doesn't flicker when the sensor
-        // alternates between "moved" and "fine" every few hundred milliseconds.
-        @Suppress("NAME_SHADOWING")
-        val hint = if (hint == MeasureHint.NONE && previous != null && previous.hint != MeasureHint.NONE && t - hintSince < HINT_HOLD_MS) previous.hint else hint
-        if (hint != MeasureHint.NONE && previous?.hint != hint) hintSince = t
-        val changed = previous == null || previous.stage != stage || previous.hint != hint || previous.reason != reason
-        if (!changed && t - lastSentAt < INTERVAL_MS) return
-        val state = MeasureState(link.sessionId, link.metric, stage, ++seq, progress.coerceIn(0f, 1f), secondsLeft, hint, live, reason, link.round)
-        last = state
-        lastSentAt = t
+        val state: MeasureState
+        val changed: Boolean
+        val shouldDrain: Boolean
+        synchronized(stateLock) {
+            if (finished) return
+            val previous = last
+            val t = now()
+            // A hint stays at least HINT_HOLD_MS, so the phone doesn't flicker when the sensor
+            // alternates between "moved" and "fine" every few hundred milliseconds.
+            @Suppress("NAME_SHADOWING")
+            val hint = if (hint == MeasureHint.NONE && previous != null && previous.hint != MeasureHint.NONE && t - hintSince < HINT_HOLD_MS) previous.hint else hint
+            if (hint != MeasureHint.NONE && previous?.hint != hint) hintSince = t
+            changed = previous == null || previous.stage != stage || previous.hint != hint || previous.reason != reason
+            if (!changed && t - lastSentAt < INTERVAL_MS) return
+            state = MeasureState(link.sessionId, link.metric, stage, ++seq, progress.coerceIn(0f, 1f), secondsLeft, hint, live, reason, link.round)
+            last = state
+            lastSentAt = t
+            shouldDrain = enqueueSendLocked { sendState(state) }
+        }
         if (changed) HLog.i(RemoteMeasureCoordinator.TAG, "${link.metric} ${link.sessionId}: $stage hint=$hint${reason?.let { " reason=$it" } ?: ""}")
-        scope.launch { sendState(state) }
+        if (shouldDrain) startDrain()
     }
 
     fun reject(problem: MeasureProblem) {
@@ -163,12 +232,17 @@ class RemoteMeasureReporter(
     }
 
     fun finish(outcome: MeasureOutcome, problem: MeasureProblem? = null, recordId: String? = null, summary: RecordSummary? = null) {
-        if (finished) return
-        finished = true
+        val result: MeasureResult
+        val shouldDrain: Boolean
+        synchronized(stateLock) {
+            if (finished) return
+            finished = true
+            result = MeasureResult(UUID.randomUUID().toString(), link.sessionId, link.metric, outcome, problem, recordId, summary, startedAt, link.round)
+            shouldDrain = enqueueSendLocked { sendResult(result) }
+        }
         onFinished()
         HLog.i(RemoteMeasureCoordinator.TAG, "${link.metric} ${link.sessionId} ended: $outcome${problem?.let { " ($it)" } ?: ""}")
-        val result = MeasureResult(UUID.randomUUID().toString(), link.sessionId, link.metric, outcome, problem, recordId, summary, startedAt, link.round)
-        scope.launch { sendResult(result) }
+        if (shouldDrain) startDrain()
     }
 
     companion object {

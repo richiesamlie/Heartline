@@ -14,6 +14,7 @@ import com.heartline.wear.link.PhoneOpener
 import com.heartline.wear.link.WatchLinkStore
 import com.heartline.wear.sensor.SensorGateway
 import com.heartline.wear.sensor.SensorProblem
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -92,7 +93,7 @@ class SetupGateViewModel(
         job = viewModelScope.launch {
             if (!quiet) mutable.value = GateState.CheckingPhone
             val preProbe = if (!quiet && store.wasSetUp && permissionsGranted()) {
-                async { gateway.probeHealth() }
+                async { safeProbeHealth() }
             } else {
                 null
             }
@@ -138,11 +139,20 @@ class SetupGateViewModel(
         }
         mutable.value = GateState.CheckingSensors
         val problem = try {
-            preProbe?.await() ?: gateway.probeHealth()
+            preProbe?.await() ?: safeProbeHealth()
         } finally {
             preProbe?.cancel()
         }
         mutable.value = if (problem == null) GateState.Ready(offline) else GateState.SensorIssue(problem)
+    }
+
+    private suspend fun safeProbeHealth(): SensorProblem? = try {
+        gateway.probeHealth()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        HLog.w(TAG, "sensor probe failed unexpectedly", e)
+        SensorProblem.NOT_SUPPORTED
     }
 
     /** After the system permission dialog. */

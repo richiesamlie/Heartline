@@ -18,9 +18,17 @@ import com.heartline.wear.remote.RemoteMeasureCoordinator
 import com.heartline.wear.remote.RemoteMeasureReporter
 import com.heartline.wear.sensor.QuickHint
 import com.heartline.wear.sensor.SensorProblem
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -157,5 +165,62 @@ class RemoteMeasureTest {
         }
         assertFalse(coordinator.isFinished("s-fin"))
         assertTrue(coordinator.isFinished("fin-64"))
+    }
+
+    @Test fun rejectAndConcurrentFinishPreserveOrderAndSingleResult() = runBlocking {
+        val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val events = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val resultEvents = java.util.Collections.synchronizedList(mutableListOf<MeasureResult>())
+            val coord = RemoteMeasureCoordinator(
+                sendState = { st ->
+                    delay(20)
+                    events += "state:${st.stage}:${st.reason}"
+                    true
+                },
+                sendResult = { res ->
+                    events += "result:${res.outcome}:${res.problem}"
+                    resultEvents += res
+                },
+                scope = ioScope,
+            ) { clock }
+
+            coord.reject(RemoteMeasureLink(Metric.SPO2, "s-order"), MeasureProblem.BUSY)
+            val concurrent = coord.reporter(RemoteMeasureLink(Metric.HEART_RATE, "s-conc"))
+            val jobs = (1..8).map {
+                launch(Dispatchers.Default) {
+                    concurrent.finish(MeasureOutcome.OK)
+                }
+            }
+            jobs.forEach { it.join() }
+
+            withTimeout(2_000) {
+                while (resultEvents.size < 2) delay(10)
+            }
+            assertEquals(2, resultEvents.size)
+            val orderEvents = events.filter { it.startsWith("state:REJECTED") || it.endsWith(":BUSY") }
+            assertEquals(listOf("state:REJECTED:BUSY", "result:FAILED:BUSY"), orderEvents)
+        } finally {
+            ioScope.cancel()
+        }
+    }
+
+    @Test fun isBusyForRespectsLocalCancelledAndSameSession() {
+        val s1 = RemoteMeasureLink(Metric.SPO2, "s-1")
+        assertFalse(coordinator.isBusyFor("s-2"))
+
+        coordinator.recording(true, s1.sessionId)
+        assertTrue(coordinator.isBusyFor("s-2"))
+        assertFalse(coordinator.isBusyFor(s1.sessionId))
+
+        coordinator.onCancel(s1.sessionId)
+        assertFalse(coordinator.isBusyFor("s-2"))
+        coordinator.recording(false, s1.sessionId)
+
+        coordinator.recording(true)
+        assertTrue(coordinator.isBusyFor("s-2"))
+        assertTrue(coordinator.isBusyFor(null))
+        coordinator.recording(false)
+        assertFalse(coordinator.isBusyFor(null))
     }
 }

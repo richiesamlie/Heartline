@@ -27,6 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
@@ -54,6 +55,9 @@ abstract class SdkQuickSource(
     override val seconds: Int,
     private val timeoutSeconds: Int = seconds * 4,
 ) : QuickSource {
+    internal var tickIntervalMs: Long = 250L
+    internal var trackerOverride: ((UserProfile?) -> SdkTrackerHandle?)? = null
+
     protected open class RunState {
         @Volatile var problem: QuickHint? = null
 
@@ -80,8 +84,8 @@ abstract class SdkQuickSource(
 
     protected open fun onStop(state: RunState) = Unit
 
-    /** @return true when the measurement has finished (result or failure sent). */
-    protected abstract fun ProducerScope<QuickEvent>.onData(state: RunState, points: List<DataPoint>): Boolean
+    /** @return the terminal [QuickEvent.Result] or [QuickEvent.Failed] when finished, or null while continuing. */
+    protected abstract fun ProducerScope<QuickEvent>.onData(state: RunState, points: List<DataPoint>): QuickEvent?
 
     override fun measure(profile: UserProfile?): Flow<QuickEvent> = callbackFlow {
         val state = gateway.awaitConnected(10_000L) ?: throw SensorException(SensorProblem.NOT_SUPPORTED)
@@ -90,20 +94,39 @@ abstract class SdkQuickSource(
         val run = createState(profile)
         gateway.acquireLease()
         val healthTracker = try {
-            create(profile) ?: throw SensorException(SensorProblem.NOT_SUPPORTED)
+            (trackerOverride?.invoke(profile) ?: create(profile)?.let(::AndroidSdkTrackerHandle))
+                ?: throw SensorException(SensorProblem.NOT_SUPPORTED)
         } catch (e: Throwable) {
             gateway.releaseLease()
             throw e
         }
+        val terminated = AtomicBoolean(false)
+        var ticker: Job? = null
+        fun ProducerScope<QuickEvent>.finishWith(event: QuickEvent) {
+            if (!terminated.compareAndSet(false, true)) return
+            ticker?.cancel()
+            if (trySend(event).isSuccess) {
+                close()
+            } else {
+                launch {
+                    runCatching { send(event) }
+                    close()
+                }
+            }
+        }
         val disconnectWatcher = launch {
             val dropped = gateway.state.first { it !is GatewayState.Connected }
             HLog.w(SdkSensorGateway.TAG, "$tracker: gateway disconnected ($dropped)")
-            val problem = (dropped as? GatewayState.Failed)?.problem ?: SensorProblem.NOT_SUPPORTED
-            close(SensorException(problem))
+            if (terminated.compareAndSet(false, true)) {
+                ticker?.cancel()
+                val problem = (dropped as? GatewayState.Failed)?.problem ?: SensorProblem.NOT_SUPPORTED
+                close(SensorException(problem))
+            }
         }
-        val ticker = launch {
+        ticker = launch {
             for (tick in 1..timeoutSeconds * 4) {
-                delay(250)
+                delay(tickIntervalMs)
+                if (terminated.get()) return@launch
                 // A hint the sensor stopped repeating (the wrist is still again) doesn't hold the
                 // progress until the sensor's next point, which can be seconds away.
                 if (clearsItself && run.problem != null && System.currentTimeMillis() - run.hintAtMs > HINT_CLEAR_MS) {
@@ -114,29 +137,31 @@ abstract class SdkQuickSource(
                 trySend(QuickEvent.Progress(run.currentFraction(), hint))
             }
             HLog.w(SdkSensorGateway.TAG, "$tracker: no result after $timeoutSeconds s (hint=${run.problem})")
-            trySend(QuickEvent.Failed(null, run.problem ?: QuickHint.LOW_SIGNAL))
-            close()
+            finishWith(QuickEvent.Failed(null, run.problem ?: QuickHint.LOW_SIGNAL))
         }
         try {
             healthTracker.setEventListener(
                 object : HealthTracker.TrackerEventListener {
                     override fun onDataReceived(points: List<DataPoint>) {
+                        if (points.isEmpty() || terminated.get()) return
                         SdkRawCapture.sdk(tracker.name, points)
-                        if (points.isNotEmpty() && onData(run, points)) {
-                            ticker.cancel()
-                            close()
-                        }
+                        val terminal = onData(run, points)
+                        if (terminal != null) finishWith(terminal)
                     }
 
                     override fun onFlushCompleted() = Unit
 
                     override fun onError(error: HealthTracker.TrackerError) {
                         HLog.w(SdkSensorGateway.TAG, "$tracker error: $error")
-                        close(SensorException(SdkSensorGateway.mapError(error)))
+                        if (terminated.compareAndSet(false, true)) {
+                            ticker.cancel()
+                            close(SensorException(SdkSensorGateway.mapError(error)))
+                        }
                     }
                 },
             )
         } catch (e: Throwable) {
+            terminated.set(true)
             disconnectWatcher.cancel()
             ticker.cancel()
             onStop(run)
@@ -144,6 +169,7 @@ abstract class SdkQuickSource(
             throw e
         }
         awaitClose {
+            terminated.set(true)
             disconnectWatcher.cancel()
             ticker.cancel()
             runCatching { healthTracker.unsetEventListener() }
@@ -178,55 +204,47 @@ class SdkSpo2Source(private val gateway: SdkSensorGateway) :
 
     override val clearsItself = true
 
-    override fun ProducerScope<QuickEvent>.onData(state: RunState, points: List<DataPoint>): Boolean {
+    override fun ProducerScope<QuickEvent>.onData(state: RunState, points: List<DataPoint>): QuickEvent? {
         val spo2State = state as Spo2State
         points.forEach {
-            if (it.getOrNull(ValueKey.SpO2Set.STATUS) == -4) spo2State.lastHoldStillMs = it.timestamp
             HLog.i(
                 QUICK_RAW_TAG,
                 "SpO2 status=${it.getOrNull(ValueKey.SpO2Set.STATUS)} spo2=${it.getOrNull(ValueKey.SpO2Set.SPO2)} " +
                     "hr=${it.getOrNull(ValueKey.SpO2Set.HEART_RATE)} t=${it.timestamp}",
             )
         }
-        val p = points.last()
-        return when (p.getOrNull(ValueKey.SpO2Set.STATUS)) {
-            2 -> {
-                val percent = p.getOrNull(ValueKey.SpO2Set.SPO2)?.takeIf { it in 1..100 } ?: run {
-                    trySend(QuickEvent.Failed(null, QuickHint.LOW_SIGNAL))
-                    return true
+        for (p in points) {
+            when (p.getOrNull(ValueKey.SpO2Set.STATUS)) {
+                2 -> {
+                    val percent = p.getOrNull(ValueKey.SpO2Set.SPO2)?.takeIf { it in 1..100 }
+                        ?: return QuickEvent.Failed(null, QuickHint.LOW_SIGNAL)
+                    val low = VitalsQuality.spo2MovedBeforeResult(spo2State.lastHoldStillMs?.let { p.timestamp - it })
+                    return QuickEvent.Result(RecordSummary.Spo2(percent, p.getOrNull(ValueKey.SpO2Set.HEART_RATE), low))
                 }
-                val low = VitalsQuality.spo2MovedBeforeResult(spo2State.lastHoldStillMs?.let { p.timestamp - it })
-                trySend(QuickEvent.Result(RecordSummary.Spo2(percent, p.getOrNull(ValueKey.SpO2Set.HEART_RATE), low)))
-                true
+                -4 -> {
+                    spo2State.lastHoldStillMs = p.timestamp
+                    val hint = Spo2Status.hint(-4)
+                    state.problem = hint
+                    state.hintAtMs = System.currentTimeMillis()
+                    // Right away, not from the progress ticker: its timers stand still while the watch
+                    // sleeps, and background tries then logged moved=false for a wrist the sensor saw move.
+                    // With the progress so far: the measurement waits, it doesn't start over.
+                    trySend(QuickEvent.Progress(state.currentFraction(), hint))
+                }
+                0 -> {
+                    state.problem = null
+                    // Still calculating: the heart rate is already known, show it live.
+                    p.getOrNull(ValueKey.SpO2Set.HEART_RATE)?.takeIf { it > 0 }?.let { trySend(QuickEvent.Live(it)) }
+                }
+                -5 -> return QuickEvent.Failed(null, QuickHint.LOW_SIGNAL)
+                -6 -> {
+                    // The sensor's own time ran out (about 30 s, usually after the wrist moved early on):
+                    // it was shown as "wear your watch", which sent users to fix a fit that was fine.
+                    return QuickEvent.Failed(null, QuickHint.TIMED_OUT)
+                }
             }
-            -4 -> {
-                val hint = Spo2Status.hint(-4)
-                state.problem = hint
-                state.hintAtMs = System.currentTimeMillis()
-                // Right away, not from the progress ticker: its timers stand still while the watch
-                // sleeps, and background tries then logged moved=false for a wrist the sensor saw move.
-                // With the progress so far: the measurement waits, it doesn't start over.
-                trySend(QuickEvent.Progress(state.currentFraction(), hint))
-                false
-            }
-            0 -> {
-                state.problem = null
-                // Still calculating: the heart rate is already known, show it live.
-                p.getOrNull(ValueKey.SpO2Set.HEART_RATE)?.takeIf { it > 0 }?.let { trySend(QuickEvent.Live(it)) }
-                false
-            }
-            -5 -> {
-                trySend(QuickEvent.Failed(null, QuickHint.LOW_SIGNAL))
-                true
-            }
-            -6 -> {
-                // The sensor's own time ran out (about 30 s, usually after the wrist moved early on):
-                // it was shown as "wear your watch", which sent users to fix a fit that was fine.
-                trySend(QuickEvent.Failed(null, QuickHint.TIMED_OUT))
-                true
-            }
-            else -> false
         }
+        return null
     }
 }
 
@@ -235,7 +253,7 @@ class SdkSkinTempSource(private val gateway: SdkSensorGateway) :
     SdkQuickSource(gateway, TrackerKind.SKIN_TEMPERATURE_ON_DEMAND, Metric.SKIN_TEMPERATURE, RecordKind.SKIN_TEMPERATURE, 10) {
     override fun create(profile: UserProfile?) = gateway.tracker(TrackerKind.SKIN_TEMPERATURE_ON_DEMAND)
 
-    override fun ProducerScope<QuickEvent>.onData(state: RunState, points: List<DataPoint>): Boolean {
+    override fun ProducerScope<QuickEvent>.onData(state: RunState, points: List<DataPoint>): QuickEvent? {
         points.forEach {
             HLog.i(
                 QUICK_RAW_TAG,
@@ -244,21 +262,17 @@ class SdkSkinTempSource(private val gateway: SdkSensorGateway) :
                     "ambient=${it.getOrNull(ValueKey.SkinTemperatureSet.AMBIENT_TEMPERATURE)} t=${it.timestamp}",
             )
         }
-        val p = points.last()
-        if (p.getOrNull(ValueKey.SkinTemperatureSet.STATUS) != 0) {
-            trySend(QuickEvent.Failed(null, QuickHint.WRIST_CONTACT))
-            return true
+        val valid = points.asReversed().firstNotNullOfOrNull { p ->
+            if (p.getOrNull(ValueKey.SkinTemperatureSet.STATUS) != 0) {
+                null
+            } else {
+                sanitizeSkinTemp(
+                    p.getOrNull(ValueKey.SkinTemperatureSet.OBJECT_TEMPERATURE),
+                    p.getOrNull(ValueKey.SkinTemperatureSet.AMBIENT_TEMPERATURE),
+                )
+            }
         }
-        val result = sanitizeSkinTemp(
-            p.getOrNull(ValueKey.SkinTemperatureSet.OBJECT_TEMPERATURE),
-            p.getOrNull(ValueKey.SkinTemperatureSet.AMBIENT_TEMPERATURE),
-        )
-        if (result == null) {
-            trySend(QuickEvent.Failed(null, QuickHint.WRIST_CONTACT))
-            return true
-        }
-        trySend(QuickEvent.Result(result))
-        return true
+        return valid?.let { QuickEvent.Result(it) } ?: QuickEvent.Failed(null, QuickHint.WRIST_CONTACT)
     }
 }
 
@@ -302,65 +316,62 @@ class SdkBiaSource(private val gateway: SdkSensorGateway) :
         HLog.i(SdkSensorGateway.TAG, "BIA statuses seen: $snapshot")
     }
 
-    override fun ProducerScope<QuickEvent>.onData(state: RunState, points: List<DataPoint>): Boolean {
+    override fun ProducerScope<QuickEvent>.onData(state: RunState, points: List<DataPoint>): QuickEvent? {
         val bia = state as BiaState
         points.forEach { point ->
             synchronized(bia.statuses) { bia.statuses.merge(point.getOrNull(ValueKey.BiaSet.STATUS), 1, Int::plus) }
             HLog.i(RAW_TAG, rawBia(point))
         }
-        val p = points.last()
-        val status = p.getOrNull(ValueKey.BiaSet.STATUS)
-        val fraction = biaFraction(p.getOrNull(ValueKey.BiaSet.PROGRESS))
-        return when (status) {
-            0 -> {
-                val fat = p.getOrNull(ValueKey.BiaSet.BODY_FAT_RATIO)
-                if (fraction < 1f || fat == null) {
-                    // Still measuring (or finished without values yet: wait for the next point).
-                    state.problem = null
-                    state.sdkProgress = fraction
-                    false
-                } else if (BodyCompositionCheck.atSensorFloor(p.getOrNull(ValueKey.BiaSet.BODY_FAT_MASS))) {
-                    // The sensor's lowest fat mass: the profile doesn't fit the body (143 cm / 30 kg typed by
-                    // mistake gave exactly 2.0 kg twice, then status 18). Not kept: the profile is checked first.
-                    HLog.i(SdkSensorGateway.TAG, "BIA fat mass at the sensor's floor: check the profile")
-                    trySend(QuickEvent.Failed(null, QuickHint.CHECK_PROFILE))
-                    true
-                } else {
-                    val summary = sanitizeBia(
-                        fatPercent = fat,
-                        muscleKg = p.getOrNull(ValueKey.BiaSet.SKELETAL_MUSCLE_MASS),
-                        waterKg = p.getOrNull(ValueKey.BiaSet.TOTAL_BODY_WATER),
-                        bmrKcal = p.getOrNull(ValueKey.BiaSet.BASAL_METABOLIC_RATE)?.takeIf { it.isFinite() }?.toInt(),
-                        weightKg = bia.measuredWith?.weightKg?.takeIf { it > 0 },
-                        heightCm = bia.measuredWith?.heightCm?.takeIf { it > 0 },
-                        fatMassKg = p.getOrNull(ValueKey.BiaSet.BODY_FAT_MASS),
-                        musclePercent = p.getOrNull(ValueKey.BiaSet.SKELETAL_MUSCLE_RATIO),
-                        fatFreeKg = p.getOrNull(ValueKey.BiaSet.FAT_FREE_MASS),
-                        fatFreePercent = p.getOrNull(ValueKey.BiaSet.FAT_FREE_RATIO),
-                        impedanceOhm = p.getOrNull(ValueKey.BiaSet.BODY_IMPEDANCE_MAGNITUDE),
-                        phaseAngleDeg = p.getOrNull(ValueKey.BiaSet.BODY_IMPEDANCE_DEGREE),
-                    )
-                    if (summary == null) {
-                        HLog.w(SdkSensorGateway.TAG, "BIA result rejected as non-physiological: fat%=$fat")
-                        trySend(QuickEvent.Failed(null, QuickHint.CHECK_PROFILE))
+        for (p in points) {
+            val status = p.getOrNull(ValueKey.BiaSet.STATUS)
+            val fraction = biaFraction(p.getOrNull(ValueKey.BiaSet.PROGRESS))
+            when (status) {
+                0 -> {
+                    val fat = p.getOrNull(ValueKey.BiaSet.BODY_FAT_RATIO)
+                    if (fraction < 1f || fat == null) {
+                        // Still measuring (or finished without values yet: wait for the next point).
+                        state.problem = null
+                        state.sdkProgress = fraction
+                    } else if (BodyCompositionCheck.atSensorFloor(p.getOrNull(ValueKey.BiaSet.BODY_FAT_MASS))) {
+                        // The sensor's lowest fat mass: the profile doesn't fit the body (143 cm / 30 kg typed by
+                        // mistake gave exactly 2.0 kg twice, then status 18). Not kept: the profile is checked first.
+                        HLog.i(SdkSensorGateway.TAG, "BIA fat mass at the sensor's floor: check the profile")
+                        return QuickEvent.Failed(null, QuickHint.CHECK_PROFILE)
                     } else {
-                        trySend(QuickEvent.Result(summary))
+                        val summary = sanitizeBia(
+                            fatPercent = fat,
+                            muscleKg = p.getOrNull(ValueKey.BiaSet.SKELETAL_MUSCLE_MASS),
+                            waterKg = p.getOrNull(ValueKey.BiaSet.TOTAL_BODY_WATER),
+                            bmrKcal = p.getOrNull(ValueKey.BiaSet.BASAL_METABOLIC_RATE)?.takeIf { it.isFinite() }?.toInt(),
+                            weightKg = bia.measuredWith?.weightKg?.takeIf { it > 0 },
+                            heightCm = bia.measuredWith?.heightCm?.takeIf { it > 0 },
+                            fatMassKg = p.getOrNull(ValueKey.BiaSet.BODY_FAT_MASS),
+                            musclePercent = p.getOrNull(ValueKey.BiaSet.SKELETAL_MUSCLE_RATIO),
+                            fatFreeKg = p.getOrNull(ValueKey.BiaSet.FAT_FREE_MASS),
+                            fatFreePercent = p.getOrNull(ValueKey.BiaSet.FAT_FREE_RATIO),
+                            impedanceOhm = p.getOrNull(ValueKey.BiaSet.BODY_IMPEDANCE_MAGNITUDE),
+                            phaseAngleDeg = p.getOrNull(ValueKey.BiaSet.BODY_IMPEDANCE_DEGREE),
+                        )
+                        return if (summary == null) {
+                            HLog.w(SdkSensorGateway.TAG, "BIA result rejected as non-physiological: fat%=$fat")
+                            QuickEvent.Failed(null, QuickHint.CHECK_PROFILE)
+                        } else {
+                            QuickEvent.Result(summary)
+                        }
                     }
-                    true
+                }
+                18 -> {
+                    // Final: the profile doesn't match the body (e.g. age or weight wrong).
+                    return QuickEvent.Failed(null, QuickHint.CHECK_PROFILE)
+                }
+                else -> {
+                    // Contact problems: the watch restarts the measurement once they're fixed.
+                    state.problem = biaHint(status)
+                    state.sdkProgress = 0f
                 }
             }
-            18 -> {
-                // Final: the profile doesn't match the body (e.g. age or weight wrong).
-                trySend(QuickEvent.Failed(null, QuickHint.CHECK_PROFILE))
-                true
-            }
-            else -> {
-                // Contact problems: the watch restarts the measurement once they're fixed.
-                state.problem = biaHint(status)
-                state.sdkProgress = 0f
-                false
-            }
         }
+        return null
     }
 
     private fun rawBia(p: DataPoint) = "status=${p.getOrNull(ValueKey.BiaSet.STATUS)} progress=${p.getOrNull(ValueKey.BiaSet.PROGRESS)} " +
@@ -440,36 +451,55 @@ private val edaFlushExecutor = Executors.newSingleThreadExecutor { runnable ->
 private val edaFlushing = AtomicBoolean(false)
 
 /** Average skin conductance (µS) over [seconds] from EDA_CONTINUOUS (Watch8+), or null. */
-suspend fun SdkSensorGateway.readSkinConductance(seconds: Int = 10): Float? = withContext(Dispatchers.IO) {
-    val connected = state.value as? GatewayState.Connected ?: return@withContext null
+suspend fun SdkSensorGateway.readSkinConductance(seconds: Int = 10): Float? =
+    readSkinConductanceWithHandle(seconds)
+
+internal suspend fun SdkSensorGateway.readSkinConductanceWithHandle(
+    seconds: Int = 10,
+    openTracker: () -> SdkTrackerHandle? = { tracker(TrackerKind.EDA_CONTINUOUS)?.let(::AndroidSdkTrackerHandle) },
+    flushWaitMs: Long = 1_500L,
+    sampleDurationMs: Long = seconds * 1000L,
+): Float? = withContext(Dispatchers.IO) {
+    val connected = awaitConnected(10_000L) as? GatewayState.Connected ?: return@withContext null
     if (TrackerKind.EDA_CONTINUOUS !in connected.trackers) return@withContext null
-    val tracker = tracker(TrackerKind.EDA_CONTINUOUS) ?: return@withContext null
     acquireLease()
     val values = mutableListOf<Float>()
     try {
-        withTimeoutOrNull(seconds * 1000L + 2_500L) {
+        val tracker = openTracker() ?: return@withContext null
+        withTimeoutOrNull(sampleDurationMs + flushWaitMs + 1_000L) {
             callbackFlow<Float> {
+                val disconnectWatcher = launch {
+                    val dropped = state.first { it !is GatewayState.Connected }
+                    HLog.w(SdkSensorGateway.TAG, "EDA gateway disconnected ($dropped)")
+                    close()
+                }
                 val flushDone = CompletableDeferred<Unit>()
-                tracker.setEventListener(
-                    object : HealthTracker.TrackerEventListener {
-                        override fun onDataReceived(points: List<DataPoint>) {
-                            SdkRawCapture.sdk(TrackerKind.EDA_CONTINUOUS.name, points)
-                            points.filter { it.getOrNull(ValueKey.EdaSet.STATUS) == 0 }
-                                .mapNotNull { it.getOrNull(ValueKey.EdaSet.SKIN_CONDUCTANCE)?.takeIf { v -> v.isFinite() } }
-                                .forEach { trySend(it) }
-                        }
+                try {
+                    tracker.setEventListener(
+                        object : HealthTracker.TrackerEventListener {
+                            override fun onDataReceived(points: List<DataPoint>) {
+                                SdkRawCapture.sdk(TrackerKind.EDA_CONTINUOUS.name, points)
+                                points.filter { it.getOrNull(ValueKey.EdaSet.STATUS) == 0 }
+                                    .mapNotNull { it.getOrNull(ValueKey.EdaSet.SKIN_CONDUCTANCE)?.takeIf { v -> v.isFinite() } }
+                                    .forEach { trySend(it) }
+                            }
 
-                        override fun onFlushCompleted() {
-                            flushDone.complete(Unit)
-                        }
+                            override fun onFlushCompleted() {
+                                flushDone.complete(Unit)
+                            }
 
-                        override fun onError(error: HealthTracker.TrackerError) {
-                            close()
-                        }
-                    },
-                )
+                            override fun onError(error: HealthTracker.TrackerError) {
+                                HLog.w(SdkSensorGateway.TAG, "EDA tracker error: $error")
+                                close()
+                            }
+                        },
+                    )
+                } catch (e: Throwable) {
+                    disconnectWatcher.cancel()
+                    throw e
+                }
                 val stopper = launch {
-                    delay(seconds * 1000L)
+                    delay(sampleDurationMs)
                     if (edaFlushing.compareAndSet(false, true)) {
                         edaFlushExecutor.execute {
                             try {
@@ -479,10 +509,11 @@ suspend fun SdkSensorGateway.readSkinConductance(seconds: Int = 10): Float? = wi
                             }
                         }
                     }
-                    withTimeoutOrNull(1_500L) { flushDone.await() }
+                    withTimeoutOrNull(flushWaitMs) { flushDone.await() }
                     close()
                 }
                 awaitClose {
+                    disconnectWatcher.cancel()
                     stopper.cancel()
                     runCatching { tracker.unsetEventListener() }
                 }
@@ -491,7 +522,8 @@ suspend fun SdkSensorGateway.readSkinConductance(seconds: Int = 10): Float? = wi
         values.takeIf { it.isNotEmpty() }?.average()?.toFloat()
     } catch (e: CancellationException) {
         throw e
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        HLog.w(SdkSensorGateway.TAG, "EDA skin conductance read failed", e)
         values.takeIf { it.isNotEmpty() }?.average()?.toFloat()
     } finally {
         releaseLease()

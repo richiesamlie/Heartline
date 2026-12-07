@@ -16,20 +16,20 @@ import com.samsung.android.service.health.tracking.data.DataPoint
 import com.samsung.android.service.health.tracking.data.ValueKey
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -70,15 +70,99 @@ class SdkHrSource internal constructor(
     /** The tracker while someone listens, and the pending flush (see [flush]). */
     @Volatile private var active: HrTrackerHandle? = null
 
+    @Volatile private var activeListener: HealthTracker.TrackerEventListener? = null
+
     @Volatile private var flushed: CompletableDeferred<Unit>? = null
 
-    private val shared: SharedFlow<Result<HrSample>> = tracked()
-        .buffer(FLOW_BUFFER_CAPACITY)
-        .map { Result.success(it) }
-        .catch { emit(Result.failure(it)) }
-        .shareIn(scope, SharingStarted.WhileSubscribed(), replay = 0)
+    private class SharedSession {
+        val flow = MutableSharedFlow<Result<HrSample>>(extraBufferCapacity = FLOW_BUFFER_CAPACITY)
+        var job: Job? = null
+        var collectors = 0
+        var started = false
+        var terminalError: Throwable? = null
+    }
 
-    override fun stream(): Flow<HrSample> = shared.buffer(FLOW_BUFFER_CAPACITY).map { it.getOrThrow() }
+    private val sessionLock = Any()
+    private var currentSession: SharedSession? = null
+
+    private fun startSession(session: SharedSession) {
+        val job = scope.launch {
+            try {
+                tracked().buffer(FLOW_BUFFER_CAPACITY).collect { sample ->
+                    session.flow.emit(Result.success(sample))
+                }
+                failSession(session, SensorException(SensorProblem.NOT_SUPPORTED))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                failSession(session, e)
+            }
+        }
+        val cancelAtOnce = synchronized(sessionLock) {
+            if (session.collectors == 0 || session.terminalError != null) {
+                true
+            } else {
+                session.job = job
+                false
+            }
+        }
+        if (cancelAtOnce) job.cancel()
+    }
+
+    private suspend fun failSession(session: SharedSession, error: Throwable) {
+        synchronized(sessionLock) {
+            if (session.terminalError == null) session.terminalError = error
+            if (currentSession === session) currentSession = null
+        }
+        session.flow.emit(Result.failure(error))
+    }
+
+    override fun stream(): Flow<HrSample> = flow {
+        val session = synchronized(sessionLock) {
+            val existing = currentSession
+            if (existing != null && existing.terminalError == null) {
+                existing.collectors++
+                existing
+            } else {
+                SharedSession().apply { collectors = 1 }.also { currentSession = it }
+            }
+        }
+        try {
+            session.flow
+                .onSubscription {
+                    var startNow = false
+                    var earlyError: Throwable? = null
+                    synchronized(sessionLock) {
+                        earlyError = session.terminalError
+                        if (earlyError == null && !session.started) {
+                            session.started = true
+                            startNow = true
+                        }
+                    }
+                    val err = earlyError
+                    if (err != null) {
+                        emit(Result.failure(err))
+                    } else if (startNow) {
+                        startSession(session)
+                    }
+                }
+                .buffer(FLOW_BUFFER_CAPACITY)
+                .collect { emit(it.getOrThrow()) }
+        } finally {
+            val jobToCancel = synchronized(sessionLock) {
+                session.collectors = (session.collectors - 1).coerceAtLeast(0)
+                if (session.collectors == 0) {
+                    if (currentSession === session) currentSession = null
+                    val j = session.job
+                    session.job = null
+                    j
+                } else {
+                    null
+                }
+            }
+            jobToCancel?.cancel()
+        }
+    }
 
     override val isActive: Boolean get() = synchronized(gateway.hrMonitor) { active != null }
 
@@ -145,6 +229,7 @@ class SdkHrSource internal constructor(
         try {
             synchronized(gateway.hrMonitor) {
                 tracker.setEventListener(listener)
+                activeListener = listener
                 active = tracker
             }
         } catch (e: Throwable) {
@@ -155,8 +240,11 @@ class SdkHrSource internal constructor(
         awaitClose {
             disconnectWatcher.cancel()
             synchronized(gateway.hrMonitor) {
-                if (active === tracker) active = null
-                runCatching { tracker.unsetEventListener() }
+                if (activeListener === listener) {
+                    activeListener = null
+                    if (active === tracker) active = null
+                    runCatching { tracker.unsetEventListener() }
+                }
             }
             gateway.releaseLease()
         }

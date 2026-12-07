@@ -193,6 +193,7 @@ class BpMeasureViewModel(
         mode: BpMode = BpMode.QUICK,
         calibrationSession: Boolean = false,
         captureRequest: CaptureRequest? = null,
+        remoteSessionId: String? = null,
     ) {
         val recording = mutable.value is BpState.Preparing || mutable.value is BpState.Measuring
         if (job?.isActive == true && recording) return
@@ -203,10 +204,10 @@ class BpMeasureViewModel(
         }
         // Set before the job starts, so a second start() arriving at once is refused by the check above.
         mutable.value = BpState.Preparing
-        coordinator?.recording(true)
+        coordinator?.recording(true, remoteSessionId)
         val released = java.util.concurrent.atomic.AtomicBoolean(false)
         val release: () -> Unit = {
-            if (released.compareAndSet(false, true)) coordinator?.recording(false)
+            if (released.compareAndSet(false, true)) coordinator?.recording(false, remoteSessionId)
         }
         activeRelease = release
         job = try {
@@ -223,6 +224,10 @@ class BpMeasureViewModel(
             if (activeRelease === release) activeRelease = null
             throw t
         }
+    }
+
+    fun onPermissionDenied() {
+        mutable.value = BpState.Failed(SensorProblem.PERMISSION)
     }
 
     fun cancel() {

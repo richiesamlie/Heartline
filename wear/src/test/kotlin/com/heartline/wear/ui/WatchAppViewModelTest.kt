@@ -11,6 +11,10 @@ import com.heartline.shared.nav.EntryLinks
 import com.heartline.shared.nav.EntrySource
 import com.heartline.shared.sync.LinkStage
 import com.heartline.shared.sync.MeasureOutcome
+import com.heartline.shared.sync.MeasureProblem
+import com.heartline.shared.sync.MeasureResult
+import com.heartline.shared.sync.MeasureStage
+import com.heartline.shared.sync.MeasureState
 import com.heartline.wear.data.WatchDatabase
 import com.heartline.wear.data.WatchRecordStore
 import com.heartline.wear.link.WatchCommandBus
@@ -40,15 +44,19 @@ class WatchAppViewModelTest {
     private var clock = 100_000L
     private lateinit var db: WatchDatabase
     private lateinit var bus: WatchCommandBus
+    private val states = mutableListOf<MeasureState>()
+    private val results = mutableListOf<MeasureResult>()
     private lateinit var coordinator: RemoteMeasureCoordinator
     private lateinit var vm: WatchAppViewModel
 
     @Before
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
+        states.clear()
+        results.clear()
         db = WatchDatabase.inMemory(context)
         bus = WatchCommandBus()
-        coordinator = RemoteMeasureCoordinator({ true }, { }, scope) { clock }
+        coordinator = RemoteMeasureCoordinator({ states += it; true }, { results += it }, scope) { clock }
         vm = WatchAppViewModel(
             bus = bus,
             coordinator = coordinator,
@@ -112,5 +120,48 @@ class WatchAppViewModelTest {
         bus.post(fresh)
         assertEquals(PendingCommandAction.OpenRoute(fresh), vm.consumeReadyRoute(fresh, GateState.Ready(offline = false)))
         assertNull(bus.pending.value)
+    }
+
+    @Test
+    fun activeLocalMeasurementRejectsRemoteWithBusyBeforeNavigation() {
+        coordinator.recording(true)
+        val link = RemoteMeasureLink(Metric.SPO2, "s-busy-local")
+        val route = EntryLinks.stamp(link.route, clock)
+        bus.post(route)
+        assertNull(vm.consumeReadyRoute(route, GateState.Ready(offline = false)))
+        assertNull(bus.pending.value)
+        assertEquals(MeasureStage.REJECTED, states.single().stage)
+        assertEquals(MeasureProblem.BUSY, states.single().reason)
+        assertEquals(MeasureOutcome.FAILED, results.single().outcome)
+        assertEquals(MeasureProblem.BUSY, results.single().problem)
+        coordinator.recording(false)
+    }
+
+    @Test
+    fun activeUncancelledRemoteSessionRejectsNewRemoteWithBusyBeforeNavigation() {
+        val first = RemoteMeasureLink(Metric.SPO2, "s-active")
+        coordinator.reporter(first)
+        coordinator.recording(true, first.sessionId)
+        val second = RemoteMeasureLink(Metric.HEART_RATE, "s-second")
+        val route = EntryLinks.stamp(second.route, clock)
+        bus.post(route)
+        assertNull(vm.consumeReadyRoute(route, GateState.Ready(offline = false)))
+        assertEquals(MeasureProblem.BUSY, results.single().problem)
+        coordinator.recording(false, first.sessionId)
+    }
+
+    @Test
+    fun cancelledRemoteSessionStillDisposingDoesNotBlockNewRemoteSession() {
+        val first = RemoteMeasureLink(Metric.SPO2, "s-cancelling")
+        coordinator.reporter(first)
+        coordinator.recording(true, first.sessionId)
+        coordinator.onCancel(first.sessionId)
+
+        val second = RemoteMeasureLink(Metric.HEART_RATE, "s-next")
+        val route = EntryLinks.stamp(second.route, clock)
+        bus.post(route)
+        assertEquals(PendingCommandAction.OpenRoute(route), vm.consumeReadyRoute(route, GateState.Ready(offline = false)))
+        assertEquals(0, results.size)
+        coordinator.recording(false, first.sessionId)
     }
 }

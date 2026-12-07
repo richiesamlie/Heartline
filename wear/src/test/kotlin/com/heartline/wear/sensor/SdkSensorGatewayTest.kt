@@ -9,6 +9,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.heartline.shared.sensor.TrackerKind
 import com.heartline.wear.sensor.sdk.SdkSensorGateway
 import com.heartline.wear.sensor.sdk.SdkServiceHandle
+import com.heartline.wear.sensor.sdk.SdkTrackerHandle
 import com.samsung.android.service.health.tracking.ConnectionListener
 import com.samsung.android.service.health.tracking.HealthTracker
 import com.samsung.android.service.health.tracking.HealthTrackerException
@@ -22,6 +23,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -275,6 +278,110 @@ class SdkSensorGatewayTest {
             )
         } finally {
             scope.cancel()
+        }
+    }
+
+    @Test
+    fun onForegroundChangedSchedulesAndCancelsIdleDisconnect() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            var foreground = true
+            val gateway = SdkSensorGateway(
+                context = context,
+                heartRateInUse = { false },
+                measurementsBusy = { false },
+                backgroundBusy = { false },
+                isForeground = { foreground },
+                connectTimeoutMs = 200L,
+                idleDisconnectDelayMs = 40L,
+                scope = scope,
+            ) { listener, _ ->
+                FakeHandle(listener) { h ->
+                    h.trackers = setOf(TrackerKind.HEART_RATE_CONTINUOUS)
+                    h.listener.onConnectionSuccess()
+                }
+            }
+
+            assertTrue(gateway.awaitConnected() is GatewayState.Connected)
+            // Leaving foreground without ever acquiring a lease triggers idle disconnect.
+            foreground = false
+            gateway.onForegroundChanged(false)
+            delay(20)
+            // Returning before timeout cancels the scheduled disconnect.
+            foreground = true
+            gateway.onForegroundChanged(true)
+            delay(80)
+            assertTrue(gateway.state.value is GatewayState.Connected)
+
+            // Leaving foreground again disconnects cleanly.
+            foreground = false
+            gateway.onForegroundChanged(false)
+            delay(150)
+            assertEquals(GatewayState.Disconnected, gateway.state.value)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun probeHandleCatchesSecurityAndIllegalStateAndRespectsBusyFlags() = runBlocking {
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            var bgBusy = false
+            var measureBusy = false
+            val gateway = SdkSensorGateway(
+                context = context,
+                heartRateInUse = { false },
+                measurementsBusy = { measureBusy },
+                backgroundBusy = { bgBusy },
+                isForeground = { true },
+                connectTimeoutMs = 200L,
+                idleDisconnectDelayMs = -1L,
+                scope = scope,
+            ) { listener, _ ->
+                FakeHandle(listener) { h ->
+                    h.trackers = setOf(TrackerKind.ECG_ON_DEMAND)
+                    h.listener.onConnectionSuccess()
+                }
+            }
+            assertTrue(gateway.awaitConnected() is GatewayState.Connected)
+
+            val secHandle = object : SdkTrackerHandle {
+                override fun setEventListener(listener: HealthTracker.TrackerEventListener) = throw SecurityException("no perm")
+                override fun unsetEventListener() = Unit
+                override fun flush() = false
+            }
+            assertEquals(SensorProblem.PERMISSION, gateway.probeHandle(secHandle, TrackerKind.HEART_RATE_CONTINUOUS))
+
+            // Busy checks prevent attaching listener.
+            var attached = false
+            val guardedHandle = object : SdkTrackerHandle {
+                override fun setEventListener(listener: HealthTracker.TrackerEventListener) {
+                    attached = true
+                }
+                override fun unsetEventListener() = Unit
+                override fun flush() = false
+            }
+            bgBusy = true
+            assertNull(gateway.probeHandle(guardedHandle, TrackerKind.PPG_CONTINUOUS))
+            assertTrue(!attached)
+            bgBusy = false
+            measureBusy = true
+            assertNull(gateway.probeHandle(guardedHandle, TrackerKind.ECG_ON_DEMAND))
+            assertTrue(!attached)
+            measureBusy = false
+
+            val illegalHandle = object : SdkTrackerHandle {
+                override fun setEventListener(listener: HealthTracker.TrackerEventListener) = throw IllegalStateException("dead binder")
+                override fun unsetEventListener() = Unit
+                override fun flush() = false
+            }
+            assertEquals(SensorProblem.NOT_SUPPORTED, gateway.probeHandle(illegalHandle, TrackerKind.ECG_ON_DEMAND))
+            assertEquals(GatewayState.Disconnected, gateway.state.value)
+        } finally {
+            scope.cancel()
+            Dispatchers.resetMain()
         }
     }
 }
