@@ -23,6 +23,7 @@ import kotlinx.coroutines.CompletableDeferred
 object WindowAlarm {
     private const val TAG = "Heartline/Monitor"
     const val DEFAULT_OWNER = "default"
+    const val OWNER_VITALS_RECHECK = "vitals-recheck"
     const val EXTRA_OWNER = "owner"
 
     private class Entry(var stop: CompletableDeferred<String>? = null, var wakeLock: PowerManager.WakeLock? = null)
@@ -90,6 +91,12 @@ object WindowAlarm {
 /** Ends the running rhythm window, keeping the watch awake long enough to stop the sensor. */
 class WindowAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val owner = intent.getStringExtra(WindowAlarm.EXTRA_OWNER) ?: WindowAlarm.DEFAULT_OWNER
+        if (owner == WindowAlarm.OWNER_VITALS_RECHECK) {
+            HLog.i("Heartline/Monitor", "window alarm ($owner): enqueueing vitals re-check")
+            BackgroundMonitoring.enqueueVitalsRecheckNow(context)
+            return
+        }
         // Held through the flush and the hand-over that follow (released by WindowAlarm.end or on timeout).
         val wake = context.getSystemService(PowerManager::class.java)
             ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "heartline:window-alarm")
@@ -97,7 +104,6 @@ class WindowAlarmReceiver : BroadcastReceiver() {
                 setReferenceCounted(false)
                 acquire(AWAKE_MS)
             }
-        val owner = intent.getStringExtra(WindowAlarm.EXTRA_OWNER) ?: WindowAlarm.DEFAULT_OWNER
         val ended = WindowAlarm.fire(wake, owner)
         HLog.i("Heartline/Monitor", "window alarm ($owner): ${if (ended) "ending the window" else "no window running"}")
     }

@@ -284,8 +284,8 @@ data class MonitorSettings(
     /** When these settings were last changed (either device); the newer copy wins. */
     val updatedAtMs: Long = 0
 ) {
-    /** Passive heart rate: recorded when all-day heart rate is on (monitoring turns it on too). */
-    val passiveHeartRate: Boolean get() = backgroundHeartRate || heartMonitoring
+    /** Passive heart rate: recorded when all-day heart rate is on (the heart part turns it on too). */
+    val passiveHeartRate: Boolean get() = backgroundHeartRate || heartActive
 
     /** Rhythm-check thresholds follow the alert sensitivity: high uses the looser rule. */
     val irnSensitivity: IrnSensitivity get() = if (alertSensitivity ==

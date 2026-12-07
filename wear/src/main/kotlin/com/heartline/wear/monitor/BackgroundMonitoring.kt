@@ -5,12 +5,17 @@ package com.heartline.wear.monitor
 
 import com.heartline.logging.HLog
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
+import java.util.concurrent.atomic.AtomicBoolean
+import androidx.work.WorkInfo
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
@@ -76,7 +81,10 @@ object BackgroundMonitoring {
     private const val IRN_FOLLOW_UP = "heartline-irn-follow-up"
     private const val VITALS_WORK = "heartline-vitals"
     private const val VITALS_RETRY = "heartline-vitals-retry"
+    private const val VITALS_RECHECK_NOW = "heartline-vitals-recheck-now"
+    private const val VITALS_RECHECK_FALLBACK = "heartline-vitals-recheck-fallback"
     private val syncLock = Mutex()
+    private val powerObserverRegistered = AtomicBoolean(false)
     private const val PREFS = "monitor"
     private const val KEY_VITALS_MINUTES = "vitals_schedule_minutes"
     /** Halfway to the next regular check: an irregular window is confirmed or not sooner. */
@@ -107,13 +115,56 @@ object BackgroundMonitoring {
     }
 
     /** One more SpO2 try [minutes] later, when the wearer was moving or a low reading wasn't confirmed. */
-    fun scheduleVitalsRetry(context: Context, minutes: Long = 15) {
-        // A retry can ask for the next one while it runs: KEEP dropped that, REPLACE would cancel
-        // the running one, so it is appended (a finished chain is replaced).
-        WorkManager.getInstance(context).enqueueUniqueWork(
-            VITALS_RETRY,
-            ExistingWorkPolicy.APPEND_OR_REPLACE,
-            OneTimeWorkRequestBuilder<VitalsWorker>().setInitialDelay(minutes, TimeUnit.MINUTES).build(),
+    suspend fun scheduleVitalsRetry(context: Context, minutes: Long = 15) {
+        runCatching {
+            enqueueDelayedVitals(context, VITALS_RETRY, minutes * 60_000L)
+        }.onFailure { HLog.w(TAG, "vitals retry schedule failed", it) }
+    }
+
+    /** WorkManager safety net if the allow-while-idle alarm for a low-SpO2 re-check fails or is deferred. */
+    suspend fun scheduleVitalsRecheckFallback(context: Context, delayMs: Long) {
+        runCatching {
+            enqueueDelayedVitals(context, VITALS_RECHECK_FALLBACK, delayMs)
+        }.onFailure { HLog.w(TAG, "vitals recheck fallback schedule failed", it) }
+    }
+
+    /** Enqueues an immediate vitals worker run when the 2-minute low-SpO2 re-check alarm fires. */
+    fun enqueueVitalsRecheckNow(context: Context) {
+        runCatching {
+            val work = WorkManager.getInstance(context)
+            work.cancelUniqueWork(VITALS_RECHECK_FALLBACK)
+            work.enqueueUniqueWork(
+                VITALS_RECHECK_NOW,
+                ExistingWorkPolicy.KEEP,
+                OneTimeWorkRequestBuilder<VitalsWorker>().build(),
+            )
+        }.onFailure { HLog.w(TAG, "vitals recheck enqueue failed", it) }
+    }
+
+    fun cancelVitalsRecheck(context: Context) {
+        runCatching {
+            val work = WorkManager.getInstance(context)
+            work.cancelUniqueWork(VITALS_RECHECK_FALLBACK)
+            work.cancelUniqueWork(VITALS_RECHECK_NOW)
+        }.onFailure { HLog.w(TAG, "vitals recheck cancel failed", it) }
+    }
+
+    private suspend fun enqueueDelayedVitals(context: Context, uniqueName: String, delayMs: Long) {
+        val work = WorkManager.getInstance(context)
+        val infos = runCatching { work.getWorkInfosForUniqueWork(uniqueName).await() }.getOrElse { emptyList() }
+        val hasRunning = infos.any { it.state == WorkInfo.State.RUNNING }
+        val hasQueued = infos.any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
+        val policy = when {
+            !hasRunning -> ExistingWorkPolicy.REPLACE
+            !hasQueued -> ExistingWorkPolicy.APPEND_OR_REPLACE
+            else -> return
+        }
+        work.enqueueUniqueWork(
+            uniqueName,
+            policy,
+            OneTimeWorkRequestBuilder<VitalsWorker>()
+                .setInitialDelay(delayMs.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+                .build(),
         )
     }
 
@@ -165,6 +216,10 @@ object BackgroundMonitoring {
             work.cancelUniqueWork(IRN_WORK)
             work.cancelUniqueWork(IRN_FOLLOW_UP)
         }
+        if (!settings.spo2Active) {
+            cancelVitalsRecheck(context)
+            WindowAlarm.cancel(context, WindowAlarm.OWNER_VITALS_RECHECK)
+        }
         // Blood oxygen and skin temperature: their own worker, every 30 minutes, or every 15 for SpO2 every
         // 30 minutes so each half hour gets a run (they check their own permissions).
         if (settings.spo2Active || settings.skinTempActive) {
@@ -179,6 +234,8 @@ object BackgroundMonitoring {
         } else {
             work.cancelUniqueWork(VITALS_WORK)
             work.cancelUniqueWork(VITALS_RETRY)
+            cancelVitalsRecheck(context)
+            WindowAlarm.cancel(context, WindowAlarm.OWNER_VITALS_RECHECK)
             prefs.edit().remove(KEY_VITALS_MINUTES).apply()
         }
         // Rises after getting up: the motion sensor that starts a stand probe.
@@ -188,19 +245,77 @@ object BackgroundMonitoring {
         }
     }
 
-    internal fun syncSleepCollector(context: Context, settings: MonitorSettings) {
+    fun registerPowerStateObserver(context: Context) {
+        if (!powerObserverRegistered.compareAndSet(false, true)) return
+        val app = context.applicationContext
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+            addAction(Intent.ACTION_BATTERY_LOW)
+            addAction(Intent.ACTION_BATTERY_OKAY)
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context, intent: Intent) {
+                onPowerStateBroadcast(app, intent.action)
+            }
+        }
+        ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    internal fun onPowerStateBroadcast(context: Context, action: String?) {
+        val store = runCatching { GlobalContext.getOrNull()?.get<WatchSettingsStore>() }.getOrNull() ?: return
+        val settings = store.settings.value.normalized()
+        val chargingOverride = when (action) {
+            Intent.ACTION_POWER_CONNECTED -> true
+            Intent.ACTION_POWER_DISCONNECTED -> false
+            else -> null
+        }
+        val throttledOverride = when (action) {
+            Intent.ACTION_BATTERY_LOW -> true
+            else -> null
+        }
+        runCatching {
+            syncSleepCollector(
+                context = context,
+                settings = settings,
+                chargingOverride = chargingOverride,
+                throttledOverride = throttledOverride,
+            )
+        }.onFailure { HLog.w(TAG, "power state sleep collector update failed", it) }
+    }
+
+    internal fun syncSleepCollector(
+        context: Context,
+        settings: MonitorSettings,
+        chargingOverride: Boolean? = null,
+        throttledOverride: Boolean? = null,
+    ) {
         val collector = runCatching { GlobalContext.getOrNull()?.get<SleepEpochCollector>() }.getOrNull() ?: return
         val store = runCatching { GlobalContext.getOrNull()?.get<WatchSettingsStore>() }.getOrNull()
         val changes = store?.activity?.changes.orEmpty()
         val nowMs = System.currentTimeMillis()
+        val hasPermission = canRun(context) && hasActivityPermission(context)
+        val charging = chargingOverride ?: Charging.isCharging(context)
+        val throttled = throttledOverride ?: PowerGuard.shouldThrottleActiveMonitoring(context)
+        val lastPassiveHrMs = store?.lastPassiveHeartRateMs
+        if (store != null) {
+            if (lastPassiveHrMs != null || !hasPermission || !settings.passiveHeartRate || charging || throttled) {
+                if (store.noPassiveHrSinceMs != null) store.noPassiveHrSinceMs = null
+            } else {
+                val since = store.noPassiveHrSinceMs
+                if (since == null || nowMs < since) store.noPassiveHrSinceMs = nowMs
+            }
+        }
         val active = SleepEpochCollector.shouldCollect(
-            hasPermission = canRun(context) && hasActivityPermission(context),
+            hasPermission = hasPermission,
             settings = settings,
             activityChanges = changes,
-            charging = Charging.isCharging(context),
-            throttled = PowerGuard.shouldThrottleActiveMonitoring(context),
-            lastPassiveHrMs = store?.lastPassiveHeartRateMs,
+            charging = charging,
+            throttled = throttled,
+            lastPassiveHrMs = lastPassiveHrMs,
             nowMs = nowMs,
+            noHrSinceMs = store?.noPassiveHrSinceMs,
         )
         collector.sync(context, active)
     }

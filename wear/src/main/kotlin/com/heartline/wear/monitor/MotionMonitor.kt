@@ -8,6 +8,9 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Process
 import android.os.SystemClock
 import com.heartline.wear.diag.RawCapture
 
@@ -109,14 +112,25 @@ class WristState(
     private var gy = Double.NaN
     private var gz = Double.NaN
     private var lastAccelNs = 0L
+    private var sensorThread: HandlerThread? = null
 
     fun start() {
-        offBodySensor?.let { manager?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
-        accelerometer?.let { manager?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
-        gyroscope?.let { manager?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        val mgr = manager ?: return
+        if (offBodySensor == null && accelerometer == null && gyroscope == null) return
+        val thread = sensorThread ?: HandlerThread("Heartline-WristState", Process.THREAD_PRIORITY_BACKGROUND)
+            .apply { start() }
+            .also { sensorThread = it }
+        val handler = Handler(thread.looper)
+        offBodySensor?.let { mgr.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL, handler) }
+        accelerometer?.let { mgr.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL, handler) }
+        gyroscope?.let { mgr.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL, handler) }
     }
 
-    fun stop() = manager?.unregisterListener(this)
+    fun stop() {
+        runCatching { manager?.unregisterListener(this) }
+        sensorThread?.quitSafely()
+        sensorThread = null
+    }
 
     override fun onSensorChanged(event: SensorEvent) {
         when (event.sensor.type) {

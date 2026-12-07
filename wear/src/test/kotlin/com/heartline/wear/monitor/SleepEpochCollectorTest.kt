@@ -3,7 +3,12 @@
 
 package com.heartline.wear.monitor
 
+import android.Manifest
 import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.PowerManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.heartline.shared.hr.ActivityChange
@@ -11,6 +16,8 @@ import com.heartline.shared.hr.HrBatch
 import com.heartline.shared.hr.HrSample
 import com.heartline.shared.hr.MonitorSettings
 import com.heartline.shared.hr.WatchActivity
+import com.heartline.shared.model.Metric
+import com.heartline.shared.sensor.PermissionPolicy
 import com.heartline.shared.sleep.SleepEpochAccumulator
 import com.heartline.shared.sync.Protocol
 import com.heartline.wear.data.WatchDatabase
@@ -25,6 +32,10 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
+import org.robolectric.Shadows.shadowOf
 
 @RunWith(AndroidJUnit4::class)
 class SleepEpochCollectorTest {
@@ -274,6 +285,99 @@ class SleepEpochCollectorTest {
             assertEquals(base + 319 * 30_000L, allEpochs.last().epochStartMs)
         } finally {
             db.close()
+        }
+    }
+
+    @Test
+    fun enforcesNullHrGraceWindowAndCapsBucketsWithoutDraining() = runBlocking {
+        val t0 = utcMs(10, 0)
+        val settings = MonitorSettings()
+        assertTrue(
+            SleepEpochCollector.shouldCollect(
+                hasPermission = true,
+                settings = settings,
+                activityChanges = emptyList(),
+                charging = false,
+                throttled = false,
+                lastPassiveHrMs = null,
+                nowMs = t0 + SleepEpochCollector.NULL_HR_GRACE_MS,
+                noHrSinceMs = t0,
+            ),
+        )
+        assertFalse(
+            SleepEpochCollector.shouldCollect(
+                hasPermission = true,
+                settings = settings,
+                activityChanges = emptyList(),
+                charging = false,
+                throttled = false,
+                lastPassiveHrMs = null,
+                nowMs = t0 + SleepEpochCollector.NULL_HR_GRACE_MS + 60_000L,
+                noHrSinceMs = t0,
+            ),
+        )
+        assertTrue(
+            SleepEpochCollector.shouldCollect(
+                hasPermission = true,
+                settings = settings,
+                activityChanges = emptyList(),
+                charging = false,
+                throttled = false,
+                lastPassiveHrMs = t0 + SleepEpochCollector.NULL_HR_GRACE_MS + 30_000L,
+                nowMs = t0 + SleepEpochCollector.NULL_HR_GRACE_MS + 60_000L,
+                noHrSinceMs = t0,
+            ),
+        )
+
+        val base = 1_800_000_000_000L
+        val count = SleepEpochCollector.MAX_RETAINED_BUCKETS + 35
+        val collector = SleepEpochCollector(clockMs = { base + (count + 5) * 30_000L })
+        for (i in 0 until count) {
+            collector.recordAccelMs2(base + i * 30_000L + 500L, 0f, 0f, 9.8f)
+        }
+        val drained = collector.flushAndDrain(flushTimeoutMs = 50L)
+        assertEquals(SleepEpochCollector.MAX_RETAINED_BUCKETS, drained.size)
+        assertEquals(base + 35 * 30_000L, drained.first().epochStartMs)
+    }
+
+    @Test
+    fun powerStateBroadcastImmediatelyDisarmsSleepCollector() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val perms = (
+            PermissionPolicy.permissionsFor(Metric.HEART_RATE, Build.VERSION.SDK_INT) +
+                Manifest.permission.ACTIVITY_RECOGNITION
+            ).distinct().toTypedArray()
+        shadowOf(context).grantPermissions(*perms)
+        context.getSharedPreferences("monitor", Context.MODE_PRIVATE).edit().clear().commit()
+        val settingsStore = WatchSettingsStore(context).apply {
+            update(MonitorSettings(heartMonitoring = true, updatedAtMs = 1L))
+            lastPassiveHeartRateMs = System.currentTimeMillis()
+        }
+        val collector = SleepEpochCollector()
+        startKoin {
+            modules(
+                module {
+                    single { collector }
+                    single { settingsStore }
+                },
+            )
+        }
+        try {
+            BackgroundMonitoring.syncSleepCollector(context, settingsStore.settings.value.normalized())
+            assertTrue(collector.isCollectingWindow)
+
+            BackgroundMonitoring.onPowerStateBroadcast(context, Intent.ACTION_POWER_CONNECTED)
+            assertFalse(collector.isCollectingWindow)
+
+            BackgroundMonitoring.onPowerStateBroadcast(context, Intent.ACTION_POWER_DISCONNECTED)
+            assertTrue(collector.isCollectingWindow)
+
+            shadowOf(context.getSystemService(PowerManager::class.java)!!).setIsPowerSaveMode(true)
+            BackgroundMonitoring.onPowerStateBroadcast(context, PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            assertFalse(collector.isCollectingWindow)
+        } finally {
+            shadowOf(context.getSystemService(PowerManager::class.java)!!).setIsPowerSaveMode(false)
+            stopKoin()
         }
     }
 }

@@ -82,9 +82,16 @@ data class SleepEpoch(
  * Streaming aggregator that bins raw 3-axis accelerometer samples (`g` or `m/s^2`) and HR samples
  * (`25..230` bpm) into contiguous aligned [SleepEpoch] summaries without retaining raw waveforms.
  */
-class SleepEpochAccumulator(val epochSec: Int = DEFAULT_EPOCH_SEC, private val originMs: Long? = null) {
+class SleepEpochAccumulator(
+    val epochSec: Int = DEFAULT_EPOCH_SEC,
+    private val originMs: Long? = null,
+    private val maxRetainedBuckets: Int? = null
+) {
     init {
         require(epochSec > 0) { "epochSec must be positive, got $epochSec" }
+        require(maxRetainedBuckets == null || maxRetainedBuckets > 0) {
+            "maxRetainedBuckets must be positive, got $maxRetainedBuckets"
+        }
     }
 
     private val epochMs = epochSec * 1_000L
@@ -96,8 +103,9 @@ class SleepEpochAccumulator(val epochSec: Int = DEFAULT_EPOCH_SEC, private val o
         var zs = DoubleArray(INITIAL_MOT_CAP)
 
         fun add(x: Double, y: Double, z: Double) {
+            if (size >= MAX_MOT_SAMPLES_PER_BUCKET) return
             if (size == xs.size) {
-                val nextCap = xs.size * 2
+                val nextCap = minOf(xs.size * 2, MAX_MOT_SAMPLES_PER_BUCKET)
                 xs = xs.copyOf(nextCap)
                 ys = ys.copyOf(nextCap)
                 zs = zs.copyOf(nextCap)
@@ -125,8 +133,10 @@ class SleepEpochAccumulator(val epochSec: Int = DEFAULT_EPOCH_SEC, private val o
     fun addAccelG(tsMs: Long, xG: Double, yG: Double, zG: Double) {
         if (!xG.isFinite() || !yG.isFinite() || !zG.isFinite()) return
         val start = bucketStartMs(tsMs)
+        val isNew = !motBuckets.containsKey(start) && !hrBuckets.containsKey(start)
         val bucket = motBuckets.getOrPut(start) { MotBucket() }
         bucket.add(xG, yG, zG)
+        if (isNew && maxRetainedBuckets != null) evictOldestIfNeeded(maxRetainedBuckets)
     }
 
     /** Records one Android accelerometer sample expressed in `m/s^2`, scaling by standard gravity. */
@@ -138,8 +148,10 @@ class SleepEpochAccumulator(val epochSec: Int = DEFAULT_EPOCH_SEC, private val o
     fun addHr(tsMs: Long, bpm: Double) {
         if (!bpm.isFinite() || bpm < MIN_HR_BPM || bpm > MAX_HR_BPM) return
         val start = bucketStartMs(tsMs)
+        val isNew = !motBuckets.containsKey(start) && !hrBuckets.containsKey(start)
         val list = hrBuckets.getOrPut(start) { ArrayList() }
         list += HrPoint(tsMs, hrSeq++, bpm)
+        if (isNew && maxRetainedBuckets != null) evictOldestIfNeeded(maxRetainedBuckets)
     }
 
     /**
@@ -175,15 +187,7 @@ class SleepEpochAccumulator(val epochSec: Int = DEFAULT_EPOCH_SEC, private val o
      */
     fun drainCompleted(cutoffMs: Long, maxRetainedBuckets: Int = 720): List<SleepEpoch> {
         require(maxRetainedBuckets > 0) { "maxRetainedBuckets must be positive, got $maxRetainedBuckets" }
-        val allKeys = (motBuckets.keys + hrBuckets.keys).sorted()
-        if (allKeys.size > maxRetainedBuckets) {
-            val dropCount = allKeys.size - maxRetainedBuckets
-            for (i in 0 until dropCount) {
-                val key = allKeys[i]
-                motBuckets.remove(key)
-                hrBuckets.remove(key)
-            }
-        }
+        evictOldestIfNeeded(maxRetainedBuckets)
         val completedKeys = (motBuckets.keys + hrBuckets.keys)
             .filter { it + epochMs <= cutoffMs }
             .distinct()
@@ -309,9 +313,21 @@ class SleepEpochAccumulator(val epochSec: Int = DEFAULT_EPOCH_SEC, private val o
         return sqrt(sumSq / values.size)
     }
 
+    private fun evictOldestIfNeeded(limit: Int) {
+        val allKeys = (motBuckets.keys + hrBuckets.keys).sorted()
+        if (allKeys.size <= limit) return
+        val dropCount = allKeys.size - limit
+        for (i in 0 until dropCount) {
+            val key = allKeys[i]
+            motBuckets.remove(key)
+            hrBuckets.remove(key)
+        }
+    }
+
     companion object {
         const val DEFAULT_EPOCH_SEC = 30
         const val INITIAL_MOT_CAP = 640
+        const val MAX_MOT_SAMPLES_PER_BUCKET = 6_000
         const val STANDARD_GRAVITY = 9.80665
         const val MIN_HR_BPM = 25.0
         const val MAX_HR_BPM = 230.0

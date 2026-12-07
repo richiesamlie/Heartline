@@ -24,6 +24,9 @@ class BootReceiver : BroadcastReceiver() {
             try {
                 val store = runCatching { GlobalContext.get().get<WatchSettingsStore>() }
                     .getOrElse { WatchSettingsStore(app) }
+                if (store.lastPassiveHeartRateMs == null) {
+                    store.noPassiveHrSinceMs = System.currentTimeMillis()
+                }
                 val settings = store.settings.value
                 withTimeoutOrNull(SYNC_TIMEOUT_MS) {
                     runCatching { BackgroundMonitoring.sync(app, settings) }

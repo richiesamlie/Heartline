@@ -9,8 +9,19 @@ import android.content.Intent
 import android.os.PowerManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.work.Configuration
+import androidx.work.ExistingWorkPolicy
+import androidx.work.ListenableWorker
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerFactory
+import androidx.work.WorkerParameters
+import androidx.work.testing.WorkManagerTestInitHelper
 import com.heartline.wear.monitor.WindowAlarm
 import com.heartline.wear.monitor.WindowAlarmReceiver
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import org.junit.Assert.assertEquals
@@ -112,5 +123,48 @@ class WindowAlarmTest {
         )
         assertEquals("alarm", stand.getCompleted())
         WindowAlarm.end(stand, owner = "stand-wait")
+    }
+
+    @Test
+    fun `vitals recheck alarm enqueues work without holding wake lock`() {
+        val createdWorkers = mutableListOf<String>()
+        val factory = object : WorkerFactory() {
+            override fun createWorker(
+                appContext: Context,
+                workerClassName: String,
+                workerParameters: WorkerParameters,
+            ): ListenableWorker {
+                createdWorkers += workerClassName
+                return object : Worker(appContext, workerParameters) {
+                    override fun doWork(): Result = Result.success()
+                }
+            }
+        }
+        WorkManagerTestInitHelper.initializeTestWorkManager(
+            context,
+            Configuration.Builder().setWorkerFactory(factory).build(),
+        )
+        try {
+            val wm = WorkManager.getInstance(context)
+            wm.enqueueUniqueWork(
+                "heartline-vitals-recheck-fallback",
+                ExistingWorkPolicy.REPLACE,
+                OneTimeWorkRequestBuilder<VitalsWorker>().setInitialDelay(10, TimeUnit.MINUTES).build(),
+            )
+            WindowAlarmReceiver().onReceive(
+                context,
+                Intent(context, WindowAlarmReceiver::class.java)
+                    .putExtra(WindowAlarm.EXTRA_OWNER, WindowAlarm.OWNER_VITALS_RECHECK),
+            )
+            val nowInfos = wm.getWorkInfosForUniqueWork("heartline-vitals-recheck-now").get()
+            val fallbackInfos = wm.getWorkInfosForUniqueWork("heartline-vitals-recheck-fallback").get()
+            assertEquals(listOf(VitalsWorker::class.java.name), createdWorkers)
+            assertEquals(1, nowInfos.size)
+            assertEquals(WorkInfo.State.SUCCEEDED, nowInfos.single().state)
+            assertEquals(WorkInfo.State.CANCELLED, fallbackInfos.single().state)
+            assertFalse(WindowAlarm.fire(owner = WindowAlarm.OWNER_VITALS_RECHECK))
+        } finally {
+            WorkManagerTestInitHelper.closeWorkDatabase()
+        }
     }
 }
