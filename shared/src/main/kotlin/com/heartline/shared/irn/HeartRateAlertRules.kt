@@ -48,7 +48,7 @@ class HeartRateAlertRules(
         if (!settings.heartActive || !settings.heartRateAlertsEnabled || minutes.isEmpty()) return emptyList()
         val sorted = minutes.sortedBy { it.minuteStartMs }
         val now = sorted.last().minuteStartMs + MINUTE
-        fun ready(kind: AlertKind, context: HrContext) = lastAlerts[key(kind, context)]?.let { now - it >= cooldownMs } ?: true
+        fun ready(kind: AlertKind, context: HrContext) = lastAlerts[key(kind, context)]?.let { it > now || now - it >= cooldownMs } ?: true
         val recovering = recoveryCheck(sorted)
 
         // Personal only once learnt: before that, a "usual" would be the population guess (a

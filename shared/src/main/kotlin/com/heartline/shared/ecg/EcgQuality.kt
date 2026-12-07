@@ -71,13 +71,14 @@ object EcgQuality {
         fs: Int
     ): List<Pair<SecondKind, WindowSqi?>> {
         if (fs <= 0) return emptyList()
-        val count = clean.size / fs
+        val n = minOf(raw.size, clean.size)
+        val count = n / fs
         return List(count) { w ->
             val centre = w * fs + fs / 2
             val seg = segments.firstOrNull { centre in it } ?: return@List SecondKind.FLAT to null
             val half = (WINDOW_SECONDS * fs / 2).toInt()
             val from = maxOf(seg.first, centre - half)
-            val to = minOf(seg.last + 1, centre + half)
+            val to = minOf(seg.last + 1, centre + half, n)
             if (to - from < fs) return@List SecondKind.MOTION to null // a sliver next to a splice
             kind(raw, clean, detection, from, to, w, fs)
         }
@@ -92,7 +93,9 @@ object EcgQuality {
         second: Int,
         fs: Int
     ): Pair<SecondKind, WindowSqi?> {
-        val own = second * fs until minOf((second + 1) * fs, clean.size)
+        val n = minOf(raw.size, clean.size)
+        val own = second * fs until minOf((second + 1) * fs, n)
+        if (own.isEmpty() || to <= from) return SecondKind.FLAT to null
         if (own.maxOf { abs(clean[it]) } > MAX_ABS_MV) return SecondKind.MOTION to null
         val rawMean = (from until to).sumOf { raw[it].toDouble() } / (to - from)
         val rawSd = sqrt((from until to).sumOf { (raw[it] - rawMean).let { d -> d * d } } / (to - from))
@@ -114,6 +117,7 @@ object EcgQuality {
     }
 
     fun sqi(raw: FloatArray, clean: FloatArray, detection: QrsDetection, from: Int, to: Int, fs: Int): WindowSqi {
+        if (fs <= 0 || to <= from) return WindowSqi(0.0, 0.0, 0.0, 0.0)
         val x = clean.copyOfRange(from, to)
         val r = raw.copyOfRange(from, to).let { v ->
             val m = v.average().toFloat()
@@ -268,12 +272,23 @@ object BeatClusters {
     }
 
     fun assess(clean: FloatArray, peaks: IntArray, fs: Int): Beats {
+        if (fs <= 0) {
+            return Beats(
+                IntArray(peaks.size),
+                intArrayOf(peaks.size),
+                DoubleArray(peaks.size),
+                DoubleArray(peaks.size) { 1.0 },
+                doubleArrayOf(0.0),
+                0.0,
+                false
+            )
+        }
         val pre = (0.10 * fs).toInt()
         val post = (0.15 * fs).toInt()
         val len = pre + post
-        val inside = peaks.indices.filter { peaks[it] - pre >= 0 && peaks[it] + post < clean.size }
+        val inside = if (len > 0) peaks.indices.filter { peaks[it] - pre >= 0 && peaks[it] + post < clean.size } else emptyList()
         fun window(b: Int) = DoubleArray(len) { k -> clean[peaks[b] - pre + k].toDouble() }
-        if (inside.size < 3) {
+        if (len <= 0 || inside.size < 3) {
             return Beats(
                 IntArray(peaks.size),
                 intArrayOf(peaks.size),
@@ -286,7 +301,8 @@ object BeatClusters {
                 false
             )
         }
-        val windows = peaks.indices.associateWith { if (it in inside) window(it) else null }
+        val insideSet = inside.toHashSet()
+        val windows = peaks.indices.associateWith { if (it in insideSet) window(it) else null }
         fun median(members: List<Int>) = DoubleArray(len) { k -> EcgQuality.median(members.mapNotNull { windows[it]?.get(k) }) }
 
         // Seed with the recording's median beat, then greedily grow clusters of mutually similar beats.
@@ -319,8 +335,8 @@ object BeatClusters {
         for (b in peaks.indices) cluster[b] = if (cluster[b] < 0) 0 else remap[cluster[b]]
         val sizes = IntArray(sortedTemplates.size) { c -> inside.count { cluster[it] == c } }
 
-        val qrsFrom = pre - (0.06 * fs).toInt()
-        val qrsTo = pre + (0.08 * fs).toInt()
+        val qrsFrom = (pre - (0.06 * fs).toInt()).coerceIn(0, len - 1)
+        val qrsTo = (pre + (0.08 * fs).toInt()).coerceIn(qrsFrom + 1, len)
         val corr = DoubleArray(peaks.size)
         val noise = DoubleArray(peaks.size) { 1.0 }
         for (b in inside) {
@@ -355,6 +371,7 @@ object BeatClusters {
 
     /** Span around R where the template stays above 20 % of its R deflection, ms. */
     internal fun qrsWidth(t: DoubleArray, pre: Int, fs: Int): Double {
+        if (fs <= 0 || t.isEmpty() || pre !in t.indices) return 0.0
         val base = EcgQuality.median(t.toList())
         val r = abs(t[pre] - base).coerceAtLeast(1e-9)
         var a = pre

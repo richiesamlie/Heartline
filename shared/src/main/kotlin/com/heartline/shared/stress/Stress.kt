@@ -255,7 +255,7 @@ class StressMonitor(private val zone: ZoneId = ZoneId.systemDefault(), private v
         if (context == HrContext.EXERCISE) return Triple(history.copy(lastExerciseMs = tsMs), null, null)
         if (context != HrContext.REST) return Triple(history, null, null)
         // Still recovering from exercise (Stanley 2013): low HRV then is not stress.
-        if (history.lastExerciseMs?.let { tsMs - it < RECOVERY_MS } == true) return Triple(history, null, null)
+        if (history.lastExerciseMs?.let { tsMs >= it && tsMs - it < RECOVERY_MS } == true) return Triple(history, null, null)
         val normal = StressBaseline.normal(history, dayKey)
         val rateLowering = settings.health.rateLowering
         val score = StressBaseline.score(rmssdMs, bpm, normal, rateLowering) ?: return Triple(history, null, null)
@@ -275,12 +275,15 @@ class StressMonitor(private val zone: ZoneId = ZoneId.systemDefault(), private v
                 unusual = d.unusual || illness,
                 ill = d.ill || illness
             )
-        ).copy(recent = (history.recent + sample).filter { it.tsMs > tsMs - RECENT_MS })
+        ).copy(
+            recent = (history.recent + sample).filter { it.tsMs <= tsMs && tsMs - it.tsMs < RECENT_MS },
+            lastExerciseMs = history.lastExerciseMs?.takeIf { it <= tsMs }
+        )
 
         // Every scored window of the last 75 minutes: their median high, so one deep window (an
         // artefact, a sneeze) can't make a spell and one calmer window can't break it, and their
         // average at least [SPELL_AVERAGE].
-        val last = h.recent.filter { it.tsMs > tsMs - LOOKBACK_MS }
+        val last = h.recent.filter { it.tsMs <= tsMs && tsMs - it.tsMs < LOOKBACK_MS }.sortedBy { it.tsMs }
         val scores = last.map { it.score ?: 0 }
         val median = scores.sorted().let {
             if (it.size % 2 ==
@@ -299,7 +302,7 @@ class StressMonitor(private val zone: ZoneId = ZoneId.systemDefault(), private v
         val confident = (normal?.windows ?: 0) >= MIN_NOTIFY_WINDOWS
         val local = Instant.ofEpochMilli(tsMs).atZone(zone)
         val quiet = settings.isQuiet(local.hour * 60 + local.minute)
-        val cooled = h.lastAlertMs?.let { tsMs - it >= COOLDOWN_MS } ?: true
+        val cooled = h.lastAlertMs?.let { it > tsMs || tsMs - it >= COOLDOWN_MS } ?: true
         val today = h.day(dayKey)
         if (!sustained || !confident || quiet || !cooled || illness || today.notices >= MAX_PER_DAY || !settings.stressNotifications) {
             return Triple(h, sample, null)

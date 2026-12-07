@@ -44,14 +44,24 @@ data class EcgAnalysis(
 
 /** The learned models algorithm 4 ships besides the rhythm model (shared/src/main/resources/ecg). */
 object EcgModels {
+    private val sinusBeneathCache = RhythmModel.SoftModelCache("/ecg/sinus_beneath_model.json", RhythmFeatures.NAMES)
+    private val longPrCache = RhythmModel.SoftModelCache("/ecg/long_pr_model.json", EcgMorphology.FEATURES)
+
     /** Is the rhythm beneath the early beats sinus? (tools/ml/ecg-eval/train_rhythm.py) */
-    val sinusBeneath: RhythmModel? by lazy { RhythmModel.resource("/ecg/sinus_beneath_model.json", RhythmFeatures.NAMES) }
+    val sinusBeneath: RhythmModel? get() = sinusBeneathCache.get()
 
     /**
      * Median-beat finding: a PR interval longer than usual (tools/ml/ecg-eval/train_morphology.py; its
      * wide-QRS model stays out: one lead found too few of them, docs/algorithms/ECG_ALGORITHM.md).
      */
-    val longPr: RhythmModel? by lazy { RhythmModel.resource("/ecg/long_pr_model.json", EcgMorphology.FEATURES) }
+    val longPr: RhythmModel? get() = longPrCache.get()
+
+    fun clearCache() {
+        RhythmModel.clearBundledCache()
+        EctopicBeats.clearBundledCache()
+        sinusBeneathCache.clear()
+        longPrCache.clear()
+    }
 
     /**
      * The long-PR note also needs the measured PR (EcgMorphology.timing, about −6 ms against 12-lead
@@ -100,6 +110,35 @@ object EcgAnalyzer {
      * usable-signal minimum scales with it.
      */
     fun analyze(raw: FloatArray, fs: Int, session: EcgSession, minDurationSec: Float = MIN_DURATION_SEC): EcgAnalysis {
+        if (fs <= 0) {
+            val rules = RhythmClassifier.Decision(EcgResult.POOR_RECORDING, EcgNote.NONE)
+            val evidence = RhythmClassifier.Evidence(0.0, null, null, null, 0, 0, false, null)
+            val metrics = EcgMetrics(
+                startedAtMs = session.startedAtMs,
+                endedAtMs = session.endedAtMs,
+                durationSec = 0f,
+                usableSec = 0f,
+                noiseSec = 0f,
+                motionSec = 0f,
+                muscleNoiseSec = 0f,
+                leadOffSec = session.leadOffSec,
+                averageBpm = null,
+                minBpm = null,
+                maxBpm = null,
+                beats = 0,
+                meanRrMs = null,
+                sdnnMs = null,
+                rmssdMs = null,
+                qualityScore = 0,
+                poorReason = EcgPoorReason.TOO_SHORT,
+                noisySeconds = emptyList(),
+                sampleRateHz = session.measuredRateHz ?: 0f,
+                inverted = false,
+                algorithm = ALGORITHM,
+                segmentStarts = session.segmentStarts
+            )
+            return EcgAnalysis(IntArray(0), null, EcgResult.POOR_RECORDING, evidence, metrics, rules = rules, rawAverageBpm = null)
+        }
         val signal = sanitize(raw)
         val segments = segments(session.segmentStarts, signal.size)
         val clean = FloatArray(signal.size)
@@ -426,9 +465,10 @@ object EcgAnalyzer {
      * set the range), after dropping intervals far from the median.
      */
     fun hrRange(rr: List<Double>): Pair<Int?, Int?> {
-        if (rr.size < 3) return null to null
-        val median = rr.sorted()[rr.size / 2]
-        val kept = rr.filter { it in median * 0.6..median * 1.6 }
+        val finite = rr.filter { it.isFinite() && it > 0.0 }
+        if (finite.size < 3) return null to null
+        val median = finite.sorted()[finite.size / 2]
+        val kept = finite.filter { it in median * 0.6..median * 1.6 }
         if (kept.size < 3) return null to null
         val rates = kept.windowed(3) { w -> 60_000 / w.average() }
         return rates.min().roundToInt() to rates.max().roundToInt()

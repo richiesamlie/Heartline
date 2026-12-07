@@ -48,7 +48,8 @@ class TileUpdates(
             .drop(1)
             .onEach {
                 val at = now()
-                if (at - settings.lastHeartTilePushMs >= HEART_EVERY_MS) {
+                val elapsed = at - settings.lastHeartTilePushMs
+                if (elapsed < 0L || elapsed >= HEART_EVERY_MS) {
                     settings.lastHeartTilePushMs = at
                     requestHeart()
                 }

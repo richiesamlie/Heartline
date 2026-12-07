@@ -225,4 +225,25 @@ class StressTest {
         assertTrue(l.todayAverage!! in 20..40)
         assertEquals(0, l.todayHighMinutes)
     }
+
+    @Test
+    fun clockStepBackResetsExerciseRecoveryAndCooldownAndFutureRecentWindows() {
+        val base = calmDays(day0 - 6, day0 - 1)
+        val nowMs = at(day0, 14, 0)
+        // Future lastExerciseMs, future lastAlertMs, and future recent sample from pre-NTP clock skew.
+        var h = base.copy(
+            lastExerciseMs = nowMs + 10 * 3_600_000L,
+            lastAlertMs = nowMs + 10 * 3_600_000L,
+            recent = listOf(StressSample(nowMs + 2 * 3_600_000L, 18.0, 78, 80, HrContext.REST))
+        )
+        var fired = 0
+        for (i in 0 until 4) {
+            val (next, sample, alert) = monitor.onWindow(h, nowMs + i * 15 * 60_000L, 18.0, 78, HrContext.REST, on)
+            assertNotNull(sample)
+            h = next
+            if (alert != null) fired++
+        }
+        assertNull(h.lastExerciseMs)
+        assertEquals(1, fired)
+    }
 }

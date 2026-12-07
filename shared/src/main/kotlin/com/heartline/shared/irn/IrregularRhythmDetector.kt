@@ -233,10 +233,11 @@ class IrregularRhythmDetector(
             .takeLast(consider * 4)
         var next = state.copy(windows = windows)
 
-        val regularEcg = state.regularEcgAtMs?.takeIf { ecg -> state.lastAlertMs?.let { ecg >= it } == true }
+        val lastAlert = state.lastAlertMs?.takeIf { it <= sampleNow }
+        val regularEcg = state.regularEcgAtMs?.takeIf { ecg -> ecg <= sampleNow && lastAlert?.let { ecg >= it } == true }
         val cooldown = if (regularEcg != null) cooldownAfterRegularEcgMs else cooldownMs
         val need = if (regularEcg != null && sampleNow - regularEcg < stricterAfterRegularEcgMs) consider else required
-        val cooldownUntil = state.lastAlertMs?.let { it + cooldown }
+        val cooldownUntil = lastAlert?.let { it + cooldown }
         val inCooldown = cooldownUntil != null && sampleNow < cooldownUntil
         val eligible = if (cooldownUntil != null) windows.filter { it.startMs >= cooldownUntil } else windows
         val recent = eligible.takeLast(consider)

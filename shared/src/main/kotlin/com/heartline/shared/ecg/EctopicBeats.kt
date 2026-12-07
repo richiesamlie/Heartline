@@ -140,8 +140,8 @@ object EctopicBeats {
         val s = model.classes.indexOf("S")
         val v = model.classes.indexOf("V")
         if (s !in model.classes.indices || v !in model.classes.indices) return Counts.NONE
-        val ts = model.thresholds["S"] ?: 0.5
-        val tv = model.thresholds["V"] ?: 0.5
+        val ts = (model.thresholds["S"] ?: 0.5).takeIf { it.isFinite() && it > 0.0 } ?: 0.5
+        val tv = (model.thresholds["V"] ?: 0.5).takeIf { it.isFinite() && it > 0.0 } ?: 0.5
         var ns = 0
         var nv = 0
         var classified = 0
@@ -156,6 +156,12 @@ object EctopicBeats {
         return Counts(ns, nv, classified)
     }
 
-    /** The bundled beat model, or null if it isn't there (then no beat kinds are reported). */
-    val bundled: RhythmModel? by lazy { RhythmModel.resource("/ecg/beat_model.json", NAMES) }
+    private val bundledCache = RhythmModel.SoftModelCache("/ecg/beat_model.json", NAMES)
+
+    /** The bundled beat model, or null if it isn't there (reclaimable under memory pressure). */
+    val bundled: RhythmModel? get() = bundledCache.get()
+
+    internal fun clearBundledCache() {
+        bundledCache.clear()
+    }
 }

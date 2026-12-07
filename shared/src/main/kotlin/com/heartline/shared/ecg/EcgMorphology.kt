@@ -33,7 +33,8 @@ object EcgMorphology {
         List(28) { String.format(Locale.ROOT, "slope%02d", it) }
 
     fun features(t: DoubleArray, fs: Int): DoubleArray {
-        val r = (PRE_S * fs).toInt()
+        if (fs <= 0 || t.isEmpty()) return DoubleArray(FEATURES.size)
+        val r = (PRE_S * fs).toInt().coerceIn(0, t.size - 1)
         val at = { ms: Double -> t[(r + Math.round(ms * fs / 1000.0).toInt()).coerceIn(0, t.size - 1)] }
         val median = t.sorted()[t.size / 2]
         val range = (t.max() - t.min()).takeIf { it > 0 } ?: 1.0
@@ -54,8 +55,10 @@ object EcgMorphology {
 
     /** Median beat of [beats] (R positions) over −[PRE_S]…+[POST_S] s, or null with fewer than 5 beats. */
     fun template(clean: FloatArray, beats: IntArray, fs: Int): DoubleArray? {
+        if (fs <= 0) return null
         val pre = (PRE_S * fs).toInt()
         val post = (POST_S * fs).toInt()
+        if (pre + post <= 0) return null
         val usable = beats.filter { it - pre >= 0 && it + post < clean.size }
         if (usable.size < 5) return null
         val column = DoubleArray(usable.size)
@@ -71,19 +74,22 @@ object EcgMorphology {
 
     /** Timing measured on a median beat [t] (from [template]). */
     fun timing(t: DoubleArray, fs: Int, medianRrS: Double? = null): Timing {
-        val r = (PRE_S * fs).toInt()
+        if (fs <= 0 || t.size < 2) return Timing(0.0, null)
+        val r = (PRE_S * fs).toInt().coerceIn(0, t.size - 1)
         val d = DoubleArray(t.size) { if (it == 0) 0.0 else t[it] - t[it - 1] }
         val near = (0.05 * fs).toInt()
-        val steepest = (r - near..r + near).maxOf { abs(d[it]) }.coerceAtLeast(1e-9)
+        val nearFrom = (r - near).coerceAtLeast(0)
+        val nearTo = (r + near).coerceAtMost(d.size - 1)
+        val steepest = (nearFrom..nearTo).maxOf { abs(d[it]) }.coerceAtLeast(1e-9)
         // A slope run below the threshold this long counts as flat (avoids notches inside the QRS).
         val hold = (0.012 * fs).toInt().coerceAtLeast(2)
         fun flat(i: Int) = (i until i + hold).all { abs(d[it.coerceIn(1, d.size - 1)]) < SLOPE_SHARE * steepest }
 
         var onset = r
-        val earliest = r - (0.12 * fs).toInt()
+        val earliest = (r - (0.12 * fs).toInt()).coerceAtLeast(0)
         while (onset > earliest && !flat(onset - hold)) onset--
         var offset = r
-        val latest = r + (0.16 * fs).toInt()
+        val latest = (r + (0.16 * fs).toInt()).coerceAtMost(t.size - 1)
         while (offset < latest && !flat(offset)) offset++
         val qrs = (offset - onset) * 1000.0 / fs
 
@@ -91,6 +97,7 @@ object EcgMorphology {
         // never reach into the prior T wave), against the PR baseline.
         // Tuned on PTB-XL against PTB-XL+'s 12SL PR interval (tools/ml/ecg-eval, ECG_ALGORITHM.md).
         val baseFrom = (onset - (0.04 * fs).toInt()).coerceAtLeast(0)
+        if (onset <= baseFrom) return Timing(qrs, null)
         val baseline = (baseFrom until onset).map { t[it] }.sorted().let { it[it.size / 2] }
         val maxLookback = medianRrS?.let { minOf(0.30, 0.45 * it) } ?: 0.30
         val from = (onset - (maxLookback * fs).toInt()).coerceAtLeast(0)
@@ -99,8 +106,13 @@ object EcgMorphology {
         val peak = (from until to).maxBy { abs(t[it] - baseline) }
         val range = t.max() - t.min()
         if (range <= 0 || abs(t[peak] - baseline) / range < RhythmClassifier.P_WAVE_PRESENT_RATIO) return Timing(qrs, null)
-        val before = ((peak - (0.12 * fs).toInt()).coerceAtLeast(0) until (peak - (0.08 * fs).toInt()).coerceAtLeast(1)).map { t[it] }
-        val tp = before.sorted().let { it[it.size / 2] }
+        val tpFrom = (peak - (0.12 * fs).toInt()).coerceAtLeast(0)
+        val tpTo = (peak - (0.08 * fs).toInt()).coerceIn(0, t.size)
+        val tp = if (tpTo > tpFrom) {
+            (tpFrom until tpTo).map { t[it] }.sorted().let { it[it.size / 2] }
+        } else {
+            baseline
+        }
         val height = abs(t[peak] - tp)
         var pOnset = peak
         while (pOnset > 0 && abs(t[pOnset - 1] - tp) > P_SHARE * height) pOnset--
@@ -125,8 +137,10 @@ object AtrialActivity {
     val NONE = Spectrum(0.0, 0.0, 0.0)
 
     fun of(clean: FloatArray, peaks: IntArray, dominant: BooleanArray, fs: Int): Spectrum {
+        if (fs <= 0 || clean.isEmpty() || peaks.isEmpty() || dominant.size < peaks.size) return NONE
         val pre = (0.10 * fs).toInt()
         val post = (0.45 * fs).toInt()
+        if (pre + post <= 0) return NONE
         val inside = peaks.indices.filter { dominant[it] && peaks[it] - pre >= 0 && peaks[it] + post < clean.size }.toSet()
         if (inside.size < 5) return NONE
         val members = inside.toList()

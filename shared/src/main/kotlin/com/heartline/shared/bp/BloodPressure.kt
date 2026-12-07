@@ -281,7 +281,8 @@ data class BpEstimate(
     val state: StateAssessment = StateAssessment.STEADY,
     val channels: List<ChannelEstimate> = emptyList(),
     /** Algorithm 6.4: taken in a posture unlike the calibration's (lying down, hand raised or hanging). */
-    val postureDiffers: Boolean = false
+    val postureDiffers: Boolean = false,
+    val deltaDiastolic: Double = 0.0
 ) {
     /** The ± is too wide for a category ([BpEstimator.RANGE_ONLY_SD]); the number and ± are still shown. */
     val wideRange: Boolean get() = uncertaintySys > BpEstimator.RANGE_ONLY_SD
@@ -509,9 +510,9 @@ object BpEstimator {
             }
         }
         val extrapolation = sqrt(paramVar.coerceAtLeast(0.0))
-        val refPi = calibration.referencePerfusionIndex()
+        val refPi = aligned.referencePerfusionIndex()
         val vasomotor = refPi > 0 && features.perfusionIndex > 0 && features.perfusionIndex / refPi !in PERFUSION_RANGE
-        val refTemp = calibration.referenceSkinTemp()
+        val refTemp = aligned.referenceSkinTemp()
         val cold = refTemp != null && context.skinTempC != null && refTemp - context.skinTempC > COLD_SKIN_DELTA
         val doubt = listOf(
             if (hrDominated) HR_DOMINATED_SD else 0.0,
@@ -531,8 +532,9 @@ object BpEstimator {
             BASE_SD_DIA * BASE_SD_DIA + model.residualDia * model.residualDia + (DRIFT_SD_PER_DAY * days).let { it * it } +
                 (extrapolation * 0.7).let { it * it } + doubt.sumOf { (it * 0.7) * (it * 0.7) }
         )
-        val rawSys = model.refSys + dSys - hydrostaticMmHg
-        val rawDia = model.refDia + dDia - hydrostaticMmHg
+        val hydro = if (hydrostaticMmHg.isFinite()) hydrostaticMmHg else 0.0
+        val rawSys = model.refSys + dSys - hydro
+        val rawDia = model.refDia + dDia - hydro
         val systolic = rawSys.roundToInt().coerceIn(SYSTOLIC_LIMITS)
         val diastolic = rawDia.roundToInt().coerceIn(DIASTOLIC_LIMITS).coerceAtMost(systolic - 15)
         val beyond = coreFeatures.any { z[it] > BEYOND_FEATURE_Z } ||
@@ -573,7 +575,8 @@ object BpEstimator {
                             "doubt" to sqrt(doubt.sumOf { it * it })
                         )
                     )
-                )
+                ),
+                deltaDiastolic = dDia
             )
         )
     }
@@ -609,8 +612,11 @@ object BpEstimator {
 
     /** Shapes no real arterial pulse has: a detection error (movement, poor contact), not physiology. */
     internal fun isPlausible(f: PpgFeatureVector): Boolean {
+        if (!f.modelArray().all { it.isFinite() }) return false
+        if (!f.quality.isFinite() || !f.perfusionIndex.isFinite()) return false
         if (f.heartRateBpm !in 30.0..200.0) return false
         val beat = f.beatMs
+        if (!beat.isFinite() || beat <= 0.0) return false
         if (f.upstrokeMs < 30.0 || f.upstrokeMs > beat * 0.6) return false
         if (f.width50Ms <= 0.0 || f.width50Ms >= beat) return false
         return true

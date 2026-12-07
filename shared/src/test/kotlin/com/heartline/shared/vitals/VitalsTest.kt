@@ -247,4 +247,29 @@ class VitalsTest {
         val limits = VitalsBaseline.limits(confident, day0, AlertSensitivity.STANDARD, 40)
         assertEquals(96, limits.spo2NightNormal)
     }
+
+    @Test
+    fun temperatureRejectsNanAndClockStepBackResetsSpo2AndNightCooldowns() {
+        assertFalse(VitalsQuality.temperature(Float.NaN, 34f, 34f))
+        assertFalse(VitalsQuality.temperature(34.5f, Float.NaN, 34f))
+        assertTrue(VitalsQuality.temperature(34.5f, 34.5f, Float.NaN))
+
+        val nowMs = at(day0, 14, 0)
+        val futureSpo2History = VitalsHistory(lastAlerts = mapOf("SPO2_LOW" to nowMs + 12 * 3_600_000L))
+        val spo2Alert = monitor.onSpo2(
+            futureSpo2History,
+            Spo2Sample(nowMs, 87, HrContext.REST, confirmation = false),
+            listOf(
+                Spo2Sample(nowMs + 120_000L, 86, HrContext.REST, confirmation = true),
+                Spo2Sample(nowMs + 240_000L, 88, HrContext.REST, confirmation = true)
+            ),
+            on
+        ).second
+        assertNotNull("Future SPO2_LOW alert timestamp must not permanently suppress SpO2 alerts", spo2Alert)
+
+        val tempHist = nightsOfTemp(nightsOfTemp(VitalsHistory(), day0 - 6, day0 - 2) { 34.0f }, day0 - 1, day0) { 35.6f }
+            .copy(lastAlerts = mapOf("TEMP_HIGH" to at(day0 + 5, 10, 0)))
+        val nightAlerts = monitor.afterNight(tempHist, null, on, at(day0, 10, 0)).second
+        assertTrue("Future TEMP_HIGH alert timestamp must not suppress night temp alerts", nightAlerts.isNotEmpty())
+    }
 }

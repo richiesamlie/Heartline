@@ -391,4 +391,55 @@ class SleepTest {
         val oldSettings = Protocol.json.decodeFromString<MonitorSettings>("""{"heartMonitoring":true}""")
         assertEquals(8 * 60, oldSettings.sleepGoalMinutes)
     }
+
+    @Test
+    fun closedAsleepOver16hIsCappedToNonSleepMinuteOrDropped() {
+        val bed = ts(2026, 9, 24, 23, 0)
+        val wakeByHr = ts(2026, 9, 25, 7, 0)
+        // Closed transition delayed 40 hours (e.g. missed wake event), with passive HR showing REST at 07:00.
+        val corroborated = listOf(
+            ActivityChange(bed, WatchActivity.ASLEEP),
+            ActivityChange(bed + 40 * hour, WatchActivity.PASSIVE)
+        )
+        val minutes = listOf(
+            HrMinute(wakeByHr, 68, 65, 72, activity = HrContext.REST)
+        )
+        val capped = SleepAnalyzer.extractBouts(corroborated, hrMinutes = minutes, nowMs = bed + 42 * hour)
+        assertEquals(1, capped.size)
+        assertEquals(wakeByHr, capped.single().endMs)
+        assertEquals(8 * hour, capped.single().asleepMs)
+
+        // Uncorroborated > 16h closed interval is discarded rather than creating a multi-day bout.
+        val uncorroborated = SleepAnalyzer.extractBouts(corroborated, hrMinutes = emptyList(), nowMs = bed + 42 * hour)
+        assertTrue(uncorroborated.isEmpty())
+    }
+
+    @Test
+    fun sriRemainsConsistentAcrossSpringForwardAndFallBackDst() {
+        val ny = java.time.ZoneId.of("America/New_York")
+
+        fun daysAcross(startDate: LocalDate, count: Int): List<SleepDay> = (0 until count).map { i ->
+            val d = startDate.plusDays(i.toLong())
+            val start = d.minusDays(1).atTime(23, 0).atZone(ny).toInstant().toEpochMilli()
+            val end = d.atTime(7, 0).atZone(ny).toInstant().toEpochMilli()
+            val bout = SleepBout(
+                start,
+                end,
+                end - start,
+                0L,
+                0,
+                listOf(SleepSegment(start, end, SleepSegmentKind.ASLEEP)),
+                SleepPrecision.EXACT
+            )
+            SleepDay(d.toEpochDay(), bout)
+        }
+
+        // Spring forward on 2026-03-08 (23h day): identical local 23:00->07:00 sleep must score 100.
+        val springDays = daysAcross(LocalDate.of(2026, 3, 5), 6)
+        assertEquals(100, SleepAnalyzer.sri(springDays, springDays.last().day, ny))
+
+        // Fall back on 2026-11-01 (25h day): identical local 23:00->07:00 sleep must score 100.
+        val fallDays = daysAcross(LocalDate.of(2026, 10, 29), 6)
+        assertEquals(100, SleepAnalyzer.sri(fallDays, fallDays.last().day, ny))
+    }
 }

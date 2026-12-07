@@ -57,13 +57,26 @@ object WristBcg {
     fun preEjectionMs(r: Result?): Double? = r?.takeIf { it.quality >= MIN_QUALITY }?.iLagMs
 
     const val MIN_QUALITY = 0.5
+    const val MAX_DURATION_SEC = 300
 
     private fun analyse(accel: SensorStream, triggersNs: LongArray, preMs: Int, postMs: Int, searchFromMs: Int, searchToMs: Int): Result? {
-        if (accel.columns.size < 3 || accel.size < 50 || accel.rateHz() < MIN_RATE_HZ || triggersNs.size < MIN_BEATS) return null
+        if (
+            accel.columns.size < 3 ||
+            accel.size < 50 ||
+            accel.timestampsNs.size < accel.size ||
+            accel.values.size < accel.size.toLong() * accel.columns.size ||
+            accel.rateHz() < MIN_RATE_HZ ||
+            triggersNs.size < MIN_BEATS
+        ) {
+            return null
+        }
         val t0 = accel.timestampsNs.first()
-        val t1 = accel.timestampsNs.last()
-        val n = ((t1 - t0) / 1e9 * FS).toInt()
-        if (n < FS * 5) return null
+        val t1 = accel.timestampsNs[accel.size - 1]
+        if (t1 <= t0) return null
+        val durationSec = (t1 - t0) / 1e9
+        if (!durationSec.isFinite() || durationSec < 5.0 || durationSec > MAX_DURATION_SEC) return null
+        val n = (durationSec * FS).toInt()
+        if (n < FS * 5 || n > MAX_DURATION_SEC * FS) return null
         val axes = (0 until 3).map { c ->
             val resampled = resample(accel, c, t0, n)
             resampled.forwardFillNonFinite().filtFilt(Biquad.highPass(1.0, FS.toDouble()), Biquad.lowPass(20.0, FS.toDouble()))
@@ -71,7 +84,10 @@ object WristBcg {
         val pre = preMs * FS / 1000
         val post = postMs * FS / 1000
         val len = pre + post
-        val starts = triggersNs.map { ((it - t0) / 1e9 * FS).toInt() - pre }.filter { it >= 0 && it + len < n }
+        val starts = triggersNs
+            .filter { it in t0..t1 }
+            .map { ((it - t0) / 1e9 * FS).toInt() - pre }
+            .filter { it >= 0 && it + len < n }
         if (starts.size < MIN_BEATS) return null
         var best: Result? = null
         for ((axis, x) in axes.withIndex()) {

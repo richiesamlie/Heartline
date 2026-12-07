@@ -157,8 +157,16 @@ object VitalsQuality {
      * to the room, below 30 °C; covered wrist skin stays at 30–35 °C.
      */
     fun temperature(skinC: Float, ambientC: Float?, previousAmbientC: Float?): Boolean {
-        if (skinC !in SKIN_MIN..SKIN_MAX) return false
-        if (ambientC != null && previousAmbientC != null && abs(ambientC - previousAmbientC) > AMBIENT_JUMP) return false
+        if (!skinC.isFinite() || skinC !in SKIN_MIN..SKIN_MAX) return false
+        if (ambientC != null && !ambientC.isFinite()) return false
+        if (
+            ambientC != null &&
+            previousAmbientC != null &&
+            previousAmbientC.isFinite() &&
+            abs(ambientC - previousAmbientC) > AMBIENT_JUMP
+        ) {
+            return false
+        }
         return true
     }
 
@@ -383,7 +391,7 @@ class VitalsMonitor(private val zone: ZoneId = ZoneId.systemDefault(), private v
         if (all.all { it.lowConfidence }) return h to null
         val last = rechecks.last()
         val key = "SPO2_LOW"
-        if (h.lastAlerts[key]?.let { last.tsMs - it < SPO2_COOLDOWN_MS } == true) return h to null
+        if (h.lastAlerts[key]?.let { last.tsMs >= it && last.tsMs - it < SPO2_COOLDOWN_MS } == true) return h to null
         val shown = all.maxOf { it.percent }
         val alert = HealthAlert(
             newId(),
@@ -422,7 +430,7 @@ class VitalsMonitor(private val zone: ZoneId = ZoneId.systemDefault(), private v
         if (local.hour < CHECK_HOUR || history.lastNightCheck == today) return history to emptyList()
         var h = history.copy(lastNightCheck = today)
         val alerts = mutableListOf<HealthAlert>()
-        fun ready(key: String) = h.lastAlerts[key]?.let { nowMs - it >= NIGHT_COOLDOWN_MS } ?: true
+        fun ready(key: String) = h.lastAlerts[key]?.let { it > nowMs || nowMs - it >= NIGHT_COOLDOWN_MS } ?: true
         fun fire(key: String, alert: HealthAlert, nights: Collection<Long>) {
             alerts += alert
             h = h.copy(lastAlerts = h.lastAlerts + (key to nowMs)).markUnusual(nights)

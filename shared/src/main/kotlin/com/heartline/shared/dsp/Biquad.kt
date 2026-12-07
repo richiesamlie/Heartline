@@ -25,13 +25,14 @@ class Biquad private constructor(
         // Start from a steady state on the first sample to avoid a large step transient.
         if (input.isNotEmpty()) {
             val dcGain = (b0 + b1 + b2) / (1 + a1 + a2)
-            x1 = input[0].toDouble()
+            x1 = if (input[0].isFinite()) input[0].toDouble() else 0.0
             x2 = x1
             y1 = if (dcGain.isFinite()) x1 * dcGain else 0.0
             y2 = y1
         }
         for (i in input.indices) {
-            val x = input[i].toDouble()
+            val raw = input[i]
+            val x = if (raw.isFinite()) raw.toDouble() else x1
             val y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
             x2 = x1
             x1 = x
@@ -51,17 +52,19 @@ class Biquad private constructor(
 
         /** Sets the state as if [x] had been the input forever (no step transient). */
         fun settle(x: Double) {
+            val finiteX = if (x.isFinite()) x else 0.0
             val dcGain = (b0 + b1 + b2) / (1 + a1 + a2)
-            x1 = x
-            x2 = x
-            y1 = if (dcGain.isFinite()) x * dcGain else 0.0
+            x1 = finiteX
+            x2 = finiteX
+            y1 = if (dcGain.isFinite()) finiteX * dcGain else 0.0
             y2 = y1
         }
 
         fun process(x: Double): Double {
-            val y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+            val finiteX = if (x.isFinite()) x else x1
+            val y = b0 * finiteX + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
             x2 = x1
-            x1 = x
+            x1 = finiteX
             y2 = y1
             y1 = y
             return y
@@ -73,10 +76,21 @@ class Biquad private constructor(
     companion object {
         private val Q_BUTTERWORTH = 1 / sqrt(2.0)
 
-        private fun make(b0: Double, b1: Double, b2: Double, a0: Double, a1: Double, a2: Double) =
-            Biquad(b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0)
+        private fun validateParams(freqHz: Double, fs: Double, q: Double) {
+            require(fs.isFinite() && fs > 0.0) { "fs must be positive and finite, got $fs" }
+            require(freqHz.isFinite() && freqHz > 0.0 && freqHz < fs / 2.0) {
+                "frequency must be in (0, fs/2), got $freqHz for fs=$fs"
+            }
+            require(q.isFinite() && q > 0.0) { "q must be positive and finite, got $q" }
+        }
+
+        private fun make(b0: Double, b1: Double, b2: Double, a0: Double, a1: Double, a2: Double): Biquad {
+            require(a0.isFinite() && a0 != 0.0) { "a0 must be finite and non-zero, got $a0" }
+            return Biquad(b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0)
+        }
 
         fun lowPass(cutoffHz: Double, fs: Double, q: Double = Q_BUTTERWORTH): Biquad {
+            validateParams(cutoffHz, fs, q)
             val w = 2 * PI * cutoffHz / fs
             val alpha = sin(w) / (2 * q)
             val c = cos(w)
@@ -84,6 +98,7 @@ class Biquad private constructor(
         }
 
         fun highPass(cutoffHz: Double, fs: Double, q: Double = Q_BUTTERWORTH): Biquad {
+            validateParams(cutoffHz, fs, q)
             val w = 2 * PI * cutoffHz / fs
             val alpha = sin(w) / (2 * q)
             val c = cos(w)
@@ -95,6 +110,7 @@ class Biquad private constructor(
          * preprocessing uses it (ECGFounder). Slightly different from the cookbook [notch].
          */
         fun iirNotch(centerHz: Double, fs: Double, q: Double = 30.0): Biquad {
+            validateParams(centerHz, fs, q)
             val w0 = 2 * PI * centerHz / fs
             val beta = kotlin.math.tan(w0 / q / 2)
             val gain = 1 / (1 + beta)
@@ -103,6 +119,7 @@ class Biquad private constructor(
         }
 
         fun notch(centerHz: Double, fs: Double, q: Double = 30.0): Biquad {
+            validateParams(centerHz, fs, q)
             val w = 2 * PI * centerHz / fs
             val alpha = sin(w) / (2 * q)
             val c = cos(w)
@@ -113,17 +130,16 @@ class Biquad private constructor(
 
 /** Forward-backward filtering: zero phase, squared magnitude response. For offline analysis. */
 fun FloatArray.filtFilt(vararg stages: Biquad): FloatArray {
-    if (stages.isEmpty() || size < 2) return copyOf()
+    if (stages.isEmpty() || size < 2) return forwardFillNonFinite().copyOf()
+    val finite = forwardFillNonFinite()
     // Even mirror reflection at both ends preserves bounds on pulsatile waves without inverted spikes.
     val pad = minOf(3 * (2 * stages.size + 1), size - 1)
     val padded = FloatArray(size + 2 * pad)
     for (i in 0 until pad) {
-        val lVal = this[pad - i]
-        padded[i] = if (lVal.isFinite()) lVal else 0f
-        val rVal = this[size - 2 - i]
-        padded[size + pad + i] = if (rVal.isFinite()) rVal else 0f
+        padded[i] = finite[pad - i]
+        padded[size + pad + i] = finite[size - 2 - i]
     }
-    copyInto(padded, pad)
+    finite.copyInto(padded, pad)
     var x = padded
     for (s in stages) x = s.apply(x)
     x.reverse()

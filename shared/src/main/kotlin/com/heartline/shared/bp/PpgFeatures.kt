@@ -421,6 +421,7 @@ object PpgFeatures {
 
     /** Clearly upright: the steepest rises are at least twice the steepest falls. */
     private fun isUpright(x: FloatArray): Boolean {
+        if (x.size < 2) return false
         val d = FloatArray(x.size - 1) { x[it + 1] - x[it] }.sorted()
         val k = (d.size * 0.02).toInt().coerceAtLeast(1)
         return d.takeLast(k).average() > -d.take(k).average() * 2.0
@@ -436,6 +437,7 @@ object PpgFeatures {
      */
     fun shouldInvert(raw: FloatArray, filtered: FloatArray, polarity: Boolean? = null): Boolean {
         if (polarity != null) return polarity
+        if (raw.isEmpty() || filtered.size < 2) return false
         val span = filtered.max() - filtered.min()
         val dc = abs(raw.average())
         val lightIntensity = span.isFinite() && dc.isFinite() && dc > LIGHT_DC_FACTOR * span
@@ -443,6 +445,7 @@ object PpgFeatures {
     }
 
     fun isInverted(x: FloatArray): Boolean {
+        if (x.size < 2) return false
         val d = FloatArray(x.size - 1) { x[it + 1] - x[it] }.sorted()
         val k = (d.size * 0.02).toInt().coerceAtLeast(1)
         val steepRise = d.takeLast(k).average()
@@ -542,7 +545,7 @@ data class PpgRhythm(
 /** Live pulse rate from a few seconds of filtered, upright PPG (for the measuring screen). */
 object PulseRate {
     fun bpm(x: FloatArray, fs: Int): Int? {
-        if (x.size < fs * 3) return null
+        if (fs <= 0 || x.size < fs * 3) return null
         val sorted = x.sorted()
         val level = sorted[(sorted.size * 0.6).toInt()]
         val half = (0.2 * fs).toInt()
@@ -554,6 +557,8 @@ object PulseRate {
         }
         if (peaks.size < 3) return null
         val intervals = peaks.zipWithNext { a, b -> b - a }.sorted()
-        return (60.0 * fs / intervals[intervals.size / 2]).toInt().takeIf { it in 35..200 }
+        val median = intervals[intervals.size / 2]
+        if (median <= 0) return null
+        return (60.0 * fs / median).toInt().takeIf { it in 35..200 }
     }
 }

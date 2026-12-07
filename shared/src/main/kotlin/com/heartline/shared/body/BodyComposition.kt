@@ -80,9 +80,11 @@ data class BodyReport(
 
     /** Shares of body weight for the composition ring: fat, muscle, water outside muscle is not separable, so "other" is the rest. */
     val shares: List<Float>? get() {
-        val w = weightKg?.takeIf { it > 0 } ?: return null
-        val fat = (fatMassKg ?: return null) / w
-        val muscle = (skeletalMuscleKg ?: return null) / w
+        val w = weightKg?.takeIf { it.isFinite() && it > 0f } ?: return null
+        val fatMass = fatMassKg?.takeIf { it.isFinite() && it >= 0f } ?: return null
+        val muscleMass = skeletalMuscleKg?.takeIf { it.isFinite() && it >= 0f } ?: return null
+        val fat = (fatMass / w).coerceIn(0f, 1f)
+        val muscle = (muscleMass / w).coerceIn(0f, (1f - fat).coerceAtLeast(0f))
         return listOf(fat, muscle, (1f - fat - muscle).coerceAtLeast(0f))
     }
 }
@@ -135,9 +137,9 @@ object BodyComposition {
     }
 
     fun bmi(weightKg: Float?, heightCm: Float?): Float? {
-        val w = weightKg?.takeIf { it > 0 } ?: return null
-        val h = heightCm?.takeIf { it > 0 }?.div(100f) ?: return null
-        return w / (h * h)
+        val w = weightKg?.takeIf { it.isFinite() && it > 0f } ?: return null
+        val h = heightCm?.takeIf { it.isFinite() && it > 0f }?.div(100f) ?: return null
+        return (w / (h * h)).takeIf { it.isFinite() }
     }
 
     /** Everything shown for [s]; [fallbackWeightKg]/[fallbackHeightCm] fill in records made before they were stored. */
@@ -150,22 +152,29 @@ object BodyComposition {
     ): BodyReport {
         val weight = (s.weightKg ?: fallbackWeightKg)?.takeIf { it.isFinite() && it > 0f }
         val height = (s.heightCm ?: fallbackHeightCm)?.takeIf { it.isFinite() && it > 0f }
-        val fatMass = s.bodyFatMassKg ?: weight?.let { it * s.bodyFatPercent / 100f }
+        val validFatPct = s.bodyFatPercent.takeIf { it.isFinite() && it >= 0f }
+        val fatMass = s.bodyFatMassKg?.takeIf { it.isFinite() && it >= 0f } ?: validFatPct?.let { pct -> weight?.let { it * pct / 100f } }
+        val muscleKg = s.skeletalMuscleKg?.takeIf { it.isFinite() && it >= 0f }
+        val musclePercent = s.skeletalMusclePercent?.takeIf { it.isFinite() && it >= 0f }
+            ?: muscleKg?.let { m -> weight?.let { 100f * m / it } }
+        val waterKg = s.bodyWaterKg?.takeIf { it.isFinite() && it >= 0f }
+        val fatFreeMass = s.fatFreeMassKg?.takeIf { it.isFinite() && it >= 0f }
+            ?: fatMass?.let { f -> weight?.let { (it - f).coerceAtLeast(0f) } }
         return BodyReport(
             weightKg = weight,
             heightCm = height,
             bodyFatPercent = s.bodyFatPercent,
             fatMassKg = fatMass,
-            skeletalMuscleKg = s.skeletalMuscleKg,
-            skeletalMusclePercent = s.skeletalMusclePercent ?: s.skeletalMuscleKg?.let { m -> weight?.let { 100f * m / it } },
-            bodyWaterKg = s.bodyWaterKg,
-            bodyWaterPercent = s.bodyWaterKg?.let { water -> weight?.let { 100f * water / it } },
-            fatFreeMassKg = s.fatFreeMassKg ?: fatMass?.let { f -> weight?.let { it - f } },
+            skeletalMuscleKg = muscleKg,
+            skeletalMusclePercent = musclePercent,
+            bodyWaterKg = waterKg,
+            bodyWaterPercent = waterKg?.let { water -> weight?.let { 100f * water / it } },
+            fatFreeMassKg = fatFreeMass,
             bmi = bmi(weight, height),
             bmrKcal = s.bmrKcal,
-            impedanceOhm = s.impedanceOhm,
+            impedanceOhm = s.impedanceOhm?.takeIf { it.isFinite() && it > 0f },
             // The SDK reports the impedance angle as −90…0 degrees; the phase angle is its magnitude.
-            phaseAngleDeg = s.phaseAngleDeg?.let { abs(it) }?.takeIf { it > 0f },
+            phaseAngleDeg = s.phaseAngleDeg?.takeIf { it.isFinite() }?.let { abs(it) }?.takeIf { it > 0f },
             ranges = ranges(sex, age)
         )
     }
@@ -179,5 +188,5 @@ object BodyCompositionCheck {
      */
     const val FLOOR_FAT_MASS_KG = 2.0f
 
-    fun atSensorFloor(fatMassKg: Float?): Boolean = fatMassKg != null && fatMassKg <= FLOOR_FAT_MASS_KG + 0.01f
+    fun atSensorFloor(fatMassKg: Float?): Boolean = fatMassKg != null && fatMassKg.isFinite() && fatMassKg <= FLOOR_FAT_MASS_KG + 0.01f
 }

@@ -199,4 +199,20 @@ class HeartBaselineTest {
     fun karvonenZonesStartFromTheRestingRate() {
         assertEquals(listOf(124, 136, 148, 160, 172), HeartBaseline.zones(184, 64))
     }
+
+    @Test
+    fun dayOfMatchesSleepAnalyzerAcrossMidnightDstTransitions() {
+        // America/Havana transitions at 00:00 (23h spring-forward day, 25h fall-back day).
+        val havana = java.time.ZoneId.of("America/Havana")
+        val springEve = java.time.ZonedDateTime.of(2026, 3, 7, 18, 15, 0, 0, havana).toInstant().toEpochMilli()
+        assertEquals(
+            com.heartline.shared.sleep.SleepAnalyzer.dayOf(springEve, havana),
+            HeartBaseline.dayOf(springEve, HrContext.SLEEP, havana)
+        )
+        val fallEve = java.time.ZonedDateTime.of(2026, 10, 31, 17, 45, 0, 0, havana).toInstant().toEpochMilli()
+        assertEquals(
+            com.heartline.shared.sleep.SleepAnalyzer.dayOf(fallEve, havana),
+            HeartBaseline.dayOf(fallEve, HrContext.SLEEP, havana)
+        )
+    }
 }

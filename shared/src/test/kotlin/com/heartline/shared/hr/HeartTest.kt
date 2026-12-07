@@ -100,6 +100,30 @@ class HeartTest {
     }
 
     @Test
+    fun hrvFromSamplesSplitsRunsWhenTimestampStepsBackward() {
+        val samples = listOf(
+            HrSample(
+                tsMs = 10_000L,
+                bpm = 75,
+                ibiMs = List(6) { 800 },
+                rawIbiMs = List(6) { 800 },
+                rawIbiOk = List(6) { true }
+            ),
+            // Clock stepped backward before the first sample: must NOT diff 800 -> 900 across runs.
+            HrSample(
+                tsMs = 5_000L,
+                bpm = 67,
+                ibiMs = List(6) { 900 },
+                rawIbiMs = List(6) { 900 },
+                rawIbiOk = List(6) { true }
+            )
+        )
+        val hrv = Hrv.fromSamples(samples)!!
+        assertEquals(0.0, hrv.rmssdMs, 1e-9)
+        assertEquals(12, hrv.count)
+    }
+
+    @Test
     fun minutesAggregateOnBodySamples() {
         val samples = SyntheticHr.samples(0, 180, bpm = 60.0)
         val minutes = MinuteAggregator.aggregate(samples)

@@ -127,10 +127,13 @@ class HybridBpModel(private val embedder: PpgEmbedder = MorphologyEmbedder) {
         /** @return the corrected (systolic, diastolic), or null when the recording can't be embedded. */
         fun correct(classical: BpEstimate, features: PpgFeatureVector, ppg: FloatArray?, fs: Int = this.fs): Pair<Int, Int>? {
             val e = embedder.embed(ppg, fs, features) ?: return null
+            if (e.size != mean.size || e.size != sysWeights.size || e.size != diaWeights.size) return null
+            if (e.any { !it.isFinite() }) return null
             val x = DoubleArray(e.size) { e[it] - mean[it] }
             val shrink = oodShrink(x)
             val ds = shrink * (sysBias + x.indices.sumOf { sysWeights[it] * x[it] })
             val dd = shrink * (diaBias + x.indices.sumOf { diaWeights[it] * x[it] })
+            if (!shrink.isFinite() || !ds.isFinite() || !dd.isFinite()) return null
             // Rounded, not truncated (truncation moved every correction towards zero, by up to 1 mmHg).
             val sys = (classical.systolic + ds.coerceIn(-MAX_CORRECTION, MAX_CORRECTION)).roundToInt().coerceIn(BpEstimator.SYSTOLIC_LIMITS)
             val dia = (
@@ -185,7 +188,7 @@ class HybridBpModel(private val embedder: PpgEmbedder = MorphologyEmbedder) {
                 val valid = vecs.filterNotNull()
                 if (valid.size < MIN_SAMPLES) return@mapNotNull null
                 val dims = valid.first().size
-                if (dims == 0 || valid.any { it.size != dims }) return@mapNotNull null
+                if (dims == 0 || valid.any { it.size != dims || it.any { v -> !v.isFinite() } }) return@mapNotNull null
                 emb to vecs
             }
             if (embeddedByCandidate.isEmpty()) return null

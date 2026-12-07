@@ -320,4 +320,32 @@ class SleepMlParityTest {
         assertEquals(0, classifier.predictProbabilities(noHr).size)
         assertTrue(classifier.predictSleepMask(noHr).all { !it })
     }
+
+    @Test
+    fun flushBoundsSkewedSpanAndMaxValueOverflowAndDrainDropsFarFutureBuckets() {
+        val acc = SleepEpochAccumulator(epochSec = 30)
+        // Bogus 0L sample plus real 2026 sample must not attempt to allocate billions of epochs.
+        acc.addAccelG(0L, 0.0, 0.0, 1.0)
+        val realTs = 1_780_000_020_000L // multiple of 30_000 ms
+        acc.addAccelG(realTs, 0.0, 0.0, 1.0)
+        val flushed = acc.flush(fillGaps = true)
+        assertTrue(flushed.isNotEmpty() && flushed.size <= SleepEpochAccumulator.MAX_FLUSH_EPOCHS)
+        assertEquals(realTs, flushed.last().epochStartMs)
+
+        // Long.MAX_VALUE endEpochMs must terminate without signed overflow.
+        val maxEnd = acc.flush(
+            fillGaps = true,
+            startEpochMs = Long.MAX_VALUE - 60_000L,
+            endEpochMs = Long.MAX_VALUE
+        )
+        assertEquals(3, maxEnd.size)
+
+        // drainCompleted evicts far-future corrupt keys so they cannot pin retention capacity.
+        val drainAcc = SleepEpochAccumulator(epochSec = 30)
+        drainAcc.addAccelG(realTs + 10 * 24 * 3_600_000L, 0.0, 0.0, 1.0)
+        drainAcc.addAccelG(realTs - 60_000L, 0.0, 0.0, 1.0)
+        val drained = drainAcc.drainCompleted(cutoffMs = realTs, maxRetainedBuckets = 2)
+        assertEquals(1, drained.size)
+        assertEquals(realTs - 60_000L, drained.single().epochStartMs)
+    }
 }
