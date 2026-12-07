@@ -21,6 +21,8 @@ import com.heartline.wear.remote.RemoteMeasureCoordinator
 import com.heartline.wear.sensor.FakeHrSource
 import com.heartline.wear.sensor.HrSource
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -29,6 +31,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -97,7 +100,8 @@ class BackgroundArbitrationTest {
         val store = WatchSettingsStore(context)
         var clock = System.currentTimeMillis()
         val fake = FakeHrSource(bpm = 96.0, periodMs = 1, now = { clock.also { clock += 1_000 } })
-        val observedUnlockedBetweenSlices = AtomicBoolean(false)
+        val firstSliceFlushing = CompletableDeferred<Unit>()
+        val competitorReady = CompletableDeferred<Unit>()
         var sliceCount = 0
         val source = object : HrSource {
             override fun stream(): Flow<HrSample> {
@@ -105,6 +109,14 @@ class BackgroundArbitrationTest {
                 sliceCount++
                 assertTrue(BackgroundSensors.lock.isLocked)
                 return fake.stream()
+            }
+
+            override suspend fun flush(): Boolean {
+                if (sliceCount == 1) {
+                    firstSliceFlushing.complete(Unit)
+                    withTimeout(5_000) { competitorReady.await() }
+                }
+                return true
             }
         }
         val output = object : MonitorOutput {
@@ -135,25 +147,32 @@ class BackgroundArbitrationTest {
                 .setInputData(
                     workDataOf(
                         StandProbeWorker.START_MS to System.currentTimeMillis(),
-                        StandProbeWorker.SLICES_MS to longArrayOf(0L, 120L, 240L),
+                        StandProbeWorker.SLICES_MS to longArrayOf(0L, 3_000L, 3_100L),
                     ),
                 )
                 .build()
+            val sliceCountWhenAcquired = AtomicInteger(-1)
             coroutineScope {
-                val observer = launch(Dispatchers.Default) {
-                    while (!observedUnlockedBetweenSlices.get()) {
-                        if (sliceCount >= 1 && !BackgroundSensors.lock.isLocked) {
-                            observedUnlockedBetweenSlices.set(true)
-                            break
-                        }
-                        delay(5)
+                val competitor = launch(Dispatchers.Default) {
+                    firstSliceFlushing.await()
+                    competitorReady.complete(Unit)
+                    BackgroundSensors.lock.withLock {
+                        sliceCountWhenAcquired.set(sliceCount)
                     }
                 }
-                assertEquals(ListenableWorker.Result.success(), worker.doWork())
-                observer.cancel()
+                try {
+                    assertEquals(ListenableWorker.Result.success(), worker.doWork())
+                } finally {
+                    if (!firstSliceFlushing.isCompleted) competitor.cancel()
+                }
+                withTimeout(5_000) { competitor.join() }
             }
             assertEquals(3, sliceCount)
-            assertTrue("Expected BackgroundSensors.lock to be released between slices", observedUnlockedBetweenSlices.get())
+            assertEquals(
+                "Expected competing coroutine to acquire BackgroundSensors.lock between slice 1 and slice 2",
+                1,
+                sliceCountWhenAcquired.get(),
+            )
         } finally {
             stopKoin()
         }

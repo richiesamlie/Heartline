@@ -4,6 +4,7 @@
 package com.heartline.phone.diag
 
 import android.content.Context
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.heartline.logging.HLog
@@ -26,12 +27,16 @@ import com.heartline.shared.diag.SegmentedLog
 import com.heartline.shared.hr.MonitorSettings
 import java.io.ByteArrayOutputStream
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -194,34 +199,65 @@ class DiagnosticsTest {
     }
 
     @Test
-    fun betaOnByDefaultStableAskedAndSettingsFollow() = runTest {
-        val settings = SettingsRepository(context)
-        val sent = java.util.concurrent.CopyOnWriteArrayList<MonitorSettings>()
-        val stable = DiagnosticsRepository(context, settings, UpdateRepository(context, "1.0.0"), "1.0.0", RemoteLogs(send = { true }), sendSettings = { sent += it })
-        stable.current().let {
-            assertFalse(it.enabled)
-            assertTrue(it.shouldAsk)
+    fun betaOnByDefaultStableAskedAndSettingsFollow() = runBlocking {
+        val dir = File(context.cacheDir, "diag-follow-${System.nanoTime()}").apply {
+            deleteRecursively()
+            mkdirs()
         }
-        stable.start(backgroundScope)
-        testScheduler.runCurrent()
-        assertFalse(settings.current().diagnosticLogs)
+        val dsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val collectorScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val settingsStore = PreferenceDataStoreFactory.create(scope = dsScope) { File(dir, "settings.preferences_pb") }
+            val updateStore = PreferenceDataStoreFactory.create(scope = dsScope) { File(dir, "updates.preferences_pb") }
+            val diagnosticsStore = PreferenceDataStoreFactory.create(scope = dsScope) { File(dir, "diagnostics.preferences_pb") }
 
-        stable.setChoice(true)
-        // DataStore writes on a real thread: wait (in real time) for the synced settings to follow,
-        // and for them to be sent to the watch (that comes a moment after the write).
-        withContext(Dispatchers.Default) {
+            val settings = SettingsRepository(settingsStore)
+            val sent = java.util.concurrent.CopyOnWriteArrayList<MonitorSettings>()
+            val sentEnabled = CompletableDeferred<MonitorSettings>()
+            val stable = DiagnosticsRepository(
+                store = diagnosticsStore,
+                settings = settings,
+                updates = UpdateRepository(updateStore, "1.0.0"),
+                installedVersion = "1.0.0",
+                remote = RemoteLogs(send = { true }),
+                sendSettings = {
+                    sent += it
+                    if (it.diagnosticLogs) sentEnabled.complete(it)
+                },
+            )
+            stable.current().let {
+                assertFalse(it.enabled)
+                assertTrue(it.shouldAsk)
+            }
+            stable.start(collectorScope)
+            assertFalse(settings.current().diagnosticLogs)
+
+            stable.setChoice(true)
             withTimeout(10_000) {
                 settings.monitor.first { it.diagnosticLogs }
-                while (sent.none { it.diagnosticLogs }) kotlinx.coroutines.delay(10)
+                val pushed = sentEnabled.await()
+                assertTrue(pushed.diagnosticLogs)
             }
-        }
-        assertTrue(sent.last().diagnosticLogs)
-        assertFalse(stable.current().shouldAsk)
+            assertTrue(sent.last().diagnosticLogs)
+            assertFalse(stable.current().shouldAsk)
+            collectorScope.coroutineContext[Job]?.cancelAndJoin()
 
-        // A beta build keeps logs without asking, unless the user said no.
-        val beta = DiagnosticsRepository(context, settings, UpdateRepository(context, "1.1.0-beta.1"), "1.1.0-beta.1", RemoteLogs(send = { true }), sendSettings = {})
-        beta.setChoice(false)
-        assertFalse(beta.current().enabled)
+            // A beta build keeps logs without asking, unless the user said no.
+            val beta = DiagnosticsRepository(
+                store = diagnosticsStore,
+                settings = settings,
+                updates = UpdateRepository(updateStore, "1.1.0-beta.1"),
+                installedVersion = "1.1.0-beta.1",
+                remote = RemoteLogs(send = { true }),
+                sendSettings = {},
+            )
+            beta.setChoice(false)
+            assertFalse(beta.current().enabled)
+        } finally {
+            collectorScope.coroutineContext[Job]?.cancelAndJoin()
+            dsScope.coroutineContext[Job]?.cancelAndJoin()
+            dir.deleteRecursively()
+        }
     }
 
     @Test

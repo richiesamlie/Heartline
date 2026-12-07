@@ -4,7 +4,9 @@
 package com.heartline.phone.update
 
 import android.content.Context
+import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
@@ -33,7 +35,13 @@ private val Context.updateStore by preferencesDataStore(
  * itself (installing a dev build puts you on the dev track; updating from dev to a beta or stable
  * release keeps you there). The user can pick another track in Settings → Updates.
  */
-class UpdateRepository(private val context: Context, private val installedVersion: String) {
+class UpdateRepository internal constructor(
+    private val store: DataStore<Preferences>,
+    private val installedVersion: String,
+) {
+    constructor(context: Context, installedVersion: String) :
+        this(context.updateStore, installedVersion)
+
     data class Prefs(
         val autoCheck: Boolean = true,
         /** Which releases are offered: stable → stable; beta → beta + stable; dev → everything. */
@@ -69,7 +77,7 @@ class UpdateRepository(private val context: Context, private val installedVersio
 
     private fun channel(name: String?) = Channel.entries.firstOrNull { it.name == name }
 
-    val prefs: Flow<Prefs> = context.updateStore.data.map {
+    val prefs: Flow<Prefs> = store.data.map {
         val highest = maxOf(channel(it[Keys.HIGHEST]) ?: Channel.STABLE, installedChannel)
         val legacy = if (it[Keys.LEGACY_BETA] == true) maxOf(highest, Channel.BETA) else highest
         Prefs(
@@ -85,15 +93,15 @@ class UpdateRepository(private val context: Context, private val installedVersio
 
     suspend fun current() = prefs.first()
 
-    suspend fun setAutoCheck(on: Boolean) = context.updateStore.edit { it[Keys.AUTO] = on }
+    suspend fun setAutoCheck(on: Boolean) = store.edit { it[Keys.AUTO] = on }
 
-    suspend fun setTrack(track: Channel) = context.updateStore.edit { it[Keys.TRACK] = track.name }
+    suspend fun setTrack(track: Channel) = store.edit { it[Keys.TRACK] = track.name }
 
     /**
      * Called on every start. Installing a build of a higher channel than any before (a beta or dev
      * build installed by hand) moves the track up to it, replacing an earlier choice.
      */
-    suspend fun recordInstalled() = context.updateStore.edit {
+    suspend fun recordInstalled() = store.edit {
         val highest = channel(it[Keys.HIGHEST]) ?: Channel.STABLE
         if (installedChannel > highest) {
             it[Keys.HIGHEST] = installedChannel.name
@@ -103,23 +111,23 @@ class UpdateRepository(private val context: Context, private val installedVersio
         }
     }
 
-    suspend fun markChecked(nowMs: Long) = context.updateStore.edit { it[Keys.LAST_CHECK] = nowMs }
+    suspend fun markChecked(nowMs: Long) = store.edit { it[Keys.LAST_CHECK] = nowMs }
 
-    suspend fun markNotified(version: String) = context.updateStore.edit { it[Keys.NOTIFIED] = version }
+    suspend fun markNotified(version: String) = store.edit { it[Keys.NOTIFIED] = version }
 
-    suspend fun setReady(ready: Ready) = context.updateStore.edit {
+    suspend fun setReady(ready: Ready) = store.edit {
         it[Keys.READY_VERSION] = ready.version
         it[Keys.READY_FILE] = ready.file
         it[Keys.READY_SHA] = ready.sha256
     }
 
-    suspend fun clearReady() = context.updateStore.edit {
+    suspend fun clearReady() = store.edit {
         it.remove(Keys.READY_VERSION)
         it.remove(Keys.READY_FILE)
         it.remove(Keys.READY_SHA)
     }
 
-    suspend fun setWatchVersion(version: String) = context.updateStore.edit { it[Keys.WATCH] = version }
+    suspend fun setWatchVersion(version: String) = store.edit { it[Keys.WATCH] = version }
 
     /**
      * Records that this version has started, and returns the version that ran before it, or
@@ -127,7 +135,7 @@ class UpdateRepository(private val context: Context, private val installedVersio
      */
     suspend fun claimVersionChange(): String? {
         var previous: String? = null
-        context.updateStore.edit {
+        store.edit {
             val seen = it[Keys.LAST_SEEN]
             previous = seen?.takeIf { s -> s != installedVersion }
             it[Keys.LAST_SEEN] = installedVersion

@@ -4,7 +4,9 @@
 package com.heartline.phone.diag
 
 import android.content.Context
+import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
@@ -42,8 +44,8 @@ private val Context.diagnosticsStore by preferencesDataStore(
  * they agree (asked once). The phone writes the result into the synced settings, so the watch
  * follows it.
  */
-class DiagnosticsRepository(
-    private val context: Context,
+class DiagnosticsRepository internal constructor(
+    private val store: DataStore<Preferences>,
     private val settings: SettingsRepository,
     updates: UpdateRepository,
     installedVersion: String,
@@ -52,6 +54,16 @@ class DiagnosticsRepository(
     /** The watch's logs kept here; erased with the rest. */
     private val archive: WatchLogArchive? = null,
 ) {
+    constructor(
+        context: Context,
+        settings: SettingsRepository,
+        updates: UpdateRepository,
+        installedVersion: String,
+        remote: RemoteLogs,
+        sendSettings: suspend (MonitorSettings) -> Unit,
+        archive: WatchLogArchive? = null,
+    ) : this(context.diagnosticsStore, settings, updates, installedVersion, remote, sendSettings, archive)
+
     data class State(val choice: Boolean?, val betaUser: Boolean, val folder: String?) {
         val enabled: Boolean get() = DiagnosticsPolicy.enabled(choice, betaUser)
         val shouldAsk: Boolean get() = DiagnosticsPolicy.shouldAsk(choice, betaUser)
@@ -64,7 +76,7 @@ class DiagnosticsRepository(
 
     private val installedBeta = AppVersion.parse(installedVersion)?.channel != AppVersion.Channel.STABLE
 
-    val state: Flow<State> = combine(context.diagnosticsStore.data, updates.prefs) { p, u ->
+    val state: Flow<State> = combine(store.data, updates.prefs) { p, u ->
         State(p[Keys.CHOICE], installedBeta || u.receivesBetas, p[Keys.FOLDER])
     }
 
@@ -87,11 +99,11 @@ class DiagnosticsRepository(
 
     /** The user's answer (Settings switch or the one-time question). */
     suspend fun setChoice(on: Boolean) {
-        context.diagnosticsStore.edit { it[Keys.CHOICE] = on }
+        store.edit { it[Keys.CHOICE] = on }
     }
 
     suspend fun rememberFolder(uri: String) {
-        context.diagnosticsStore.edit { it[Keys.FOLDER] = uri }
+        store.edit { it[Keys.FOLDER] = uri }
     }
 
     /** Erases the kept logs on both devices (logging continues if it's on). */

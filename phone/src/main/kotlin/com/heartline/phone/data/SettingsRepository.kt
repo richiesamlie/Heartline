@@ -4,6 +4,7 @@
 package com.heartline.phone.data
 
 import android.content.Context
+import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -34,7 +35,13 @@ private val Context.settingsStore by preferencesDataStore(
 )
 
 /** Monitoring settings (source of truth on the phone; mirrored to the watch). */
-class SettingsRepository(private val context: Context, private val now: () -> Long = System::currentTimeMillis) {
+class SettingsRepository internal constructor(
+    private val store: DataStore<Preferences>,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    constructor(context: Context, now: () -> Long = System::currentTimeMillis) :
+        this(context.settingsStore, now)
+
     private object Keys {
         val IRN = booleanPreferencesKey("irn")
         val HR_ALERTS = booleanPreferencesKey("hr_alerts")
@@ -61,7 +68,7 @@ class SettingsRepository(private val context: Context, private val now: () -> Lo
      */
     suspend fun claimDemoPurge(): Boolean {
         var purge = false
-        context.settingsStore.edit {
+        store.edit {
             purge = it[Keys.DEMO_SEEDED] == true && it[Keys.DEMO_PURGED] != true
             it[Keys.DEMO_PURGED] = true
         }
@@ -76,7 +83,7 @@ class SettingsRepository(private val context: Context, private val now: () -> Lo
         val reportName: ReportName = ReportName.PREFERRED_NAME,
     )
 
-    val sharing: Flow<SharingPrefs> = context.settingsStore.data.map {
+    val sharing: Flow<SharingPrefs> = store.data.map {
         SharingPrefs(
             it[Keys.AI_CONSENT] ?: false,
             it[Keys.AI_PROMPT],
@@ -86,42 +93,42 @@ class SettingsRepository(private val context: Context, private val now: () -> Lo
     }
 
     suspend fun setReportName(choice: ReportName) {
-        context.settingsStore.edit { it[Keys.REPORT_NAME] = choice.name }
+        store.edit { it[Keys.REPORT_NAME] = choice.name }
     }
 
     suspend fun setAiConsent() {
-        context.settingsStore.edit { it[Keys.AI_CONSENT] = true }
+        store.edit { it[Keys.AI_CONSENT] = true }
     }
 
     suspend fun setAiPrompt(prompt: String?) {
-        context.settingsStore.edit { if (prompt.isNullOrBlank()) it.remove(Keys.AI_PROMPT) else it[Keys.AI_PROMPT] = prompt }
+        store.edit { if (prompt.isNullOrBlank()) it.remove(Keys.AI_PROMPT) else it[Keys.AI_PROMPT] = prompt }
     }
 
     suspend fun setAiAttachPdf(on: Boolean) {
-        context.settingsStore.edit { it[Keys.AI_ATTACH_PDF] = on }
+        store.edit { it[Keys.AI_ATTACH_PDF] = on }
     }
 
-    val onboarded: Flow<Boolean> = context.settingsStore.data.map { it[Keys.ONBOARDED] ?: false }
+    val onboarded: Flow<Boolean> = store.data.map { it[Keys.ONBOARDED] ?: false }
 
     suspend fun setOnboarded() {
-        context.settingsStore.edit { it[Keys.ONBOARDED] = true }
+        store.edit { it[Keys.ONBOARDED] = true }
     }
 
     /** Version of the Terms of Use / Privacy Policy the user accepted; 0 = never. */
-    val acceptedTermsVersion: Flow<Int> = context.settingsStore.data.map { it[Keys.TERMS_VERSION] ?: 0 }
+    val acceptedTermsVersion: Flow<Int> = store.data.map { it[Keys.TERMS_VERSION] ?: 0 }
 
     /** The current terms ([AppInfo.TERMS_VERSION]) are accepted. */
     val termsAccepted: Flow<Boolean> = acceptedTermsVersion.map { it >= AppInfo.TERMS_VERSION }
 
     suspend fun acceptTerms(version: Int = AppInfo.TERMS_VERSION) {
-        context.settingsStore.edit { it[Keys.TERMS_VERSION] = version }
+        store.edit { it[Keys.TERMS_VERSION] = version }
     }
 
     /**
      * All app and watch settings, stored as one JSON document. Installs from before the full
      * settings model still have the four legacy keys; they seed the first value.
      */
-    val monitor: Flow<MonitorSettings> = context.settingsStore.data.map(::decodeMonitor)
+    val monitor: Flow<MonitorSettings> = store.data.map(::decodeMonitor)
 
     private fun decodeMonitor(p: Preferences): MonitorSettings =
         p[Keys.MONITOR_JSON]?.let { runCatching { Protocol.json.decodeFromString<MonitorSettings>(it) }.getOrNull() }
@@ -137,46 +144,46 @@ class SettingsRepository(private val context: Context, private val now: () -> Lo
     suspend fun current() = monitor.first()
 
     /** The personal heart-rate limits the watch uses now (sent with its heart-rate batches). */
-    val heartLimits: Flow<HeartLimits?> = context.settingsStore.data.map { p ->
+    val heartLimits: Flow<HeartLimits?> = store.data.map { p ->
         p[Keys.HEART_LIMITS]?.let { runCatching { Protocol.json.decodeFromString<HeartLimits>(it) }.getOrNull() }
     }
 
     /** Blood-oxygen and temperature normals and limits from the watch. */
-    val vitalsLimits: Flow<VitalsLimits?> = context.settingsStore.data.map { p ->
+    val vitalsLimits: Flow<VitalsLimits?> = store.data.map { p ->
         p[Keys.VITALS_LIMITS]?.let { runCatching { Protocol.json.decodeFromString<VitalsLimits>(it) }.getOrNull() }
     }
 
     /** The stress normal and today's summary from the watch. */
-    val stressLimits: Flow<StressLimits?> = context.settingsStore.data.map { p ->
+    val stressLimits: Flow<StressLimits?> = store.data.map { p ->
         p[Keys.STRESS_LIMITS]?.let { runCatching { Protocol.json.decodeFromString<StressLimits>(it) }.getOrNull() }
     }
 
     suspend fun saveStressLimits(limits: StressLimits) {
-        context.settingsStore.edit { it[Keys.STRESS_LIMITS] = Protocol.json.encodeToString(limits) }
+        store.edit { it[Keys.STRESS_LIMITS] = Protocol.json.encodeToString(limits) }
     }
 
     /**
      * Version of the monitoring setup the user went through (0 = never). Below
      * [MonitorSettings.SETUP_VERSION] the setup is shown once, after onboarding or an update.
      */
-    val monitoringSetupVersion: Flow<Int> = context.settingsStore.data.map { it[Keys.MONITORING_SETUP] ?: 0 }
+    val monitoringSetupVersion: Flow<Int> = store.data.map { it[Keys.MONITORING_SETUP] ?: 0 }
 
     suspend fun setMonitoringSetupDone(version: Int = MonitorSettings.SETUP_VERSION) {
-        context.settingsStore.edit { it[Keys.MONITORING_SETUP] = version }
+        store.edit { it[Keys.MONITORING_SETUP] = version }
     }
 
     suspend fun saveVitalsLimits(limits: VitalsLimits) {
-        context.settingsStore.edit { it[Keys.VITALS_LIMITS] = Protocol.json.encodeToString(limits) }
+        store.edit { it[Keys.VITALS_LIMITS] = Protocol.json.encodeToString(limits) }
     }
 
     suspend fun saveHeartLimits(limits: HeartLimits) {
-        context.settingsStore.edit { it[Keys.HEART_LIMITS] = Protocol.json.encodeToString(limits) }
+        store.edit { it[Keys.HEART_LIMITS] = Protocol.json.encodeToString(limits) }
     }
 
     /** A change made on this phone: stamped now, so it wins over older copies on the watch. */
     suspend fun update(transform: (MonitorSettings) -> MonitorSettings): MonitorSettings {
         lateinit var next: MonitorSettings
-        context.settingsStore.edit { p ->
+        store.edit { p ->
             next = transform(decodeMonitor(p)).copy(updatedAtMs = now())
             p[Keys.MONITOR_JSON] = Protocol.json.encodeToString(next)
         }
@@ -186,7 +193,7 @@ class SettingsRepository(private val context: Context, private val now: () -> Lo
     /** A copy from the watch: kept only if it is newer. @return true when it replaced ours. */
     suspend fun applyRemote(incoming: MonitorSettings): Boolean {
         var applied = false
-        context.settingsStore.edit { p ->
+        store.edit { p ->
             if (incoming.isNewerThan(decodeMonitor(p))) {
                 p[Keys.MONITOR_JSON] = Protocol.json.encodeToString(incoming)
                 applied = true

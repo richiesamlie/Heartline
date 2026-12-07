@@ -95,7 +95,7 @@ class StandProbeWorkerTest {
     fun tearDown() = stopKoin()
 
     private fun worker(startMs: Long = System.currentTimeMillis()) = TestListenableWorkerBuilder<StandProbeWorker>(context)
-        .setInputData(workDataOf(StandProbeWorker.START_MS to startMs, StandProbeWorker.SLICES_MS to longArrayOf(0, 200, 400)))
+        .setInputData(workDataOf(StandProbeWorker.START_MS to startMs, StandProbeWorker.SLICES_MS to longArrayOf(0, 2_000, 2_100)))
         .build()
 
     @Test
