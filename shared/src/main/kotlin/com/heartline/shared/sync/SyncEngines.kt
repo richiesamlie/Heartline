@@ -277,12 +277,21 @@ class PhoneSyncEngine(
     private val onMeasureResult: suspend (MeasureResult) -> Unit = {},
     /** A message that could not be handled (it stays unacknowledged, so the watch sends it again). */
     private val onError: (path: String, error: Throwable) -> Unit = { _, _ -> },
-    val sender: PhoneSyncSender = PhoneSyncSender(transport, sink)
+    val sender: PhoneSyncSender = PhoneSyncSender(transport, sink),
+    private val maxPendingWaveBytes: Long = MAX_PENDING_WAVE_BYTES
 ) {
     private val metas = mutableMapOf<String, RecordMeta>()
-    private val waves = mutableMapOf<String, FloatArray>()
+    private val waves = LinkedHashMap<String, FloatArray>()
+    private var pendingWaveBytes = 0L
+    private val seenBatchIds = LinkedHashSet<String>()
     private val lock = Mutex()
     private val heartLock = Mutex()
+
+    private fun removeWave(id: String): FloatArray? {
+        val removed = waves.remove(id) ?: return null
+        pendingWaveBytes = (pendingWaveBytes - removed.size.toLong() * Float.SIZE_BYTES).coerceAtLeast(0L)
+        return removed
+    }
 
     /** Safe to call concurrently (listener callbacks arrive on arbitrary threads). */
     suspend fun handle(envelope: Envelope) {
@@ -299,7 +308,7 @@ class PhoneSyncEngine(
                 Protocol.requireSafeId(meta.id)
                 if (sink.contains(meta.id)) {
                     metas.remove(meta.id)
-                    waves.remove(meta.id)
+                    removeWave(meta.id)
                     ack(meta.id)
                 } else {
                     if (metas.size >= MAX_PENDING) metas.keys.firstOrNull()?.let(metas::remove)
@@ -309,7 +318,19 @@ class PhoneSyncEngine(
             }
             envelope.path == Protocol.HR_BATCH -> heartLock.withLock {
                 val batch = Protocol.json.decodeFromString<HrBatch>(envelope.data.decodeToString())
-                heart?.saveBatch(batch)
+                val id = batch.id.takeIf { it.isNotBlank() }
+                val duplicate = id != null && id in seenBatchIds
+                if (!duplicate) {
+                    heart?.saveBatch(batch)
+                    if (id != null) {
+                        if (seenBatchIds.size >= MAX_SEEN_BATCHES) {
+                            val oldest = seenBatchIds.iterator()
+                            oldest.next()
+                            oldest.remove()
+                        }
+                        seenBatchIds.add(id)
+                    }
+                }
                 ack(batch.id)
             }
             envelope.path == Protocol.ALERT -> heartLock.withLock {
@@ -356,12 +377,22 @@ class PhoneSyncEngine(
                 val id = Protocol.requireSafeId(envelope.path.removePrefix(Protocol.RECORD_WAVE_PREFIX))
                 if (sink.contains(id)) {
                     metas.remove(id)
-                    waves.remove(id)
+                    removeWave(id)
                     ack(id)
                     return@withLock
                 }
-                if (waves.size >= MAX_PENDING) waves.keys.firstOrNull()?.let(waves::remove)
-                waves[id] = WaveCodec.decode(envelope.data).samples
+                val samples = WaveCodec.decode(envelope.data).samples
+                val incomingBytes = samples.size.toLong() * Float.SIZE_BYTES
+                require(incomingBytes <= maxPendingWaveBytes) {
+                    "Waveform for $id exceeds max pending buffer ($maxPendingWaveBytes B)"
+                }
+                removeWave(id)
+                while (waves.isNotEmpty() && (waves.size >= MAX_PENDING || pendingWaveBytes + incomingBytes > maxPendingWaveBytes)) {
+                    val oldest = waves.keys.first()
+                    removeWave(oldest)
+                }
+                waves[id] = samples
+                pendingWaveBytes += incomingBytes
                 tryComplete(id)
             }
         }
@@ -394,10 +425,17 @@ class PhoneSyncEngine(
     private suspend fun tryComplete(id: String) {
         val meta = metas[id] ?: return
         val wave = waves[id]
-        if (meta.sampleCount > 0 && wave == null) return
+        if (meta.sampleCount > 0) {
+            if (wave == null) return
+            if (wave.size != meta.sampleCount) {
+                metas.remove(id)
+                removeWave(id)
+                throw IllegalArgumentException("Sample count mismatch for $id: meta=${meta.sampleCount} wave=${wave.size}")
+            }
+        }
         sink.save(meta, wave)
         metas.remove(id)
-        waves.remove(id)
+        removeWave(id)
         ack(id)
     }
 
@@ -405,7 +443,9 @@ class PhoneSyncEngine(
         transport.send(Protocol.RECORD_ACK, Protocol.json.encodeToString(Ack(id, ok = true)).encodeToByteArray())
     }
 
-    private companion object {
+    internal companion object {
         const val MAX_PENDING = 64
+        const val MAX_PENDING_WAVE_BYTES = 32L * 1024 * 1024
+        const val MAX_SEEN_BATCHES = 512
     }
 }

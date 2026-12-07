@@ -47,4 +47,19 @@ class ProgressDisplayTest {
         d.run(1f, 2_000, done = true)
         assertEquals(100, d.percent)
     }
+
+    @Test fun guardsInvalidTimeConstantAndNonFiniteTargets() {
+        val nonPositive = runCatching { ProgressDisplay(timeConstantMs = 0f) }.exceptionOrNull()
+        assertTrue(nonPositive is IllegalArgumentException)
+        val nanConstant = runCatching { ProgressDisplay(timeConstantMs = Float.NaN) }.exceptionOrNull()
+        assertTrue(nanConstant is IllegalArgumentException)
+
+        val d = ProgressDisplay()
+        d.run(0.6f, 2_000)
+        val beforeNan = d.shown
+        d.update(Float.NaN, paused = false, done = false, dtMs = 33)
+        assertEquals(beforeNan, d.shown, 0.001f)
+        d.reset(Float.NaN)
+        assertEquals(0f, d.shown, 0f)
+    }
 }

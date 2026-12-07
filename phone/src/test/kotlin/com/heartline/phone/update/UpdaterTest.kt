@@ -171,4 +171,18 @@ class UpdaterTest {
         }
         assertNull(installer.getSessionInfo(id))
     }
+
+    @Test
+    fun cleanUpDeletesOrphanedPartFilesWhenIdle() = runBlocking {
+        dir.mkdirs()
+        val part = File(dir, "Heartline-phone-1.3.0.apk.part").apply { writeBytes(ByteArray(128)) }
+
+        // Preserved while a download is active.
+        updater().cleanUp { true }
+        assertTrue(part.exists())
+
+        // Removed when idle, even with ready == null.
+        updater().cleanUp { false }
+        assertFalse(part.exists())
+    }
 }

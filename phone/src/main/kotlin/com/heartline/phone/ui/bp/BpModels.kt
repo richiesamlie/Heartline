@@ -329,6 +329,7 @@ class CalibrationViewModel(
     private var capturedChannels: com.heartline.shared.bp.ChannelCapture? = null
     private var capturedSessionId: String? = null
     private var fallbackSessionId: String? = null
+    private var lastCaptureResultId: String? = null
 
     init {
         // A recalibration keeps the profile the user already entered.
@@ -338,7 +339,8 @@ class CalibrationViewModel(
         viewModelScope.launch {
             repository.captureResults.collect { result ->
                 val ui = mutable.value
-                if (result.captureId == captureId && result.round == ui.round && ui.phase == CalibrationUi.Phase.WAITING_FOR_WATCH) {
+                if (result.id != lastCaptureResultId && result.captureId == captureId && result.round == ui.round && ui.phase == CalibrationUi.Phase.WAITING_FOR_WATCH) {
+                    lastCaptureResultId = result.id
                     captured = result.features
                     capturedPpg = result.ppg
                     capturedGravity = result.gravity

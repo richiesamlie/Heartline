@@ -78,4 +78,14 @@ class ParticleGlobeTest {
         assertEquals(1f, beatScale(0.7f, 0.1f), 0.001f)
         assertTrue(beatScale(0.12f, 0.1f) > 1.09f)
     }
+
+    @Test fun tinyCountsAndNegativeTimesStayFiniteWithoutThrowing() {
+        ParticleGlobe(BubbleStyle.HEART, count = 0).frame(BubblePhase.MEASURING, -500L, -100L, 0.5f, 72)
+        val single = ParticleGlobe(BubbleStyle.BODY, count = 1).apply {
+            frame(BubblePhase.HINT, -1_234L, -50L, 0.5f, 72)
+        }
+        assertEquals(0, single.order[0])
+        assertTrue(single.x[0].isFinite() && single.y[0].isFinite())
+        assertTrue(single.scale.isFinite() && single.scale > 0f)
+    }
 }

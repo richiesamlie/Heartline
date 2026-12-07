@@ -156,4 +156,13 @@ class UpdateDownloadWorkerTest {
         InstallResultReceiver.handle(context, PackageInstaller.STATUS_FAILURE_STORAGE, "no space", null, foreground = false, notifier = PhoneNotifier(context))
         assertEquals("The update wasn't installed", shadowOf(notifications.getNotification(PhoneNotifier.UPDATE_READY_ID)).contentTitle.toString())
     }
+
+    @Test
+    fun cancelRemovesOrphanedPartFiles() {
+        val updatesDir = File(context.filesDir, "updates").apply { mkdirs() }
+        val part = File(updatesDir, "Heartline-phone-1.3.0.apk.part").apply { writeBytes(ByteArray(64)) }
+
+        UpdateDownloadWorker.cancel(context)
+        assertTrue(!part.exists())
+    }
 }

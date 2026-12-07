@@ -67,4 +67,14 @@ class GlobeSurroundingsTest {
         assertTrue(around(BubblePhase.MEASURING, style = BubbleStyle.SPO2).rippleAlpha.all { it == 0f })
         assertTrue(around(BubblePhase.SUCCESS).rippleAlpha.all { it == 0f })
     }
+
+    @Test fun negativeTimesKeepRipplesAndDustFinite() {
+        val heart = around(BubblePhase.MEASURING, timeMs = -500L, phaseMs = -100L, style = BubbleStyle.HEART)
+        assertTrue(heart.rippleAlpha.all { it.isFinite() && it >= 0f })
+        assertTrue(heart.rippleRadius.all { it.isFinite() && it >= 0f })
+
+        val stress = around(BubblePhase.MEASURING, timeMs = -2_500L, phaseMs = -100L, style = BubbleStyle.STRESS)
+        assertTrue(stress.rippleAlpha[0].isFinite() && stress.rippleAlpha[0] >= 0f)
+        assertTrue(stress.dustX.all { it.isFinite() } && stress.dustY.all { it.isFinite() })
+    }
 }

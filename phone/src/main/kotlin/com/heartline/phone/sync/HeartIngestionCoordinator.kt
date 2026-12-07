@@ -22,6 +22,8 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Coordinates incoming heart batches and watch alerts from [PhoneSyncEngine]: persists data in
@@ -45,13 +47,31 @@ class HeartIngestionCoordinator(
     private val pendingPosturalMs = AtomicLong(Long.MIN_VALUE)
     private val sleepRunning = AtomicBoolean(false)
     private val pendingSleep = AtomicReference<PendingSleep?>(null)
+    private val batchLock = Mutex()
+    private val seenBatchIds = LinkedHashSet<String>()
 
     override suspend fun saveBatch(batch: HrBatch) {
         if (batch.id.startsWith("demo-", ignoreCase = true)) {
             HLog.w("Heartline/Sync", "rejected synthetic heart batch id=${batch.id}")
             return
         }
-        val newest = heart.storeBatch(batch)
+        val newest = batchLock.withLock {
+            val id = batch.id.takeIf { it.isNotBlank() }
+            if (id != null && id in seenBatchIds) {
+                HLog.i("Heartline/Sync", "duplicate heart batch id=$id, skipped")
+                return
+            }
+            heart.storeBatch(batch).also {
+                if (id != null) {
+                    if (seenBatchIds.size >= MAX_SEEN_BATCHES) {
+                        val oldest = seenBatchIds.iterator()
+                        oldest.next()
+                        oldest.remove()
+                    }
+                    seenBatchIds.add(id)
+                }
+            }
+        }
         batch.limits?.let { onLimits(it) }
         batch.vitals?.let { onVitalsLimits(it) }
         batch.stressLimits?.let { onStressLimits(it) }
@@ -177,5 +197,9 @@ class HeartIngestionCoordinator(
         val fresh = heart.storeAlert(alert, watchVersion = from)
         HLog.i("Heartline/Alert", "received ${alert.describe()} watch=${from ?: "unknown"} ${if (fresh) "notified" else "duplicate, not notified"}")
         if (fresh) onAlert(alert)
+    }
+
+    private companion object {
+        const val MAX_SEEN_BATCHES = 512
     }
 }

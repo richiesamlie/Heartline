@@ -55,7 +55,7 @@ class GlobeSurroundings(val style: BubbleStyle, seed: Int = 13) {
     /** Computes the surroundings at the same moment as the globe's [ParticleGlobe.frame]. */
     fun frame(phase: BubblePhase, timeMs: Long, phaseMs: Long, progress: Float, bpm: Int?, globeScale: Float) {
         val t = timeMs / 1000f
-        val p = phaseMs / 1000f
+        val p = phaseMs.coerceAtLeast(0L) / 1000f
         val prog = progress.coerceIn(0f, 1f)
         val form = if (phase == BubblePhase.FORMING) easeOut((p / 1.6f).coerceAtMost(1f)) else 1f
         val done = phase == BubblePhase.SUCCESS
@@ -134,12 +134,14 @@ class GlobeSurroundings(val style: BubbleStyle, seed: Int = 13) {
         val beats = style == BubbleStyle.HEART || style == BubbleStyle.BLOOD_PRESSURE || style == BubbleStyle.ECG
         val moving = phase == BubblePhase.MEASURING || phase == BubblePhase.IDLE || phase == BubblePhase.HINT
         val periodMs = 60_000f / (bpm ?: 72).coerceIn(35, 200)
+        val periodLong = periodMs.toLong().coerceAtLeast(1L)
+        val beatOffset = Math.floorMod(timeMs, periodLong)
         for (k in 0 until RIPPLES) {
             if (!beats || !moving) {
                 rippleAlpha[k] = 0f
                 continue
             }
-            val age = ((timeMs % periodMs.toLong()) + k * periodMs) / RIPPLE_MS
+            val age = (beatOffset + k * periodMs) / RIPPLE_MS
             if (age >= 1f) {
                 rippleAlpha[k] = 0f
                 continue
@@ -149,7 +151,7 @@ class GlobeSurroundings(val style: BubbleStyle, seed: Int = 13) {
         }
         // Calm, slow breaths for stress instead.
         if (style == BubbleStyle.STRESS && moving) {
-            val breath = (t % 10f) / 10f
+            val breath = (((t % 10f) + 10f) % 10f) / 10f
             rippleRadius[0] = globeScale * (1.1f + 0.9f * easeOut(breath))
             rippleAlpha[0] = 0.18f * sin(breath * PI.toFloat())
         }

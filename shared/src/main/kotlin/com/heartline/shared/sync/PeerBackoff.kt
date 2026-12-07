@@ -32,12 +32,14 @@ class PeerBackoff(
     }
 
     /** A routine lookup may run now. */
+    @Synchronized
     fun shouldTry(): Boolean {
         val now = clockMs()
         return now >= currentNextTryMs(now)
     }
 
     /** How long until the next routine lookup, ms (0 when it may run now). */
+    @Synchronized
     fun waitLeftMs(): Long {
         val now = clockMs()
         return (currentNextTryMs(now) - now).coerceAtLeast(0)
@@ -48,8 +50,10 @@ class PeerBackoff(
         if (found) {
             reset()
         } else {
+            val now = clockMs()
+            if (now < currentNextTryMs(now)) return
             waitMs = if (waitMs == 0L) firstMs else (waitMs * 2).coerceAtMost(maxMs)
-            nextTryMs = clockMs() + waitMs
+            nextTryMs = now + waitMs
             onChange(waitMs, nextTryMs)
         }
     }

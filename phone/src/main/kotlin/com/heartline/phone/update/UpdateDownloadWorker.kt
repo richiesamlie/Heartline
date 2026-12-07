@@ -21,12 +21,16 @@ import com.heartline.logging.HLog
 import com.heartline.phone.notify.PhoneNotifier
 import com.heartline.shared.update.GitHubAsset
 import com.heartline.shared.update.Release
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.io.IOException
@@ -71,12 +75,25 @@ class UpdateDownloadWorker(context: Context, params: WorkerParameters) :
                     reporter.cancel()
                 }
             }
+        } catch (e: CancellationException) {
+            withContext(NonCancellable + Dispatchers.IO) {
+                val cancelled = runCatching {
+                    WorkManager.getInstance(applicationContext).getWorkInfoById(id).get()?.state == WorkInfo.State.CANCELLED
+                }.getOrDefault(false)
+                if (cancelled) Updater.deletePartFiles(applicationContext)
+            }
+            throw e
         } catch (e: Updater.ChecksumMismatch) {
+            Updater.deletePartFiles(applicationContext)
             return failed(version, e)
         } catch (e: Updater.InvalidPackage) {
+            Updater.deletePartFiles(applicationContext)
             return failed(version, e)
         } catch (e: IOException) {
-            if (runAttemptCount + 1 >= MAX_ATTEMPTS) return failed(version, e)
+            if (runAttemptCount + 1 >= MAX_ATTEMPTS) {
+                Updater.deletePartFiles(applicationContext)
+                return failed(version, e)
+            }
             HLog.w(TAG, "download $version stopped at ${done.get()} of ${total.get()} bytes; continuing when connected", e)
             return Result.retry()
         }
@@ -188,7 +205,12 @@ class UpdateDownloadWorker(context: Context, params: WorkerParameters) :
         fun cancel(context: Context) {
             HLog.i(TAG, "download cancelled")
             WorkManager.getInstance(context).cancelUniqueWork(NAME)
+            Updater.deletePartFiles(context)
         }
+
+        suspend fun isActive(context: Context): Boolean = runCatching {
+            WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(NAME).first().any { !it.state.isFinished }
+        }.getOrDefault(false)
 
         /** The download's state, or null when none is running or it finished. */
         fun state(context: Context): Flow<State?> = WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(NAME).map { infos ->

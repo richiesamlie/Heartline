@@ -171,4 +171,62 @@ class DataLayerTransportTest {
         assertEquals("phone-1", nodeId)
         assertEquals(1, lookups)
     }
+
+    @Test
+    fun staleNodeSendFailureEngagesPeerBackoff() = runBlocking {
+        var now = 1_000L
+        val backoff = PeerBackoff(clockMs = { now }, firstMs = 30_000L, maxMs = 300_000L)
+        val transport = DataLayerTransport(context, "heartline_phone", backoff).apply {
+            findOverride = { setOf(fakeNode("stale-1")) }
+            sendOverride = { _, _, _ -> throw java.io.IOException("node unreachable") }
+        }
+
+        assertFalse(transport.send("/hl/v1/hr/batch", byteArrayOf(1)))
+        assertFalse(backoff.shouldTry())
+        assertEquals(30_000L, backoff.waitLeftMs())
+    }
+
+    @Test
+    fun boundedInputStreamEnforcesMaxBytesWithoutDoubleCounting() {
+        val raw = byteArrayOf(1, 2, 3, 4, 5).inputStream()
+        val bounded = DataLayerTransport.BoundedInputStream(raw, maxBytes = 4L)
+        assertEquals(1, bounded.read())
+        val buf = ByteArray(3)
+        assertEquals(3, bounded.read(buf, 0, 3))
+        val overflow = runCatching { bounded.read() }.exceptionOrNull()
+        assertTrue(overflow is java.io.IOException)
+    }
+
+    @Test
+    fun idleTimeoutOutputStreamClosesStalledUnderlyingStream() {
+        var monoMs = 0L
+        val closed = java.util.concurrent.CountDownLatch(1)
+        val raw = object : java.io.OutputStream() {
+            override fun write(b: Int) {
+                closed.await()
+                throw java.io.IOException("closed")
+            }
+
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                closed.await()
+                throw java.io.IOException("closed")
+            }
+
+            override fun close() = closed.countDown()
+        }
+        val out = DataLayerTransport.IdleTimeoutOutputStream(raw, idleMs = 500L, clockMs = { monoMs })
+        var failure: Throwable? = null
+        val writer = Thread {
+            failure = runCatching { out.write(byteArrayOf(1, 2, 3)) }.exceptionOrNull()
+        }
+        writer.start()
+        Thread.sleep(50)
+        monoMs = 600L
+        out.checkIdle()
+        writer.join(5_000)
+        assertFalse(writer.isAlive)
+        assertTrue(out.timedOut)
+        assertTrue(failure is java.io.IOException)
+        out.close()
+    }
 }

@@ -111,7 +111,7 @@ class BpRepository internal constructor(
     private val sessionsDir: java.io.File? = null,
     private val sender: PhoneSyncSender,
 ) {
-    private val captures = MutableSharedFlow<CaptureResult>(extraBufferCapacity = 8)
+    private val captures = MutableSharedFlow<CaptureResult>(replay = 1, extraBufferCapacity = 8)
     private val sessionLock = Mutex()
     private val calibrationLock = Mutex()
 
