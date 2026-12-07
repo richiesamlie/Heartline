@@ -49,6 +49,7 @@ class WearApplication : Application() {
             if (SyncWorker.hasPendingWork(this@WearApplication, get())) SyncWorker.enqueue(this@WearApplication, replace = false)
         }
         val settings = get<WatchSettingsStore>().settings.value
+        BackgroundMonitoring.registerPowerStateObserver(this)
         scope.launch { BackgroundMonitoring.sync(this@WearApplication, settings) }
         get<com.heartline.wear.tile.TileUpdates>().start(scope)
         // Diagnostic logging follows the phone's choice (synced settings); names never reach the file.

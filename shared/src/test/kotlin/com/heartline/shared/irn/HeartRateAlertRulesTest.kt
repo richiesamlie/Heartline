@@ -155,6 +155,7 @@ class HeartRateAlertRulesTest {
         // (the master and the other parts stay); turning the heart part on turns recording on.
         val allDayOff = MonitorSettings().withAllDayHeartRate(false)
         assertTrue(allDayOff.heartMonitoring && !allDayOff.heartAlerts && !allDayOff.heartActive)
+        assertFalse(allDayOff.passiveHeartRate)
         assertTrue(allDayOff.withHeartAlerts(true).passiveHeartRate)
     }
 }

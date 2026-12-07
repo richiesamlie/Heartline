@@ -297,6 +297,37 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
         get() = prefs.getLong(KEY_LAST_PASSIVE, -1).takeIf { it > 0 }
         set(value) = prefs.edit().putLong(KEY_LAST_PASSIVE, value ?: -1).apply()
 
+    /** Start of the eligible grace period while waiting for an initial passive heart rate. */
+    var noPassiveHrSinceMs: Long?
+        @Synchronized get() = prefs.getLong(KEY_NO_PASSIVE_SINCE, -1).takeIf { it > 0 }
+        @Synchronized set(value) {
+            prefs.edit().putLong(KEY_NO_PASSIVE_SINCE, value ?: -1).apply()
+        }
+
+    @Volatile private var pendingSpo2RecheckLoaded = false
+    @Volatile private var cachedPendingSpo2Recheck: PendingSpo2Recheck? = null
+
+    /** Persisted pending low-SpO2 re-check state across worker exits and CPU deep sleep. */
+    var pendingSpo2Recheck: PendingSpo2Recheck?
+        @Synchronized get() {
+            if (!pendingSpo2RecheckLoaded) {
+                cachedPendingSpo2Recheck = decodePref<PendingSpo2Recheck>(KEY_PENDING_SPO2_RECHECK)
+                pendingSpo2RecheckLoaded = true
+            }
+            return cachedPendingSpo2Recheck
+        }
+        @Synchronized set(value) {
+            cachedPendingSpo2Recheck = value
+            pendingSpo2RecheckLoaded = true
+            val edit = prefs.edit()
+            if (value == null) {
+                edit.remove(KEY_PENDING_SPO2_RECHECK)
+            } else {
+                edit.putString(KEY_PENDING_SPO2_RECHECK, Protocol.json.encodeToString(value))
+            }
+            edit.apply()
+        }
+
     /** When the motion sensor last saw the wearer start moving (StandTrigger). */
     var lastMotionMs: Long?
         get() = prefs.getLong(KEY_LAST_MOTION, -1).takeIf { it > 0 }
@@ -344,6 +375,8 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
         const val KEY_SPO2_RETRY_SLOT = "spo2_retry_slot"
         const val KEY_SPO2_NEXT_RETRY = "spo2_next_retry_at"
         const val KEY_LAST_PASSIVE = "last_passive_hr"
+        const val KEY_NO_PASSIVE_SINCE = "no_passive_hr_since"
+        const val KEY_PENDING_SPO2_RECHECK = "pending_spo2_recheck"
         const val KEY_LAST_MOTION = "last_motion"
         const val KEY_STAND_PROBES = "stand_probes"
         const val KEY_HR = "latest_hr"
@@ -497,7 +530,7 @@ class WatchMonitorOutput(
     private val notifier: WatchNotifier,
     private val sync: SyncScheduler,
     private val backgroundSync: () -> Unit = { sync.schedule() },
-    private val drainSleepEpochs: () -> List<SleepEpoch> = { emptyList() },
+    private val drainSleepEpochs: suspend () -> List<SleepEpoch> = { emptyList() },
 ) : MonitorOutput {
     override suspend fun loadIrnState() = settings.irnState
 

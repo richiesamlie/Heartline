@@ -310,6 +310,25 @@ class SleepMlParityTest {
     }
 
     @Test
+    fun accumulatorCapsRetainedBucketsDuringIngestAndCapsPerBucketSamples() {
+        val acc = SleepEpochAccumulator(epochSec = 30, maxRetainedBuckets = 4)
+        for (i in 0 until 7) {
+            acc.addAccelG(i * 30_000L + 1_000L, 0.0, 0.0, 1.0)
+            acc.addHr(i * 30_000L + 2_000L, 60.0 + i)
+        }
+        val drained = acc.drainCompleted(cutoffMs = 10 * 30_000L)
+        assertEquals(4, drained.size)
+        assertEquals(listOf(90_000L, 120_000L, 150_000L, 180_000L), drained.map { it.epochStartMs })
+
+        val sampleAcc = SleepEpochAccumulator(epochSec = 30)
+        repeat(SleepEpochAccumulator.MAX_MOT_SAMPLES_PER_BUCKET + 50) { idx ->
+            sampleAcc.addAccelG(1_000L + idx, 0.0, 0.0, 1.0)
+        }
+        val single = sampleAcc.drainCompleted(cutoffMs = 60_000L).single()
+        assertEquals(SleepEpochAccumulator.MAX_MOT_SAMPLES_PER_BUCKET, single.nMot)
+    }
+
+    @Test
     fun sleepWakeClassifierReturnsEmptyOnUnmeasuredEpochs() {
         val classifier = SleepWakeClassifier.parse(json.encodeToString(JsonElement.serializer(), fixture.syntheticGbdt), includeHr = true)!!
         val emptyMotionOnly = listOf(SleepEpoch(epochStartMs = 1_000_000_000L, nMot = 0, nHr = 0))
