@@ -15,7 +15,7 @@ In software, a **fork** is an independent copy of a project that starts from the
 This fork (`richiesamlie/Heartline`) is built on top of the original **[Heartline](https://github.com/selin2005/heartline)** created by **Selin** and upstream contributors, to whom all credit goes for creating the app and its core science.
 
 - **Where this fork split from the original:** Version `0.0.2.282-beta.1` (commit `e5dc83b`, October 25, 2026)
-- **What this document covers:** All **83 commits** made in this fork from November 12 through December 4, 2026 (through commit `7e598fb`, automatic development release base `0.0.2.296`, spanning **685 changed files** across watch, phone, shared health math, AI models, sleep tracking, and build checks).
+- **What this document covers:** All **113 commits** made in this fork from November 12 through December 8, 2026 (through commit `8d37c07`, automatic development release base `0.0.2.300`, spanning **731 changed files** across watch, phone, shared health math, AI models, sleep tracking, and build checks).
 
 You do **not** need to be a programmer or technician to read this guide. Every section starts in plain, everyday language explaining **what changed** and **what you will actually notice** on your watch and phone. Whenever there is deeper math or code detail, it is tucked neatly inside an optional **"Behind the scenes"** dropdown so you can skip it or open it whenever you want.
 
@@ -41,12 +41,12 @@ You do **not** need to be a programmer or technician to read this guide. Every s
 
 ## At a Glance: Original vs. This Fork
 
-| Area | Original Heartline (`0.0.2.282-beta.1`) | This Fork (`0.0.2.296` dev base) |
+| Area | Original Heartline (`0.0.2.282-beta.1`) | This Fork (`0.0.2.300` dev base) |
 |---|---|---|
 | **Watch App Updates** | Updated via phone / `adb`; no standalone watch self-updater | **Watch can check, download, and install its own updates** directly from GitHub Releases (with Stable / Beta / Dev channels) |
 | **Where Builds Come From** | Points to `selin2005/heartline`; builds Google Play `.aab` bundles too | Points to **`richiesamlie/Heartline`**, distributes via **GitHub Releases only** (Play bundles off by default), and publishes automatic **Dev** builds on every `main` update |
 | **Blood Pressure (BP)** | Algorithm **6.6**; channels fused independently; personal phone model blocked for Alg. 6 watches | Algorithm **7**; calmer wrist wave priors, smarter correlated-sensor math, strict contact timeouts, **fixed & upgraded personal phone AI**, stricter safety confirmations, fixed calibration race & post-recording `LOST` timeout |
-| **ECG & Phone AI** | Algorithm 4 watch models + ECGFounder phone second opinion | **All 4 watch models & phone AI retrained** without voltage/length shortcuts, polarity mismatch fixed, no poor-rhythm short-circuit on clean waves, **89%** pooled AFib sensitivity with **0%** false alarms on noise tests |
+| **ECG & Phone AI** | Algorithm 4 watch models + ECGFounder phone second opinion | **All 4 watch models & phone AI retrained** without voltage/length shortcuts, polarity mismatch & `mitdb_232` relabeling fixed, per-short-DB AFib bound enforced, pacemaker guard on phone AI, **90%** pooled phone-AI AFib sensitivity (`86%` watch) with **0–2%** noise AFib (`0%` at `6–24` dB) |
 | **Background Heart & Irregular Rhythm** | Irregular rhythm **Rule 2**; some overlapping batches or brief wakeups could distort windows | Irregular rhythm **Rule 3** (ignores isolated missed beats & patterned extra-beat clusters), cleaner batch merging, **14-day** baseline window during pregnancy |
 | **After Getting Up (Postural Rise)** | Excluded `≥ 100` steps/min; used fixed window checks | Groups adjacent step bursts, excludes brisk walking (`≥ 85` or sustained `≥ 60` steps/min), requires `≥ 5 min` true rest first, respects quiet hours |
 | **Stress, SpO₂, Temp & Body Comp** | Low-HRV users could get stuck never learning a baseline; failed SpO₂ tries weren't retried | **Fixed stress learning deadlock**, added beta-blocker / rate-lowering medicine weighting, retries noisy SpO₂ tries, fixes Fahrenheit temp deltas, adds strict sensor sanity ranges |
@@ -68,7 +68,7 @@ You do **not** need to be a programmer or technician to read this guide. Every s
 ### Fork-Specific Releases & Automatic Dev Builds
 - **Separate release home:** Update checks, "What's new" links, and issue links inside the app now point to **`richiesamlie/Heartline`** instead of the original repository.
 - **GitHub Releases only:** This fork distributes exclusively through **GitHub Releases**. Building Google Play Store `.aab` bundles is turned off by default (`play_bundles: false`) so releases focus on direct APK installs.
-- **Fresh Development builds:** Whenever improvements land on the `main` branch, an automated GitHub workflow builds fresh phone and watch APKs, generates `SHA256SUMS` checksum files, and publishes a development pre-release (progressing through `0.0.2.283` up to the `0.0.2.296` dev base). The README's "dev" badge was also fixed so it sorts by date and always points to the newest development tag.
+- **Fresh Development builds:** Whenever improvements land on the `main` branch, an automated GitHub workflow builds fresh phone and watch APKs, generates `SHA256SUMS` checksum files, and publishes a development pre-release (progressing through `0.0.2.283` up to the `0.0.2.300` dev base). The README's "dev" badge was also fixed so it sorts by date and always points to the newest development tag.
 
 ### Safer Download Verification
 - Both phone and watch now share a single hardened download client (`GitHubReleaseClient`) that restricts downloads and redirects strictly to **HTTPS GitHub hosts**, checks file sizes and `SHA-256` hashes, and validates package identity before installing.
@@ -78,7 +78,7 @@ You do **not** need to be a programmer or technician to read this guide. Every s
 <summary>Behind the scenes: updater & release workflow details</summary>
 
 - Watch self-updater implemented in `wear/src/main/kotlin/com/heartline/wear/update/WatchUpdater.kt` using Android `PackageInstaller`, backed by shared `GitHubReleaseClient` in `:shared`.
-- `.github/workflows/release-main.yml` publishes automatic dev pre-releases with `--min-base` progression (`0.0.2.283` → `0.0.2.296`), falling back to `keystore/debug.keystore` if release signing secrets are unset.
+- `.github/workflows/release-main.yml` publishes automatic dev pre-releases with `--min-base` progression (`0.0.2.283` → `0.0.2.300`), falling back to `keystore/debug.keystore` if release signing secrets are unset.
 - Deprecated Java `URL` constructors in `GitHubReleaseClient` and `UpdateTest` were replaced with `URI` conversions to eliminate Java 21 deprecation warnings.
 - See [Releasing documentation](RELEASING.md) for full channel and signing rules.
 
@@ -130,7 +130,7 @@ Heartline's phone app includes a personal machine-learning model (`BpRefiner` + 
 <details>
 <summary>Behind the scenes: Blood Pressure technical constants & files</summary>
 
-- **Spec & code:** `docs/algorithms/BP_ALGORITHM.md` (updated to Algorithm 7), `shared/.../bp/BloodPressure.kt`, `BpPipeline.kt`, `Fusion.kt`, `BpSafety.kt`, `HybridBpModel.kt`, `PpgFeatures.kt` (`VERSION = 6`), `PulseArrival.kt`, `wear/.../bp/BpSessionRunner.kt`, `phone/.../bp/BpRefiner.kt`, `phone/.../bp/PapageiEmbedder.kt`.
+- **Spec & code:** `docs/algorithms/BP_ALGORITHM.md` (updated to Algorithm 7), `shared/.../bp/BloodPressure.kt`, `BpPipeline.kt`, `Fusion.kt`, `BpSafety.kt`, `HybridBpModel.kt`, `PpgFeatures.kt` (`VERSION = 6`, `MAX_AC_DC = 0.05`, same-channel green/IR perfusion ratios with majority-valid seated calibration rounds), `PulseArrival.kt`, `wear/.../bp/BpSessionRunner.kt`, `phone/.../bp/BpRefiner.kt`, `phone/.../bp/PapageiEmbedder.kt`, `phone/.../ui/bp/BpModels.kt` (unused standing calibration step removed from UI).
 - **Priors & Ridge:** `BpEstimator` `priorSys` damped from `(0.45, -0.12, -0.06, 6.0, 15.0, -5.0, -0.04)` to `(0.30, -0.05, -0.025, 0.5, 1.0, -0.5, -0.02)` with decoupled `priorSdSys`/`priorSdDia`; `HybridBpModel` `BIAS_LAMBDA = 1.0`, `OOD_NORM_TOLERANCE = 1.5`, λ grid `{0.03, 0.1, 0.3, 1, 3, 10, 30, 100}`, `DIA_RATIO` clamped to `[0.15, 0.85]`.
 - **Timeouts & Guards:** `NO_CONTACT_TIMEOUT_MS = 15_000`, `LIFT_DEBOUNCE_MS = 300`, `MAX_PRECISE_LEAD_OFF_SECONDS = 10`, `PulseArrival.MAX_SUBSAMPLE_GAP = 4`, `ImuStreams.MAX_RAISED_GAP_NS = 500 ms`.
 - **Offline ML tools:** `tools/ml/bp-ml/evaluate_embedders.py` aligned with 53-dim morphology embedder, `padtype="even"`, sample-rate propagation, and independent diastolic gate.
@@ -146,15 +146,15 @@ On the watch, Heartline runs four lightweight pure-Kotlin AI models to detect si
 ### All 4 Watch AI Models Retrained Without Hidden Shortcuts
 - **Why retraining mattered:** Earlier models saw two hidden clues in hospital datasets: raw voltage loudness (`amplitude_mv`, since chest electrodes produce stronger signals than a wrist watch) and exact recording duration (`intervals`, 10 s vs 30 s vs 60 s). Relying on those clues is a shortcut that does not reflect real smartwatch wear.
 - **In this fork:** Those two shortcut inputs were dropped (moving from 37 to **35 scale- and duration-invariant features**). The four watch models (`beat_model.json`, `rhythm_model.json`, `sinus_beneath_model.json`, `long_pr_model.json`) were retrained using strict **patient-grouped nested 5-fold cross-validation** across all six public ECG databases (MIT-BIH with records 201/202 merged, SVDB, INCART grouped into 32 patients, AFDB, CPSC 2021, and LTAFDB), with partial-AFib clips cleanly excluded from training as "other" and probabilities calibrated with temperature scaling.
-- **Proven at smartwatch signal levels:** When tested at **`0.3×` wrist voltage**, CinC 2017 and MIT-BIH accuracy stayed identical to full scale (`91%`–`100%` AFib sensitivity, `100%`–`92%` specificity).
+- **Amplitude scale-invariance check:** When testing the shipped watch model **in-sample** at **`0.3×` wrist voltage** (scaling signal and noise together to test amplitude scale-invariance rather than wrist dry-electrode SNR/P-wave loss), CinC 2017 and MIT-BIH stay identical to full scale (`91%`–`100%` AFib sensitivity, `100%`–`92%` specificity), whereas strict patient-grouped nested CV is `78%` CinC / `97%` MIT-BIH / `86%` pooled.
 
 | ECG Benchmark (Watch Algorithm 4) | Original (`0.0.2.282-beta.1`) | This Fork (Nested CV, No Shortcuts) |
 |---|---|---|
-| **AFib detected (all 6 datasets pooled)** | 85% | **87%** |
-| **AFib detected: MIT-BIH / AFDB / LTAFDB** | 93% / 89% / 82% | **94% / 92% / 85%** |
+| **AFib detected (all 6 datasets pooled)** | 85% | **86%** |
+| **AFib detected: MIT-BIH / AFDB / LTAFDB** | 93% / 89% / 82% | **97% / 91% / 85%** |
 | **Normal → labeled Sinus Rhythm (CinC / MIT-BIH)** | 89% / 90% | **91%** (short pooled) |
-| **Extra-beat recordings clearly named** | 38–39% | **45%** pooled |
-| **Extra-beat recordings left "inconclusive"** | 55% / 37% | **34%** pooled |
+| **Extra-beat recordings clearly named** | 38–39% | **44%** pooled |
+| **Extra-beat recordings left "inconclusive"** | 55% / 37% | **35%** pooled |
 | **All recordings left "inconclusive"** | 22% | **17%** |
 | **Ventricular beat precision (PPV)** | 67% | **84.2%** |
 | **Supraventricular beat precision (PPV)** | 29% | **66.2%** |
@@ -169,13 +169,13 @@ On the watch, Heartline runs four lightweight pure-Kotlin AI models to detect si
 - **Fixed upside-down polarity bug:** Depending on how a watch is worn or how a recording starts, an ECG wave can be upright or inverted. This fork fixes a mismatch where the offline training script did not flip inverted waves the same way the phone app did at runtime, and retrains `second_opinion_model.json` across all six 30-second datasets (185 inputs: 35 app features + 150 ECGFounder probabilities).
 - **Clean waveforms always get a second opinion:** Previously, if the watch's rhythm model gave up (`POOR_RECORDING`) even though the physical signal was actually clean (`signalReason == NONE`), the phone AI skipped running. That short-circuit was removed, so clean waves still get a phone second opinion (with `sinus_beneath` gated cleanly), and the phone uses the exact same session parameters as the watch.
 - **No more erased symptoms or notes:** When the phone AI finishes analyzing your ECG in the background, saving the second opinion no longer overwrites any symptoms or personal notes you already typed in.
-- **Accuracy with Phone AI:** Pooled AFib detection reaches **89%** (**100%** on MIT-BIH, **90%** on INCART, **94%** on AFDB, **91%** on CPSC 2021, **87%** on LTAFDB, **82%** on CinC), with **0% false AFib alarms** on the NSTDB noise stress test across all noise levels (`-6` to `24` dB).
+- **Accuracy with Phone AI & pacemaker guard:** Pooled AFib detection reaches **90%** (**100%** on MIT-BIH, **95%** on INCART, **93%** on AFDB, **91%** on CPSC 2021, **87%** on LTAFDB, **84%** on CinC), with **0–2% false AFib alarms** on NSTDB (`0%` across `6–24` dB and `-6` dB, `2%` at `0` dB). Because held-out paced recordings trigger false AFib at `23%` on phone AI vs `6%` on watch, the phone skips the ECGFounder second opinion when pacemaker/ICD is indicated in health answers or BP profile.
 
 <details>
 <summary>Behind the scenes: ECG model files & training details</summary>
 
-- Watch GBDT models in `shared/src/main/resources/ecg/` (`~2.9 MB` total): `beat_model.json` (S/V thresholds `0.56 / 0.82`), `rhythm_model.json` (`af=0.30`, `noisy=0.05`, `normal=0.50`, `temp=1.182`), `sinus_beneath_model.json` (`0.94`, `beneath_temp=1.209`), and retrained `long_pr_model.json` (`76%` sensitivity at `95.0%` specificity).
-- Phone model: `phone/src/main/assets/ecg/second_opinion_model.json` (`185` inputs, `af=0.10`, `temp=1.303`) + `ecgfounder_1lead_fp16.onnx` (`62 MB`).
+- Watch GBDT models in `shared/src/main/resources/ecg/` (`~2.9 MB` total): `beat_model.json` (S/V thresholds `0.56 / 0.82`), `rhythm_model.json` (`af=0.27`, `noisy=0.05`, `normal=0.50`, `temp=1.167`, with per-short-DB `<= 1%` false-AFib cap in `train_rhythm.py` and `mitdb_232` ectopic-before-SB fix in `convert.py`), `sinus_beneath_model.json` (`0.94`, `beneath_temp=1.209`), and retrained `long_pr_model.json` (`76%` sensitivity at `95.0%` specificity).
+- Phone model: `phone/src/main/assets/ecg/second_opinion_model.json` (`185` inputs, `af=0.10`, `temp=1.309`) + `ecgfounder_1lead_fp16.onnx` (`62 MB`).
 - Updated `EcgDatasetReport.kt` to export `inverted` flags, `ecgfounder_features.py` with `--inverted`, `AtrialActivity.of` Welch PSD scaling, and `EcgSessionRunner.kt` (`MIN_VALID_SHARE`, > 5% drift log).
 - See [ECG Algorithm](algorithms/ECG_ALGORITHM.md) and [ECG ML README](../tools/ml/ecg-ml/README.md).
 
@@ -256,12 +256,12 @@ Heartline now tracks sleep automatically on both your watch and phone—no night
 
 ### On-Device Phone Sleep Stage Estimates (Wake, Light, Deep, REM)
 - **Low-power 24h watch collector:** `SleepEpochCollector` batches 20 Hz accelerometer and passive heart rate into 30-second motion/HR summaries using a 10-minute non-wakeup hardware FIFO (`maxReportLatencyUs = 600 s`), automatically disarming on the charger, during workouts, in Power Saver / low battery, or when off-wrist, and piggybacking onto regular `HrBatch` syncs with zero extra Bluetooth wakeups.
-- **Local ONNX hypnogram on the phone:** After a completed main sleep bout clears a 10-minute grace window with sufficient motion and HR coverage, the phone runs a 4-member MS-TCN + BiGRU ONNX ensemble (`sleep_staging_tcn_bigru.onnx`) to estimate Wake, Light, Deep, and REM stages and display a hypnogram card on the Sleep screen—while shadow sleep/wake GBDT models log diagnostic comparisons for ongoing real-watch validation.
+- **Local ONNX hypnogram on the phone:** After a completed main sleep bout clears a 10-minute grace window (or triggers early morning wake detection) with sufficient motion and HR coverage (`>= 25%` valid motion after discarding single-sample spikes, `>= 50%` HR), the phone extracts 95 orientation-invariant, gap-aware features (`SleepHrNormMode.NIGHT`) and runs a 4-member MS-TCN + BiGRU ONNX ensemble (`sleep_staging_tcn_bigru.onnx`, trained with Watch4 blockwise motion dropout + Z-flip augmentation) to estimate Wake, Light, Deep, and REM stages, push compact summaries to the watch, and log shadow sleep/wake GBDT comparisons (`v2:` persisted staging signature upgrades existing nights cleanly).
 
 <details>
 <summary>Behind the scenes: Sleep tracking & Track 2 ML files</summary>
 
-- **Shared core:** `shared/.../sleep/Sleep.kt` (`SleepAnalyzer`, circular stats, SRI), `SleepEpoch.kt` (`SleepEpochAccumulator`), `SleepMlFeatures.kt` (96 staging features), `SleepMlModels.kt` (`SleepStage`, `SleepWakeClassifier`), verified against Python fixtures in `SleepMlParityTest`.
+- **Shared core:** `shared/.../sleep/Sleep.kt` (`SleepAnalyzer`, circular stats, SRI), `SleepEpoch.kt` (`SleepEpochAccumulator`), `SleepMlFeatures.kt` (95 orientation-invariant, gap-aware staging features), `SleepMlModels.kt` (`SleepStage`, `SleepWakeClassifier`), verified against Python fixtures in `SleepMlParityTest`.
 - **Watch & phone:** `wear/.../monitor/SleepEpochCollector.kt`, `WatchSleepScreen.kt`, `phone/.../sleep/OnnxSleepStager.kt`, `SleepMlEvaluator.kt`, `HeartlineDatabase` v16 (`activity_changes`, `sleep_epochs`, `sleep_stages`), and `PhoneLogExporter` (`sleep/sleep_epochs.csv`, `sleep/sleep_stages.csv`).
 - See [Sleep Tracking](algorithms/SLEEP_TRACKING.md) and [`tools/ml/sleep-ml/`](../tools/ml/sleep-ml/README.md).
 

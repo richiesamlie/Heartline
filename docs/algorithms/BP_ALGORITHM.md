@@ -98,7 +98,7 @@ flowchart TD
     J --> K[Screen: number, ±, notes, confirmation]
   end
   subgraph Phone
-    L[Calibration wizard: 3 seated rounds + optional standing] --> N[(BpCalibration)]
+    L[Calibration wizard: 3 seated rounds] --> N[(BpCalibration)]
     O[Cuff check] --> N
     N -- sent to watch --> B
     J -- reading + raw wave + session log --> Q[Hybrid model gate]
@@ -317,7 +317,7 @@ $p$ = index of the template maximum; $\Delta t = 1000/(4 f_s)$ ms per template s
 | `shape` | $T$ sampled at 32 evenly spaced points (`SHAPE_POINTS`) |
 | `ibiCv`, `ectopicCount`, `hrSlopeBpmPerS`, `rr*` | §3.4 |
 | `rejectedFraction` | $1 - \#\text{kept}/\#\text{beats}$ |
-| `perfusionIndex` | $100\,\text{AC}/\text{DC}$: AC = median beat amplitude (peak − foot), DC = $\lvert\overline{\text{raw}}\rvert$ over finite non-placeholder (`!= -1`) samples; 0 (unknown) if DC ≤ $10^{-6}$ or AC/DC > 0.2 (`MAX_AC_DC`) |
+| `perfusionIndex` | $100\,\text{AC}/\text{DC}$: AC = median beat amplitude (peak − foot), DC = $\lvert\overline{\text{raw}}\rvert$ over finite non-placeholder (`!= -1`) samples; 0 (unknown) if DC ≤ $10^{-6}$ or AC/DC > 0.05 (`MAX_AC_DC`) |
 | `amplitudeTrend` | mean amplitude of the last third of kept beats / first third − 1 (0 with fewer than 6) |
 | `inverted`, `version` | polarity used; 6 |
 
@@ -376,8 +376,8 @@ IRREGULAR, the profile has AF, or the latest ECG showed AF.
 Phone wizard (`phone/.../ui/bp/BpModels.kt`) and watch (`BpMeasureViewModel.finishCalibration`):
 
 - **3 seated rounds** (`REQUIRED_POINTS = 3`). Each round is a quick recording; the user enters the
-  cuff reading taken with it. An optional **4th standing round** (`STANDING_ROUND = 4`), watch arm
-  across the chest at heart level.
+  cuff reading taken with it. (`STANDING_ROUND = 4` is retained in data models for backwards
+  compatibility with legacy calibrations and is no longer offered in the calibration UI.)
 - A round needs quality ≥ 0.55 and ≥ 10 beats (else "poor signal"), and must be
   **calibration-grade**: quality ≥ 0.7, ≥ 15 beats, $|\text{hrSlope}| \le 0.5$, $|\text{amplitudeTrend}| \le 0.35$;
   otherwise the watch asks to take the round again.
@@ -1292,7 +1292,7 @@ Every constant the algorithm uses, from the code. Files are under `shared/.../bp
 | reflection search | 80–500 ms, < 85 % beat, σ 15 ms, > 0.05 | PpgFeatures.kt | |
 | APG | σ 10 ms, h 10 ms, interior `[2h, n - 2h)` | PpgFeatures.kt | |
 | `ECTOPIC_SHORT` / `ECTOPIC_LONG` | 0.8 / 1.1 | PpgFeatures.kt | premature beat |
-| `MAX_AC_DC` | 0.2 | PpgFeatures.kt | perfusion index validity |
+| `MAX_AC_DC` | 0.05 | PpgFeatures.kt | perfusion index validity |
 | `SHAPE_POINTS` | 32 | PpgFeatures.kt | stored template |
 | `PpgFeatureVector.VERSION` | 6 | PpgFeatures.kt | current feature extractor |
 | `PpgFeatureVector.STATE_VERSION` | 4 | PpgFeatures.kt | first extractor with rhythm/state fields |
@@ -1316,7 +1316,7 @@ Every constant the algorithm uses, from the code. Files are under `shared/.../bp
 | Constant | Value | Meaning |
 |---|---|---|
 | `REQUIRED_POINTS` | 3 | seated rounds |
-| `STANDING_ROUND` | 4 | optional |
+| `STANDING_ROUND` | 4 | legacy (no longer offered in UI) |
 | `MAX_EXTRA_POINTS` | 12 | cuff checks kept |
 | `VALIDITY_MS` / `SHORT_VALIDITY_MS` | 28 / 14 days | |
 | calibration grade | q ≥ 0.7, beats ≥ 15, \|hrSlope\| ≤ 0.5, \|ampTrend\| ≤ 0.35 | wear `calibrationGrade` |
