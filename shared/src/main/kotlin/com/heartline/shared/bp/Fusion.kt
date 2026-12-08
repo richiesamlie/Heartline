@@ -104,7 +104,7 @@ object BpFusion {
             active.map { it.systolic },
             active.map { it.noiseSys },
             active.map { it.scaleSys },
-            COMMON_SD,
+            commonSys(active),
             activeCh
         )
         val (dia, sdDia, _) = combine(
@@ -133,6 +133,16 @@ object BpFusion {
      * below this (algorithm 6.3; a real reading showed ±3 and missed the cuff by 4).
      */
     const val COMMON_SD = 5.0
+
+    /**
+     * The systolic's floor: [COMMON_SD] plus the calibration's own systolic misfit ("residual"),
+     * matching [commonDia] so combining correlated channels anchored to the same cuff never drops
+     * the ± below the calibration's observed systolic error.
+     */
+    internal fun commonSys(channels: List<ChannelEstimate>): Double {
+        val misfit = channels.mapNotNull { it.parts["residual"] }.maxOrNull() ?: 0.0
+        return sqrt(COMMON_SD.pow(2) + misfit.pow(2))
+    }
 
     /**
      * The diastolic's floor: [COMMON_SD]'s share plus the calibration's own diastolic misfit (the

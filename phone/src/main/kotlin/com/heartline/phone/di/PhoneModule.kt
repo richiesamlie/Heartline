@@ -110,7 +110,16 @@ val phoneModule = module {
             }
         }
     }
-    single { EcgSecondOpinion.fromAssets(androidContext(), idleScope = get(APP_SCOPE)) }
+    single {
+        EcgSecondOpinion.fromAssets(
+            androidContext(),
+            idleScope = get(APP_SCOPE),
+            isPacemaker = {
+                get<SettingsRepository>().monitor.first().health.device ||
+                    get<BpRepository>().calibration.first()?.profile?.pacemaker == true
+            },
+        )
+    }
     single { SettingsRepository(androidContext()) }
     single { UpdateRepository(androidContext(), BuildConfig.VERSION_NAME) }
     single { ReleaseSource("Heartline/${BuildConfig.VERSION_NAME} (Android)") }

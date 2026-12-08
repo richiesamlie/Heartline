@@ -21,6 +21,7 @@ import torch.nn.functional as F
 
 from datasets import is_inside_git_repo
 from export_sleep_onnx import export_staging_onnx
+from features import augment_watch4_epochs
 from metrics import assign_subject_folds, bland_altman, ebe_metrics, evaluate_release_gate, macro_sleep_summary
 from staging_model import (
     BINARY_FLAG_FEATURES,
@@ -57,7 +58,9 @@ def _load_overnight_data(work_dir: Path) -> tuple[dict[str, np.ndarray], np.ndar
 
 
 def _fit_scaler(seqs: list[dict]) -> tuple[np.ndarray, np.ndarray]:
-    X_cat = np.concatenate([s["X"] for s in seqs], axis=0).astype(np.float64)
+    parts = [s["X"] for s in seqs]
+    parts.extend(s["X_aug"][0] for s in seqs if "X_aug" in s and s["X_aug"])
+    X_cat = np.concatenate(parts, axis=0).astype(np.float64)
     mean = np.mean(X_cat, axis=0)
     std = np.std(X_cat, axis=0)
     scale = np.where(std > 1e-6, std, 1.0)
@@ -92,12 +95,14 @@ def _predict_seqs_logits(
     mean: np.ndarray,
     scale: np.ndarray,
     device: torch.device,
+    aug_idx: int | None = None,
 ) -> list[np.ndarray]:
     net.eval()
     logits_out: list[np.ndarray] = []
     with torch.no_grad():
         for s in seqs:
-            x_t = torch.from_numpy(_scale_seq(s["X"], mean, scale)).unsqueeze(0).to(device)
+            x_np = s["X_aug"][aug_idx] if (aug_idx is not None and "X_aug" in s and s["X_aug"]) else s["X"]
+            x_t = torch.from_numpy(_scale_seq(x_np, mean, scale)).unsqueeze(0).to(device)
             with torch.amp.autocast("cuda", enabled=device.type == "cuda"):
                 lg = net(x_t)
             logits_out.append(lg.squeeze(0).float().cpu().numpy().astype(np.float64))
@@ -139,6 +144,7 @@ def _stage_val_batches(
     in_features: int,
     device: torch.device,
     val_batch_size: int = 16,
+    aug_idx: int | None = None,
 ) -> tuple[list[tuple[torch.Tensor, torch.Tensor, list[int], np.ndarray]], np.ndarray]:
     """Pre-stages length-sorted validation batches on [device] for fast batched early stopping."""
     sorted_vals = sorted(val_seqs, key=lambda s: s["X"].shape[0])
@@ -152,7 +158,8 @@ def _stage_val_batches(
         vm = torch.zeros((len(chunk), t_max, 1), dtype=torch.float32)
         for bi, s in enumerate(chunk):
             t_i = lens[bi]
-            xv[bi, :t_i] = torch.from_numpy(_scale_seq(s["X"], mean, scale))
+            x_np = s["X_aug"][aug_idx] if (aug_idx is not None and "X_aug" in s and s["X_aug"]) else s["X"]
+            xv[bi, :t_i] = torch.from_numpy(_scale_seq(x_np, mean, scale))
             vm[bi, :t_i, 0] = 1.0
             y_parts.append(s["stage4"])
         chunk_y = np.concatenate([s["stage4"] for s in chunk])
@@ -193,6 +200,7 @@ def _train_one_seq_model(
     raw_tr = [
         (
             s["X"].astype(np.float32, copy=False),
+            [xa.astype(np.float32, copy=False) for xa in s.get("X_aug", ())],
             np.where(s["stage4"] >= 0, s["stage4"], -100).astype(np.int64),
             float(subj_w_map[s["subject_id"]]),
         )
@@ -224,6 +232,10 @@ def _train_one_seq_model(
     best_state = {k: v.detach().cpu().clone() for k, v in net.state_dict().items()}
 
     val_batches, y_val_valid = _stage_val_batches(val_seqs, mean, scale, in_features, device)
+    has_val_aug = all("X_aug" in s and s["X_aug"] for s in val_seqs)
+    val_batches_w4, _ = (
+        _stage_val_batches(val_seqs, mean, scale, in_features, device, aug_idx=0) if has_val_aug else (None, None)
+    )
 
     for ep in range(epochs):
         net.train()
@@ -234,7 +246,15 @@ def _train_one_seq_model(
         rng.shuffle(batches)
 
         for idxs in batches:
-            aug_items = [_augment_raw_seq(raw_tr[i][0], raw_tr[i][1], hr_col_idx, rng) + (raw_tr[i][2],) for i in idxs]
+            aug_items = []
+            for i in idxs:
+                x_dense, x_aug_list, y_seq, sw_val = raw_tr[i]
+                if x_aug_list and rng.random() < 0.5:
+                    x_choice = x_aug_list[int(rng.integers(0, len(x_aug_list)))]
+                else:
+                    x_choice = x_dense
+                x_a, y_a = _augment_raw_seq(x_choice, y_seq, hr_col_idx, rng)
+                aug_items.append((x_a, y_a, sw_val))
             t_max = max(x_a.shape[0] for x_a, _, _ in aug_items)
             bsz = len(aug_items)
 
@@ -318,8 +338,21 @@ def _train_one_seq_model(
                     pred_chunks.append(chunk_preds[v_chunk_mask])
             val_pred_valid = np.concatenate(pred_chunks)
             val_kappa, _ = _fast_4class_stats(y_val_valid, val_pred_valid)
-            if val_kappa > best_kappa:
-                best_kappa = val_kappa
+            if val_batches_w4 is not None:
+                pred_chunks_w4: list[np.ndarray] = []
+                with torch.no_grad():
+                    for xv, vm, lens, v_chunk_mask in val_batches_w4:
+                        with torch.amp.autocast("cuda", enabled=use_amp):
+                            lg = net(xv, valid_mask=vm)
+                        yp_batch = torch.argmax(lg, dim=-1).cpu().numpy()
+                        chunk_preds = np.concatenate([yp_batch[bi, :t_i] for bi, t_i in enumerate(lens)])
+                        pred_chunks_w4.append(chunk_preds[v_chunk_mask])
+                val_kappa_w4, _ = _fast_4class_stats(y_val_valid, np.concatenate(pred_chunks_w4))
+                sel_kappa = 0.5 * val_kappa + 0.5 * val_kappa_w4
+            else:
+                sel_kappa = val_kappa
+            if sel_kappa > best_kappa:
+                best_kappa = sel_kappa
                 best_state = {k: v.detach().cpu().clone() for k, v in net.state_dict().items()}
 
     net.load_state_dict(best_state)
@@ -475,13 +508,20 @@ def _fit_inner_ensemble_and_calibrate(
     n_folds = min(n_inner, int(np.unique(subjs).size))
     inner_folds = assign_subject_folds(subjs, cohorts, n_splits=n_folds, seed=seed)
 
+    has_tr_aug = all("X_aug" in s and s["X_aug"] for s in tr_seqs)
+    has_ev_aug = eval_seqs is not None and all("X_aug" in s and s["X_aug"] for s in eval_seqs)
+
     nets: list[SleepStageSeqNet] = []
     means: list[np.ndarray] = []
     scales: list[np.ndarray] = []
     val_kappas: list[float] = []
     inner_oof_logits: list[np.ndarray | None] = [None] * len(tr_seqs)
+    inner_oof_logits_w4: list[np.ndarray | None] | None = [None] * len(tr_seqs) if has_tr_aug else None
     eval_logits_sum: list[np.ndarray] | None = (
         [np.zeros((s["X"].shape[0], 4), dtype=np.float64) for s in eval_seqs] if eval_seqs is not None else None
+    )
+    eval_logits_w4_sum: list[np.ndarray] | None = (
+        [np.zeros((s["X"].shape[0], 4), dtype=np.float64) for s in eval_seqs] if (eval_seqs is not None and has_ev_aug) else None
     )
 
     for j in range(n_folds):
@@ -505,25 +545,45 @@ def _fit_inner_ensemble_and_calibrate(
         va_lgs = _predict_seqs_logits(net, va_sub, mean, scale, device)
         for i_seq, lg in zip(va_idx, va_lgs):
             inner_oof_logits[i_seq] = lg
+        if has_tr_aug and inner_oof_logits_w4 is not None:
+            va_lgs_w4 = _predict_seqs_logits(net, va_sub, mean, scale, device, aug_idx=0)
+            for i_seq, lg in zip(va_idx, va_lgs_w4):
+                inner_oof_logits_w4[i_seq] = lg
 
         if eval_seqs is not None and eval_logits_sum is not None:
             ev_lgs = _predict_seqs_logits(net, eval_seqs, mean, scale, device)
             for idx_e, lg in enumerate(ev_lgs):
                 eval_logits_sum[idx_e] += lg / float(n_folds)
+            if has_ev_aug and eval_logits_w4_sum is not None:
+                ev_lgs_w4 = _predict_seqs_logits(net, eval_seqs, mean, scale, device, aug_idx=0)
+                for idx_e, lg in enumerate(ev_lgs_w4):
+                    eval_logits_w4_sum[idx_e] += lg / float(n_folds)
 
     inner_oof_cat = np.concatenate(inner_oof_logits, axis=0)  # type: ignore[arg-type]
     y_tr_cat = np.concatenate([s["stage4"] for s in tr_seqs], axis=0)
-    temp, logit_bias = _fit_oof_calibration_and_bias(inner_oof_cat, y_tr_cat)
+    if has_tr_aug and inner_oof_logits_w4 is not None:
+        inner_oof_w4_cat = np.concatenate(inner_oof_logits_w4, axis=0)  # type: ignore[arg-type]
+        temp, logit_bias = _fit_oof_calibration_and_bias(
+            np.vstack([inner_oof_cat, inner_oof_w4_cat]),
+            np.concatenate([y_tr_cat, y_tr_cat]),
+        )
+    else:
+        temp, logit_bias = _fit_oof_calibration_and_bias(inner_oof_cat, y_tr_cat)
     inner_probs_list = [ML_UTILS.calibrated_proba(lg, temp, logit_bias) for lg in inner_oof_logits]  # type: ignore[arg-type]
 
     eval_probs_list: list[np.ndarray] | None = None
     eval_preds_list: list[np.ndarray] | None = None
     eval_viterbi_list: list[np.ndarray] | None = None
+    eval_probs_w4_list: list[np.ndarray] | None = None
+    eval_preds_w4_list: list[np.ndarray] | None = None
     viterbi_alpha = 0.0
     if eval_logits_sum is not None:
         eval_probs_list = [ML_UTILS.calibrated_proba(lg, temp, logit_bias) for lg in eval_logits_sum]
         eval_preds_list = [np.argmax(pr, axis=1).astype(np.int64) for pr in eval_probs_list]
         eval_viterbi_list, viterbi_alpha = _fit_and_apply_viterbi(tr_seqs, inner_probs_list, eval_probs_list)
+        if eval_logits_w4_sum is not None:
+            eval_probs_w4_list = [ML_UTILS.calibrated_proba(lg, temp, logit_bias) for lg in eval_logits_w4_sum]
+            eval_preds_w4_list = [np.argmax(pr, axis=1).astype(np.int64) for pr in eval_probs_w4_list]
 
     return {
         "nets": nets,
@@ -536,6 +596,8 @@ def _fit_inner_ensemble_and_calibrate(
         "eval_probs_list": eval_probs_list,
         "eval_preds_list": eval_preds_list,
         "eval_viterbi_list": eval_viterbi_list,
+        "eval_probs_w4_list": eval_probs_w4_list,
+        "eval_preds_w4_list": eval_preds_w4_list,
         "viterbi_alpha": viterbi_alpha,
     }
 
@@ -548,7 +610,7 @@ def _run_seq_5fold_cv(
     n_inner: int = 4,
     epochs: int = 45,
     seed: int = 42,
-) -> tuple[list[np.ndarray], list[np.ndarray], list[np.ndarray]]:
+) -> tuple[list[np.ndarray], list[np.ndarray], list[np.ndarray], list[np.ndarray], list[np.ndarray]]:
     subj_arr = np.array([s["subject_id"] for s in seqs])
     cohort_arr = np.array([s["cohort_id"] for s in seqs], dtype=int)
     folds = assign_subject_folds(subj_arr, cohort_arr, n_splits=n_splits, seed=seed)
@@ -556,6 +618,8 @@ def _run_seq_5fold_cv(
     oof_probs: list[np.ndarray | None] = [None] * len(seqs)
     oof_preds: list[np.ndarray | None] = [None] * len(seqs)
     oof_viterbi: list[np.ndarray | None] = [None] * len(seqs)
+    oof_probs_w4: list[np.ndarray | None] = [None] * len(seqs)
+    oof_preds_w4: list[np.ndarray | None] = [None] * len(seqs)
 
     for k in range(n_splits):
         outer_tr = [seqs[i] for i in range(len(seqs)) if folds[i] != k]
@@ -574,19 +638,23 @@ def _run_seq_5fold_cv(
         assert res["eval_probs_list"] is not None
         assert res["eval_preds_list"] is not None
         assert res["eval_viterbi_list"] is not None
-        for i_seq, pr, yp, yv in zip(
-            outer_te_idx, res["eval_probs_list"], res["eval_preds_list"], res["eval_viterbi_list"]
+        ev_pw4 = res["eval_probs_w4_list"] or res["eval_probs_list"]
+        ev_yw4 = res["eval_preds_w4_list"] or res["eval_preds_list"]
+        for i_seq, pr, yp, yv, prw, ypw in zip(
+            outer_te_idx, res["eval_probs_list"], res["eval_preds_list"], res["eval_viterbi_list"], ev_pw4, ev_yw4
         ):
             oof_probs[i_seq] = pr
             oof_preds[i_seq] = yp
             oof_viterbi[i_seq] = yv
+            oof_probs_w4[i_seq] = prw
+            oof_preds_w4[i_seq] = ypw
         print(
             f"  [Seq CV fold {k + 1}/{n_splits}] inner_val_kappa={res['mean_val_kappa']:.3f}, "
             f"temp={res['temperature']:.2f}, viterbi_alpha={res['viterbi_alpha']:.2f}, test_nights={len(outer_te)}",
             flush=True,
         )
 
-    return oof_probs, oof_preds, oof_viterbi  # type: ignore[return-value]
+    return oof_probs, oof_preds, oof_viterbi, oof_probs_w4, oof_preds_w4  # type: ignore[return-value]
 
 
 def _run_gbdt_4class_cv(seqs: list[dict], n_splits: int = 5, seed: int = 42) -> np.ndarray:
@@ -674,6 +742,13 @@ def main(argv: list[str] | None = None) -> int:
 
     data, cohorts = _load_overnight_data(work_dir)
     seqs, feat_names = build_staging_sequences(data, cohorts, hr_norm_mode="night", time_mode="both")
+    data_w4_a = augment_watch4_epochs(data, seed=301, include_hr=True)
+    data_w4_b = augment_watch4_epochs(data, seed=302, include_hr=True)
+    seqs_w4_a, _ = build_staging_sequences(data_w4_a, cohorts, hr_norm_mode="night", time_mode="both")
+    seqs_w4_b, _ = build_staging_sequences(data_w4_b, cohorts, hr_norm_mode="night", time_mode="both")
+    for idx_s, s in enumerate(seqs):
+        s["X_aug"] = [seqs_w4_a[idx_s]["X"], seqs_w4_b[idx_s]["X"]]
+
     y_all = np.concatenate([s["stage4"] for s in seqs])
     valid_all = y_all >= 0
     cohort_ep = np.concatenate([np.full(s["stage4"].size, s["cohort_id"], dtype=int) for s in seqs])
@@ -685,13 +760,18 @@ def main(argv: list[str] | None = None) -> int:
     gbdt_ebe = ebe_metrics(y_all[valid_all], gbdt_pred[valid_all], labels=[0, 1, 2, 3], wake_label=0)
 
     # 2. Primary full-night MS-TCN/BiGRU 4-member nested ensemble (Motion + HR/HRV + sleep-pos)
-    print(f"[staging] running 5-fold nested-4-ensemble TCN+BiGRU ({len(feat_names)} features)...", flush=True)
-    seq_probs_list, seq_preds_list, seq_vit_list = _run_seq_5fold_cv(seqs, feat_names=feat_names, device=device)
+    print(f"[staging] running 5-fold nested-4-ensemble TCN+BiGRU ({len(feat_names)} features, dense + Watch4-sparse)...", flush=True)
+    seq_probs_list, seq_preds_list, seq_vit_list, seq_probs_w4_list, seq_preds_w4_list = _run_seq_5fold_cv(
+        seqs, feat_names=feat_names, device=device
+    )
     seq_probs = np.concatenate(seq_probs_list, axis=0)
     seq_pred = np.concatenate(seq_preds_list, axis=0)
     seq_vit = np.concatenate(seq_vit_list, axis=0)
+    seq_probs_w4 = np.concatenate(seq_probs_w4_list, axis=0)
+    seq_pred_w4 = np.concatenate(seq_preds_w4_list, axis=0)
 
     seq_ebe = ebe_metrics(y_all[valid_all], seq_pred[valid_all], labels=[0, 1, 2, 3], wake_label=0)
+    seq_w4_ebe = ebe_metrics(y_all[valid_all], seq_pred_w4[valid_all], labels=[0, 1, 2, 3], wake_label=0)
     seq_vit_ebe = ebe_metrics(y_all[valid_all], seq_vit[valid_all], labels=[0, 1, 2, 3], wake_label=0)
     seq_sa_ebe = ebe_metrics(y_all[valid_all & (cohort_ep == 0)], seq_pred[valid_all & (cohort_ep == 0)], labels=[0, 1, 2, 3], wake_label=0)
     seq_bs_ebe = ebe_metrics(y_all[valid_all & (cohort_ep == 1)], seq_pred[valid_all & (cohort_ep == 1)], labels=[0, 1, 2, 3], wake_label=0)
@@ -701,6 +781,8 @@ def main(argv: list[str] | None = None) -> int:
     y_bin_all = (y_all > 0).astype(np.int8)
     p_sleep_seq = (1.0 - seq_probs[:, 0] >= 0.5).astype(np.int8)
     seq_bin_ebe = ebe_metrics(y_bin_all[valid_all], p_sleep_seq[valid_all], labels=[0, 1], wake_label=0)
+    p_sleep_w4 = (1.0 - seq_probs_w4[:, 0] >= 0.5).astype(np.int8)
+    seq_bin_w4_ebe = ebe_metrics(y_bin_all[valid_all], p_sleep_w4[valid_all], labels=[0, 1], wake_label=0)
     p_sleep_consistent = (seq_pred > 0).astype(np.int8)
     seq_bin_consistent_ebe = ebe_metrics(y_bin_all[valid_all], p_sleep_consistent[valid_all], labels=[0, 1], wake_label=0)
     seq_ba = _macro_staging_bland_altman(seqs, seq_preds_list)
@@ -708,7 +790,7 @@ def main(argv: list[str] | None = None) -> int:
     # 3. Causal prior-night HR + no-end-time ablation
     print("[staging] running causal prior-night HR + no-end-time ablation...", flush=True)
     seqs_causal, feat_names_causal = build_staging_sequences(data, cohorts, hr_norm_mode="causal_prior", time_mode="causal_only")
-    _, causal_preds_list, _ = _run_seq_5fold_cv(
+    _, causal_preds_list, _, _, _ = _run_seq_5fold_cv(
         seqs_causal, feat_names=feat_names_causal, device=device, n_inner=3, epochs=40
     )
     causal_pred = np.concatenate(causal_preds_list, axis=0)
@@ -813,7 +895,7 @@ def main(argv: list[str] | None = None) -> int:
             "",
             f"- **Device / Runtime:** `{dev_name}` ({elapsed:.1f} s)",
             f"- **Dataset & Features:** `Sleep-Accel` (31 subj / 31 nights) + `bidsleep-dataset` (47 subj / 253 nights) = **78 subjects, 284 nights** ({int(np.sum(valid_all)):,} 4-class 30 s epochs, {len(feat_names)} device-invariant features)",
-            f"- **ONNX Ensemble Artifact (`D:\\heartline-sleep-work\\models\\sleep_staging_tcn_bigru.onnx`):** `{onnx_info['onnx_size_mb']} MB` ({onnx_info['n_members']} members), CPU latency `{onnx_info['cpu_latency_900ep_ms']} ms` (900 epochs / 7.5h night), ORT max diff `{onnx_info['max_parity_diff']:.2e}`.",
+            f"- **ONNX Ensemble Artifact (`{onnx_path.name}`, bundled at `phone/src/main/assets/sleep/sleep_staging_tcn_bigru.onnx`):** `{onnx_info['onnx_size_mb']} MB` ({onnx_info['n_members']} members), CPU latency `{onnx_info['cpu_latency_900ep_ms']} ms` (900 epochs / 7.5h night), ORT max diff `{onnx_info['max_parity_diff']:.2e}`.",
             "",
             "## 1. 4-Class & Binary Sleep/Wake EBE Performance",
             "",
@@ -821,6 +903,7 @@ def main(argv: list[str] | None = None) -> int:
             "|---|---:|---:|---:|---:|---:|",
             f"| **4-Class Per-Epoch GBDT Baseline** (pooled OOF, 78 subj) | {gbdt_ebe['accuracy']:.1%} | {gbdt_ebe['kappa']:.3f} | {gbdt_ebe['macro_f1']:.3f} | — | — |",
             f"| **MS-TCN+BiGRU Ensemble Raw ONNX (4-class OOF, 78 subj)** | **{seq_ebe['accuracy']:.1%}** | **{seq_ebe['kappa']:.3f}** | **{seq_ebe['macro_f1']:.3f}** | — | — |",
+            f"| **MS-TCN+BiGRU Ensemble ONNX (Watch4-sparse ~60% dropout, 78 subj)** | {seq_w4_ebe['accuracy']:.1%} | {seq_w4_ebe['kappa']:.3f} | {seq_w4_ebe['macro_f1']:.3f} | {seq_bin_w4_ebe['wake_specificity']:.1%} | {seq_bin_w4_ebe['sleep_sensitivity']:.1%} |",
             f"| — `Sleep-Accel` subset (31 subj, PSG) | {seq_sa_ebe['accuracy']:.1%} | {seq_sa_ebe['kappa']:.3f} | {seq_sa_ebe['macro_f1']:.3f} | — | — |",
             f"| — `bidsleep` subset (47 subj / 253 nights, EEG) | {seq_bs_ebe['accuracy']:.1%} | {seq_bs_ebe['kappa']:.3f} | {seq_bs_ebe['macro_f1']:.3f} | — | — |",
             f"| **MS-TCN+BiGRU + Inner-OOF Viterbi Ablation** (4-class OOF) | {seq_vit_ebe['accuracy']:.1%} | {seq_vit_ebe['kappa']:.3f} | {seq_vit_ebe['macro_f1']:.3f} | — | — |",

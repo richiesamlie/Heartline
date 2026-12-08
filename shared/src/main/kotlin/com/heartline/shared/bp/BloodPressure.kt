@@ -188,10 +188,56 @@ data class BpCalibration(
     /** Pulse rate the calibration was taken at (seated base rounds), bpm. */
     fun referenceHeartRate(): Double = (points.filter { !it.standing }.ifEmpty { points }).map { it.features.heartRateBpm }.average()
 
-    /** Median perfusion index of the seated base rounds, or 0 when none has one. */
-    fun referencePerfusionIndex(): Double {
-        val values = points.filter { !it.standing }.map { it.features.perfusionIndex }.filter { it > 0 }.sorted()
-        return if (values.isEmpty()) 0.0 else values[values.size / 2]
+    /**
+     * Median perfusion index of the seated base rounds for [channel], or 0 when fewer than half of
+     * seated rounds have a physiologically plausible PI (`0 < PI <= 5 %`). Strictly single-channel
+     * so AC-coupled green readings never poison IR or vice versa.
+     */
+    fun referencePerfusionIndex(channel: BpChannel = BpChannel.PWA_GREEN): Double {
+        val seated = points.filter { !it.standing }
+        if (seated.isEmpty()) return 0.0
+        val minValid = (seated.size + 1) / 2
+        val values = seated.mapNotNull { p ->
+            when (channel) {
+                BpChannel.PWA_GREEN -> p.features.perfusionIndex
+                BpChannel.PWA_IR -> p.irFeatures?.perfusionIndex
+                else -> null
+            }
+        }.filter { it.isFinite() && it > 0.0 && it <= PpgFeatures.MAX_VALID_PI }.sorted()
+        return if (values.size < minValid) 0.0 else values[values.size / 2]
+    }
+
+    /**
+     * Same-channel perfusion-index ratio against calibration: uses green when green has both a
+     * valid calibration reference and measurement PI, otherwise falls back to IR (never mixing
+     * green and IR in one ratio).
+     */
+    fun perfusionRatio(green: PpgFeatureVector, ir: PpgFeatureVector? = null): Double? {
+        val refGreen = referencePerfusionIndex(BpChannel.PWA_GREEN)
+        val gPi = green.perfusionIndex
+        if (refGreen > 0.0 && gPi.isFinite() && gPi > 0.0 && gPi <= PpgFeatures.MAX_VALID_PI) {
+            return gPi / refGreen
+        }
+        val irPi = ir?.perfusionIndex ?: return null
+        val refIr = referencePerfusionIndex(BpChannel.PWA_IR)
+        return if (refIr > 0.0 && irPi.isFinite() && irPi > 0.0 && irPi <= PpgFeatures.MAX_VALID_PI) {
+            irPi / refIr
+        } else {
+            null
+        }
+    }
+
+    /**
+     * True when either wrist PPG channel shows a valid same-channel perfusion-index shift outside
+     * [range] against its own calibration reference (without ever mixing channels).
+     */
+    fun isVasomotor(green: PpgFeatureVector?, ir: PpgFeatureVector?, range: ClosedFloatingPointRange<Double>): Boolean =
+        channelOutOfRange(BpChannel.PWA_GREEN, green, range) || channelOutOfRange(BpChannel.PWA_IR, ir, range)
+
+    private fun channelOutOfRange(channel: BpChannel, features: PpgFeatureVector?, range: ClosedFloatingPointRange<Double>): Boolean {
+        val ref = referencePerfusionIndex(channel)
+        val pi = features?.perfusionIndex ?: return false
+        return ref > 0.0 && pi.isFinite() && pi > 0.0 && pi <= PpgFeatures.MAX_VALID_PI && (pi / ref) !in range
     }
 
     /** Median skin conductance of the seated rounds, or 0 when none measured it. */
@@ -444,7 +490,8 @@ object BpEstimator {
         state: StateAssessment? = null,
         hydrostaticMmHg: Double = 0.0,
         inputFs: Int = BpCalibration.PPG_FS,
-        tuning: BpTuning = BpTuning.DEFAULT
+        tuning: BpTuning = BpTuning.DEFAULT,
+        peerFeatures: PpgFeatureVector? = null
     ): BpOutcome {
         if (calibration == null || !calibration.isValid(nowMs)) return BpOutcome.NeedsCalibration
         val aligned = calibration.aligned()
@@ -452,7 +499,9 @@ object BpEstimator {
         val select = shapeSelector(aligned, channel, inputFs)
         if (aligned.timedPoints().count { select(it.first) != null } < BpCalibration.REQUIRED_POINTS) return BpOutcome.NeedsCalibration
         val profile = aligned.profile
-        val assessed = state ?: HemodynamicStateClassifier.assess(features, aligned, context)
+        val greenForPi = if (channel == BpChannel.PWA_IR) peerFeatures else features
+        val irForPi = if (channel == BpChannel.PWA_IR) features else peerFeatures
+        val assessed = state ?: HemodynamicStateClassifier.assess(features, aligned, context, irForPi)
         val irregular = assessed.state == HemodynamicState.IRREGULAR || profile.atrialFibrillation || context.recentEcg == RecentRhythm.AF
         val minQuality = if (irregular) MIN_QUALITY_IRREGULAR else MIN_QUALITY
         val minBeats = if (irregular) MIN_BEATS_IRREGULAR else MIN_BEATS
@@ -493,12 +542,16 @@ object BpEstimator {
         }
         val hrDominated = abs(hrSys) >= HR_DOMINANT_MMHG && abs(hrSys) > abs(shapeSys)
         val days = (nowMs - model.latestPointMs).coerceAtLeast(0) / BpCalibration.DAY_MS.toDouble()
-        // Parameter uncertainty from the posterior covariance A^-1 on robust core features, with
-        // the bounded HR displacement matching the tanh term above.
+        // Parameter uncertainty from the posterior covariance A^-1 across active features (jumped
+        // noisy features already have delta == 0), using continuous tanh(u)/u scaling at w_HR == 0.
         val effDelta = DoubleArray(delta.size) { j ->
             when {
-                !model.active[j] || j !in coreFeatures -> 0.0
-                j == HR -> if (abs(model.sysWeights[HR]) > 1e-9) hrSys / model.sysWeights[HR] else 0.0
+                !model.active[j] -> 0.0
+                j == HR -> {
+                    val u = model.sysWeights[HR] * delta[HR] * rateWeight / HR_CAP_SYS
+                    val gain = if (abs(u) > 1e-9) tanh(u) / u else 1.0
+                    delta[HR] * rateWeight * gain
+                }
                 else -> delta[j] * trust
             }
         }
@@ -510,8 +563,7 @@ object BpEstimator {
             }
         }
         val extrapolation = sqrt(paramVar.coerceAtLeast(0.0))
-        val refPi = aligned.referencePerfusionIndex()
-        val vasomotor = refPi > 0 && features.perfusionIndex > 0 && features.perfusionIndex / refPi !in PERFUSION_RANGE
+        val vasomotor = aligned.isVasomotor(greenForPi, irForPi, PERFUSION_RANGE)
         val refTemp = aligned.referenceSkinTemp()
         val cold = refTemp != null && context.skinTempC != null && refTemp - context.skinTempC > COLD_SKIN_DELTA
         val doubt = listOf(
@@ -526,11 +578,15 @@ object BpEstimator {
             BASE_SD * BASE_SD + model.residualSys * model.residualSys + (DRIFT_SD_PER_DAY * days).let { it * it } +
                 extrapolation * extrapolation + doubt.sumOf { it * it }
         )
-        // The diastolic's own ±: its own misfit on the cuff readings, not a share of the systolic's
-        // (real cuff checks missed the diastolic by ±10 while it showed ±4).
+        // The diastolic's own ±: its own misfit on the cuff readings, plus coupled diaRatio posterior variance.
+        val diaRatioSd = if (tuning.diastolic == BpTuning.Diastolic.COUPLED) {
+            sqrt(model.diaRatioVar.coerceAtLeast(0.0)) * abs(dSys)
+        } else {
+            0.0
+        }
         val sdDia = sqrt(
             BASE_SD_DIA * BASE_SD_DIA + model.residualDia * model.residualDia + (DRIFT_SD_PER_DAY * days).let { it * it } +
-                (extrapolation * 0.7).let { it * it } + doubt.sumOf { (it * 0.7) * (it * 0.7) }
+                (extrapolation * 0.7).let { it * it } + diaRatioSd * diaRatioSd + doubt.sumOf { (it * 0.7) * (it * 0.7) }
         )
         val hydro = if (hydrostaticMmHg.isFinite()) hydrostaticMmHg else 0.0
         val rawSys = model.refSys + dSys - hydro
@@ -655,7 +711,8 @@ object BpEstimator {
         val active: BooleanArray,
         val latestPointMs: Long,
         val minSys: Double,
-        val maxSys: Double
+        val maxSys: Double,
+        val diaRatioVar: Double = 0.0
     )
 
     private class Posterior(val weights: DoubleArray, val covariance: Array<DoubleArray>)
@@ -781,7 +838,8 @@ object BpEstimator {
             active,
             timed.maxOf { it.second },
             points.minOf { it.cuffSystolic }.toDouble(),
-            points.maxOf { it.cuffSystolic }.toDouble()
+            points.maxOf { it.cuffSystolic }.toDouble(),
+            1.0 / ratioPrecision
         )
     }
 

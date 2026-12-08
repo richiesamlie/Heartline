@@ -1,85 +1,84 @@
 -- sinus beneath early beats: threshold trade-off (share of all clean recordings of each kind)
-  0.30: early beats 74%  AFib 2.5%  flutter/SVT/VT 25.8%  other 45.5%
-  0.50: early beats 73%  AFib 2.0%  flutter/SVT/VT 24.7%  other 42.0%
-  0.70: early beats 70%  AFib 1.4%  flutter/SVT/VT 21.0%  other 34.4%
-  0.80: early beats 67%  AFib 0.8%  flutter/SVT/VT 19.4%  other 27.0%
-  0.90: early beats 58%  AFib 0.5%  flutter/SVT/VT 12.4%  other 21.0%
+  0.30: early beats 73%  AFib 2.2%  flutter/SVT/VT 26.3%  other 45.5%
+  0.50: early beats 72%  AFib 1.8%  flutter/SVT/VT 24.7%  other 42.0%
+  0.70: early beats 69%  AFib 1.4%  flutter/SVT/VT 21.0%  other 34.4%
+  0.80: early beats 66%  AFib 0.8%  flutter/SVT/VT 19.4%  other 27.0%
+  0.90: early beats 57%  AFib 0.5%  flutter/SVT/VT 12.4%  other 21.0%
   0.95: early beats 45%  AFib 0.3%  flutter/SVT/VT 8.6%  other 13.4%
--- cross-validated (nested) thresholds {'af': 0.3, 'noisy': 0.05, 'normal': 0.5, 'sinus_beneath': 0.94}
-  afdb      A    n=479   SINUS+X=0% AF=92% HIGH=4% INC=3% POOR=1%  [kinds V:1]
-  afdb      FL   n=74    SINUS=5% SINUS+X=1% AF=26% HIGH=55% INC=12%  [kinds V:1]
-  afdb      N    n=525   SINUS=55% SINUS+X=20% FREQ=4% AF=2% INC=18% POOR=1%  [kinds S:90 V:31 VS:5]
-  afdb      O    n=6     SINUS=17% FREQ=17% INC=67%  [kinds V:1]
-  cinc2017  A    n=674   SINUS=2% SINUS+X=1% FREQ=0% AF=79% HIGH=5% LOW=0% INC=8% POOR=4%  [kinds S:2 V:4]
-  cinc2017  N    n=4768  SINUS=78% SINUS+X=13% FREQ=1% AF=0% HIGH=0% LOW=0% INC=4% POOR=4%  [kinds S:86 V:543 VS:33]
-  cinc2017  O    n=2302  SINUS=18% SINUS+X=19% FREQ=9% AF=5% HIGH=4% LOW=4% INC=33% POOR=8%  [kinds S:245 V:329 VS:79]
-  cinc2017  ~    n=168   SINUS=4% SINUS+X=3% FREQ=1% AF=4% INC=9% POOR=79%  [kinds V:6 VS:1]
-  cpsc2021  A    n=1565  SINUS=1% SINUS+X=0% FREQ=0% AF=88% HIGH=1% LOW=0% INC=1% POOR=8%  [kinds S:2]
+-- cross-validated (nested) thresholds {'af': 0.27, 'noisy': 0.05, 'normal': 0.5, 'sinus_beneath': 0.94}
+  afdb      A    n=479   SINUS+X=0% AF=91% HIGH=4% INC=4% POOR=1%  [kinds V:1]
+  afdb      FL   n=74    SINUS=5% SINUS+X=1% AF=18% HIGH=62% INC=14%  [kinds V:1]
+  afdb      N    n=525   SINUS=56% SINUS+X=20% FREQ=4% AF=2% INC=17% POOR=1%  [kinds S:89 V:32 VS:5]
+  afdb      O    n=6     FREQ=17% INC=83%  [kinds V:1]
+  cinc2017  A    n=674   SINUS=3% SINUS+X=1% FREQ=0% AF=78% HIGH=5% LOW=0% INC=9% POOR=4%  [kinds S:2 V:4]
+  cinc2017  N    n=4768  SINUS=78% SINUS+X=13% FREQ=1% AF=0% HIGH=0% LOW=0% INC=4% POOR=4%  [kinds S:85 V:536 VS:32]
+  cinc2017  O    n=2302  SINUS=17% SINUS+X=19% FREQ=9% AF=5% HIGH=4% LOW=4% INC=33% POOR=8%  [kinds S:247 V:330 VS:78]
+  cinc2017  ~    n=168   SINUS=4% SINUS+X=3% FREQ=1% AF=5% INC=8% POOR=79%  [kinds V:6 VS:1]
+  cpsc2021  A    n=1565  SINUS=1% SINUS+X=0% FREQ=0% AF=87% HIGH=1% LOW=0% INC=1% POOR=8%  [kinds S:3]
   cpsc2021  FL   n=16    AF=88% HIGH=12%
-  cpsc2021  N    n=2000  SINUS=73% SINUS+X=4% FREQ=0% AF=1% HIGH=0% LOW=3% INC=8% POOR=10%  [kinds S:31 V:46 VS:3]
-  cpsc2021  S    n=1357  SINUS=10% SINUS+X=33% FREQ=12% AF=4% HIGH=1% LOW=2% INC=30% POOR=8%  [kinds S:494 V:53 VS:65]
-  cpsc2021  V    n=642   SINUS=8% SINUS+X=32% FREQ=17% AF=2% HIGH=0% LOW=4% INC=29% POOR=7%  [kinds S:13 V:290 VS:13]
-  cpsc2021  VS   n=357   SINUS=3% SINUS+X=19% FREQ=21% AF=6% HIGH=2% LOW=2% INC=38% POOR=9%  [kinds S:29 V:56 VS:58]
+  cpsc2021  N    n=2000  SINUS=73% SINUS+X=3% FREQ=0% AF=1% HIGH=0% LOW=3% INC=8% POOR=10%  [kinds S:30 V:45 VS:3]
+  cpsc2021  S    n=1357  SINUS=10% SINUS+X=33% FREQ=12% AF=4% HIGH=1% LOW=2% INC=30% POOR=8%  [kinds S:496 V:50 VS:65]
+  cpsc2021  V    n=642   SINUS=7% SINUS+X=32% FREQ=18% AF=2% HIGH=1% LOW=4% INC=30% POOR=7%  [kinds S:13 V:291 VS:13]
+  cpsc2021  VS   n=357   SINUS=3% SINUS+X=19% FREQ=21% AF=6% HIGH=2% LOW=2% INC=40% POOR=9%  [kinds S:28 V:56 VS:57]
   incart    A    n=20    SINUS=5% AF=45% INC=50%
-  incart    N    n=441   SINUS=65% SINUS+X=2% AF=2% HIGH=4% LOW=5% INC=8% POOR=14%  [kinds V:8]
+  incart    N    n=441   SINUS=65% SINUS+X=2% AF=1% HIGH=4% LOW=5% INC=9% POOR=14%  [kinds S:1 V:9]
   incart    O    n=40    SINUS=30% SINUS+X=45% FREQ=15% AF=5% INC=5%  [kinds S:5 V:18 VS:1]
   incart    S    n=115   SINUS=6% SINUS+X=37% FREQ=11% HIGH=1% LOW=7% INC=27% POOR=11%  [kinds S:53 V:1 VS:1]
-  incart    V    n=539   SINUS=8% SINUS+X=22% FREQ=25% AF=2% HIGH=6% LOW=1% INC=22% POOR=15%  [kinds S:4 V:232 VS:13]
+  incart    V    n=539   SINUS=8% SINUS+X=21% FREQ=25% AF=1% HIGH=6% LOW=1% INC=23% POOR=14%  [kinds S:4 V:231 VS:13]
   incart    VS   n=74    SINUS=3% SINUS+X=31% FREQ=16% HIGH=3% LOW=4% INC=36% POOR=7%  [kinds S:4 V:12 VS:19]
-  ltafdb    A    n=618   SINUS=1% SINUS+X=0% AF=85% HIGH=6% LOW=0% INC=3% POOR=5%  [kinds V:2]
+  ltafdb    A    n=618   SINUS=1% SINUS+X=0% AF=85% HIGH=6% LOW=0% INC=4% POOR=5%  [kinds V:2]
   ltafdb    N    n=551   SINUS=57% SINUS+X=1% AF=1% HIGH=0% INC=4% POOR=37%  [kinds S:2 V:3]
-  ltafdb    O    n=325   SINUS=21% SINUS+X=7% FREQ=4% AF=4% HIGH=0% LOW=10% INC=47% POOR=7%  [kinds S:18 V:12 VS:5]
-  ltafdb    S    n=386   SINUS=20% SINUS+X=33% FREQ=6% AF=2% LOW=0% INC=35% POOR=4%  [kinds S:148 V:3]
-  ltafdb    SB   n=92    SINUS=1% AF=3% LOW=73% POOR=23%
-  ltafdb    SVT  n=22    SINUS=23% SINUS+X=5% AF=9% HIGH=32% INC=32%  [kinds V:1]
-  ltafdb    V    n=259   SINUS=19% SINUS+X=37% FREQ=7% AF=3% INC=29% POOR=5%  [kinds S:15 V:94 VS:5]
-  ltafdb    VS   n=243   SINUS=1% SINUS+X=17% FREQ=22% AF=2% HIGH=0% LOW=3% INC=51% POOR=3%  [kinds S:34 V:19 VS:42]
+  ltafdb    O    n=325   SINUS=18% SINUS+X=7% FREQ=4% AF=5% HIGH=0% LOW=10% INC=48% POOR=7%  [kinds S:18 V:12 VS:5]
+  ltafdb    S    n=398   SINUS=17% SINUS+X=33% FREQ=6% AF=2% LOW=2% INC=36% POOR=5%  [kinds S:148 V:4]
+  ltafdb    SB   n=72    SINUS=1% LOW=74% POOR=25%
+  ltafdb    SVT  n=22    SINUS=23% SINUS+X=5% AF=14% HIGH=32% INC=27%  [kinds V:1]
+  ltafdb    V    n=265   SINUS=16% SINUS+X=35% FREQ=7% AF=3% LOW=2% INC=31% POOR=5%  [kinds S:15 V:93 VS:5]
+  ltafdb    VS   n=245   SINUS=1% SINUS+X=17% FREQ=22% AF=3% HIGH=0% LOW=3% INC=50% POOR=3%  [kinds S:34 V:19 VS:42]
   ltafdb    VT   n=22    SINUS=5% SINUS+X=9% FREQ=9% AF=5% HIGH=5% INC=64% POOR=5%  [kinds S:1 VS:3]
-  mitdb     A    n=205   AF=94% INC=5% POOR=0%
-  mitdb     FL   n=13    AF=85% HIGH=8% POOR=8%
-  mitdb     N    n=1195  SINUS=88% SINUS+X=1% FREQ=0% AF=1% LOW=3% INC=5% POOR=2%  [kinds S:3 V:6 VS:1]
-  mitdb     O    n=105   SINUS=50% SINUS+X=6% FREQ=2% AF=1% HIGH=4% LOW=3% INC=14% POOR=20%  [kinds S:4 V:4]
-  mitdb     S    n=170   SINUS=10% SINUS+X=56% FREQ=2% AF=2% LOW=1% INC=26% POOR=2%  [kinds S:97 V:1 VS:2]
-  mitdb     SB   n=59    AF=69% INC=31%
+  mitdb     A    n=205   AF=97% INC=3% POOR=0%
+  mitdb     FL   n=13    AF=92% HIGH=8%
+  mitdb     N    n=1195  SINUS=87% SINUS+X=1% FREQ=0% AF=1% LOW=3% INC=6% POOR=2%  [kinds S:3 V:6 VS:1]
+  mitdb     O    n=105   SINUS=50% SINUS+X=6% FREQ=1% AF=2% HIGH=4% LOW=3% INC=14% POOR=20%  [kinds S:4 V:3]
+  mitdb     S    n=229   SINUS=8% SINUS+X=42% FREQ=2% AF=8% LOW=0% INC=38% POOR=2%  [kinds S:97 V:1 VS:2]
   mitdb     SVT  n=2     INC=100%
-  mitdb     V    n=641   SINUS=4% SINUS+X=23% FREQ=23% AF=1% LOW=1% INC=47% POOR=1%  [kinds S:2 V:275 VS:18]
-  mitdb     VS   n=108   SINUS=3% SINUS+X=15% FREQ=8% AF=5% LOW=6% INC=63%  [kinds S:5 V:12 VS:8]
-  mitdb     VT   n=45    SINUS+X=9% FREQ=13% AF=13% INC=47% POOR=18%  [kinds V:8 VS:2]
-  svdb      N    n=525   SINUS=80% SINUS+X=4% FREQ=1% AF=2% HIGH=3% LOW=3% INC=7% POOR=0%  [kinds S:15 V:7 VS:2]
-  svdb      S    n=436   SINUS=9% SINUS+X=36% FREQ=6% AF=5% HIGH=3% LOW=0% INC=37% POOR=3%  [kinds S:174 V:3 VS:7]
+  mitdb     V    n=641   SINUS=4% SINUS+X=23% FREQ=23% AF=1% LOW=1% INC=47% POOR=1%  [kinds S:2 V:274 VS:18]
+  mitdb     VS   n=108   SINUS=2% SINUS+X=15% FREQ=8% AF=2% LOW=6% INC=67%  [kinds S:5 V:12 VS:8]
+  mitdb     VT   n=45    SINUS+X=9% FREQ=13% AF=9% INC=51% POOR=18%  [kinds V:8 VS:2]
+  svdb      N    n=525   SINUS=81% SINUS+X=4% FREQ=1% AF=2% HIGH=3% LOW=3% INC=7% POOR=0%  [kinds S:14 V:7 VS:2]
+  svdb      S    n=436   SINUS=9% SINUS+X=36% FREQ=6% AF=5% HIGH=3% LOW=0% INC=37% POOR=3%  [kinds S:175 V:3 VS:7]
   svdb      V    n=449   SINUS=9% SINUS+X=32% FREQ=17% AF=9% HIGH=1% LOW=3% INC=29%  [kinds S:21 V:190 VS:9]
-  svdb      VS   n=388   SINUS=1% SINUS+X=21% FREQ=19% AF=12% HIGH=1% INC=45% POOR=1%  [kinds S:26 V:35 VS:94]
+  svdb      VS   n=388   SINUS=1% SINUS+X=21% FREQ=19% AF=11% HIGH=2% INC=45% POOR=1%  [kinds S:26 V:35 VS:94]
 -- summary
-  AF found (A → AF):                        87% of 3561
-  normal → AF (short / Holter):             1% of 5963 / 2% of 4042
+  AF found (A → AF):                        86% of 3561
+  normal → AF (short / Holter):             1% of 5963 / 1% of 4042
   normal → sinus, no extra beats (short / Holter): 80% of 5963 / 69% of 4042
   normal → sinus rhythm at all (short / Holter):   91% of 5963 / 75% of 4042
   normal (annotated) → extra beats reported: 3% of 4712
-  early beats reported (V,S,VS → sinus + extra beats): 45% of 6164
-  ventricular early beats named V (V → kind with V):   45% of 2530
-  supraventricular named S (S → kind S only):          39% of 2464
-  early beats → inconclusive:               34% of 6164
-  early beats → AF:                         4% of 6164
-  flutter → AF alert (FL → AF):             43% of 103  → sinus + extra beats: 1% of 103
-  sinus bradycardia → low rate (SB → LOW):  44% of 151
+  early beats reported (V,S,VS → sinus + extra beats): 44% of 6243
+  ventricular early beats named V (V → kind with V):   45% of 2536
+  supraventricular named S (S → kind S only):          38% of 2535
+  early beats → inconclusive:               35% of 6243
+  early beats → AF:                         4% of 6243
+  flutter → AF alert (FL → AF):             38% of 103  → sinus + extra beats: 1% of 103
+  sinus bradycardia → low rate (SB → LOW):  74% of 72
   other rhythms → AF:                       5% of 2778
-  inconclusive overall (N,A,O,V,S,VS):      17% of 22508
--- never trained on (NSTDB noise; partial AFib/flutter; paced) thresholds {'af': 0.3, 'noisy': 0.05, 'normal': 0.5, 'sinus_beneath': 0.94}
-  afdb      X    n=264   SINUS=6% SINUS+X=4% FREQ=1% AF=38% HIGH=2% INC=47% POOR=2%  [kinds S:7 V:5 VS:1]
+  inconclusive overall (N,A,O,V,S,VS):      17% of 22587
+-- never trained on (NSTDB noise; partial AFib/flutter; paced) thresholds {'af': 0.27, 'noisy': 0.05, 'normal': 0.5, 'sinus_beneath': 0.94}
+  afdb      X    n=264   SINUS=5% SINUS+X=5% FREQ=1% AF=39% HIGH=2% INC=45% POOR=3%  [kinds S:8 V:5 VS:1]
   afdb      XF   n=5     HIGH=60% INC=40%
-  cpsc2021  X    n=427   SINUS=7% SINUS+X=7% FREQ=4% AF=32% HIGH=3% LOW=2% INC=41% POOR=4%  [kinds S:34 V:7 VS:6]
-  cpsc2021  XF   n=62    SINUS=5% SINUS+X=11% FREQ=6% AF=11% HIGH=13% INC=53%  [kinds S:11]
+  cpsc2021  X    n=427   SINUS=4% SINUS+X=7% FREQ=4% AF=33% HIGH=3% LOW=2% INC=42% POOR=5%  [kinds S:35 V:7 VS:6]
+  cpsc2021  XF   n=62    SINUS=3% SINUS+X=11% FREQ=6% AF=13% HIGH=11% INC=55%  [kinds S:11]
   incart    X    n=2     AF=100%
-  ltafdb    X    n=477   SINUS=3% SINUS+X=1% FREQ=0% AF=42% HIGH=10% LOW=1% INC=35% POOR=8%  [kinds S:4 V:2 VS:1]
-  mitdb     P    n=219   SINUS=48% SINUS+X=4% FREQ=1% AF=6% INC=29% POOR=12%  [kinds S:1 V:8 VS:1]
-  mitdb     X    n=105   SINUS=1% SINUS+X=1% AF=71% LOW=2% INC=22% POOR=3%  [kinds V:1]
+  ltafdb    X    n=477   SINUS=2% SINUS+X=1% FREQ=0% AF=43% HIGH=10% LOW=2% INC=34% POOR=8%  [kinds S:4 V:2 VS:1]
+  mitdb     P    n=219   SINUS=48% SINUS+X=4% FREQ=1% AF=6% INC=28% POOR=13%  [kinds S:1 V:8 VS:1]
+  mitdb     X    n=105   SINUS=1% AF=72% LOW=2% INC=23% POOR=2%
   mitdb     XF   n=13    SINUS=8% AF=15% INC=77%
   nstdb     -6   n=52    POOR=100%
   nstdb     00   n=52    SINUS=2% POOR=98%
-  nstdb     06   n=52    SINUS=6% SINUS+X=2% AF=6% INC=12% POOR=75%  [kinds V:1]
-  nstdb     12   n=52    SINUS=12% SINUS+X=12% FREQ=17% AF=4% INC=25% POOR=31%  [kinds V:15]
+  nstdb     06   n=52    SINUS=6% SINUS+X=2% FREQ=2% AF=6% INC=12% POOR=73%  [kinds V:1 VS:1]
+  nstdb     12   n=52    SINUS=13% SINUS+X=12% FREQ=17% AF=4% INC=25% POOR=29%  [kinds V:15]
   nstdb     18   n=52    SINUS=15% SINUS+X=21% FREQ=33% AF=2% INC=29%  [kinds S:6 V:22]
-  nstdb     24   n=52    SINUS=15% SINUS+X=29% FREQ=37% AF=4% INC=15%  [kinds S:11 V:23]
-class spread [('normal', 0.365), ('other', 0.329), ('af', 0.242), ('noisy', 0.005)] temp=1.182 beneath_temp=1.209
-wrote shared\src\main\resources\ecg\rhythm_model.json (1348 kB)
-wrote shared\src\main\resources\ecg\sinus_beneath_model.json (362 kB)
+  nstdb     24   n=52    SINUS=15% SINUS+X=29% FREQ=37% AF=6% INC=13%  [kinds S:11 V:23]
+class spread [('normal', 0.369), ('other', 0.334), ('af', 0.242), ('noisy', 0.005)] temp=1.167 beneath_temp=1.209
+wrote shared/src/main/resources/ecg/rhythm_model.json (1361 kB)
+wrote shared/src/main/resources/ecg/sinus_beneath_model.json (362 kB)

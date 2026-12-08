@@ -17,7 +17,7 @@ import java.nio.FloatBuffer
 
 /**
  * Predicts calibrated 4-class sleep stage probabilities (`[Wake, Light, Deep, REM]`) per 30-second
- * epoch from an `[T, 96]` feature matrix, or null when the runtime/model is unavailable.
+ * epoch from an `[T, 95]` feature matrix, or null when the runtime/model is unavailable.
  */
 fun interface SleepStager {
     fun stage(features: Array<FloatArray>): Array<FloatArray>?
@@ -25,7 +25,7 @@ fun interface SleepStager {
 
 /**
  * Bundled Track 2 MS-TCN + BiGRU 4-member ensemble ONNX runner (`sleep/sleep_staging_tcn_bigru.onnx`,
- * ~3.3 MB). Expected input tensor: `"features"` with shape `[1, T, 96]`; output tensor: `"probs"`
+ * ~3.3 MB). Expected input tensor: `"features"` with shape `[1, T, 95]`; output tensor: `"probs"`
  * with shape `[1, T, 4]` ordered `[Wake, Light, Deep, REM]`.
  */
 class OnnxSleepStager private constructor(private val session: OrtSession) :

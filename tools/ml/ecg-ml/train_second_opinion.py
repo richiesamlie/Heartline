@@ -121,10 +121,13 @@ def main():
     fi_mask = flagged & ~ambiguous
     fi = np.where(fi_mask)[0]
     pb_logits = np.zeros((len(train_rows), 2), dtype=np.float64)
+    final_b = None
+    temp_b = 1.0
+    bias_b = np.zeros(2, dtype=np.float64)
     if use_ectopy and len(fi):
         # At runtime EcgSecondOpinion passes analysis.sinusBeneath from the watch app-feature model.
         X_app = X[:, : len(app_names)]
-        _, _, fold_models_b = train_cv(X_app[fi], yb[fi], g[fi], fold_ids[fi], n_classes=2)
+        _, final_b, fold_models_b = train_cv(X_app[fi], yb[fi], g[fi], fold_ids[fi], n_classes=2)
         for k in range(5):
             te_flagged = np.where(flagged & (fold_ids == k))[0]
             if len(te_flagged):
@@ -179,7 +182,12 @@ def main():
     if held:
         Xh = np.array([[float(r[n]) for n in app_names] + fmap[r["id"]] for r in held])
         ph = calibrated_proba(raw_logits(final, Xh), temp, bias)
-        report("never trained on (NSTDB noise; partial AFib/flutter; paced)", held, ph, t)
+        pbh = (
+            calibrated_proba(raw_logits(final_b, Xh[:, : len(app_names)]), temp_b, bias_b)[:, 1]
+            if final_b is not None
+            else None
+        )
+        report("never trained on (NSTDB noise; partial AFib/flutter; paced)", held, ph, t, pbh)
     print(f"calibrated temp={temp:.3f} bias={[round(v, 3) for v in bias]}")
     if a.out:
         info = f"HistGBT on app features + ECGFounder (1-lead) probabilities, {len(y)} clean recordings; CV grouped by patient"

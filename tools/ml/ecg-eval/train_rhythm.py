@@ -66,14 +66,13 @@ def load(paths):
 
 
 def limited_threshold(p, rows, y, short_max, holter_max):
-    """Lowest threshold at which <= short_max of normal recordings of short single-lead DBs and
+    """Lowest threshold at which <= short_max of each short single-lead DB's normal recordings and
     <= holter_max of each Holter database's normal segments reach it."""
     groups = np.array([r["group"] for r in rows])
     normal = y == 0
-    short = normal & np.isin(groups, SHORT)
 
     def ok(t):
-        if short.any() and np.mean(p[short] >= t) > short_max:
+        if not all(np.mean(p[normal & (groups == s)] >= t) <= short_max for s in SHORT if (normal & (groups == s)).any()):
             return False
         return all(np.mean(p[normal & (groups == h)] >= t) <= holter_max for h in HOLTER if (normal & (groups == h)).any())
 

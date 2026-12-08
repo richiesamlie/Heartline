@@ -38,7 +38,7 @@ def _synth_raw_recording(
     hr_base: float,
     hr_amp: float,
     enmo_offset: float,
-    skip_mot_epoch: int,
+    skip_mot_epochs: set[int],
     hr_gap_slice: slice,
 ) -> tuple[dict, dict[str, np.ndarray]]:
     # Raw 10 Hz accel (300 samples/epoch) + ~0.2 Hz HR (~6 samples/epoch).
@@ -47,7 +47,7 @@ def _synth_raw_recording(
 
     for k in range(n_epochs):
         ep_start = t0_sec + k * 30.0
-        if k != skip_mot_epoch:
+        if k not in skip_mot_epochs:
             ts = ep_start + np.linspace(0.5, 29.5, 25)
             # Mix calm posture vs brief wake movement around k in 10..20 and 70..75.
             is_move = (10 <= k <= 18) or (70 <= k <= 74)
@@ -150,10 +150,24 @@ def main() -> int:
     rng = np.random.default_rng(2026)
 
     raw1, ep1 = _synth_raw_recording(
-        rng, n_epochs=90, t0_sec=1_796_000_010.0, hr_base=58.0, hr_amp=4.0, enmo_offset=0.0, skip_mot_epoch=25, hr_gap_slice=slice(35, 37)
+        rng,
+        n_epochs=90,
+        t0_sec=1_796_000_010.0,
+        hr_base=58.0,
+        hr_amp=4.0,
+        enmo_offset=0.0,
+        skip_mot_epochs={25, 26, 27, 28},
+        hr_gap_slice=slice(35, 37),
     )
     raw2, ep2 = _synth_raw_recording(
-        rng, n_epochs=90, t0_sec=1_796_086_400.0, hr_base=66.0, hr_amp=6.0, enmo_offset=0.002, skip_mot_epoch=40, hr_gap_slice=slice(50, 53)
+        rng,
+        n_epochs=90,
+        t0_sec=1_796_086_400.0,
+        hr_base=66.0,
+        hr_amp=6.0,
+        enmo_offset=0.002,
+        skip_mot_epochs=set(range(40, 54)),
+        hr_gap_slice=slice(50, 53),
     )
 
     d1 = _wrap_dataset(ep1, "s1", "s1_1", 1)

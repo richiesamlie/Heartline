@@ -99,9 +99,7 @@ class CalibrationTest {
             }
             vm.submitCuff(120 + round, 80, 65)
         }
-        // After the 3 seated rounds the standing round is offered; this user skips it.
-        withTimeout(5_000) { vm.state.first { it.phase == CalibrationUi.Phase.OFFER_STANDING } }
-        vm.finish()
+        // Saving happens directly after the 3 seated rounds without offering the unused standing round.
         withTimeout(5_000) { vm.state.first { it.phase == CalibrationUi.Phase.DONE } }
         val saved = withTimeout(5_000) { bp.calibration.first { it != null } }!!
         assertEquals(3, saved.points.size)
@@ -112,7 +110,7 @@ class CalibrationTest {
     }
 
     @Test
-    fun standingRoundAndHealthProfileAreSavedWithTheCalibration() = runBlocking {
+    fun healthProfileIsSavedWithTheThreeSeatedCalibrationRounds() = runBlocking {
         val (phoneSide, watchSide) = InMemoryTransport.pair()
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val records = RecordRepository(db.records(), WaveStore(File(context.cacheDir, "cal-standing")))
@@ -134,22 +132,19 @@ class CalibrationTest {
             val request = requests.last { it.round == round }
             val result = CaptureResult("r$round", request.captureId, round, features, gravity = gravity)
             engine.handle(com.heartline.shared.sync.Envelope(Protocol.BP_CALIBRATION_CAPTURE, Protocol.json.encodeToString(CaptureResult.serializer(), result).encodeToByteArray()))
-            withTimeout(5_000) { vm.state.first { it.phase == CalibrationUi.Phase.ENTER_CUFF && it.round == round } }
+            if (round < BpCalibration.REQUIRED_POINTS) {
+                withTimeout(5_000) { vm.state.first { it.phase == CalibrationUi.Phase.ENTER_CUFF && it.round == round } }
+            }
         }
         vm.startRound()
         for (round in 1..3) {
             answer(round, seated)
             vm.submitCuff(104, 70, 70)
         }
-        withTimeout(5_000) { vm.state.first { it.phase == CalibrationUi.Phase.OFFER_STANDING } }
-        vm.addStandingRound()
-        answer(BpCalibration.STANDING_ROUND, listOf(9.8, 0.0, 0.0))
-        assertTrue(vm.state.value.standingRound)
-        vm.submitCuff(100, 72, 88)
         withTimeout(5_000) { vm.state.first { it.phase == CalibrationUi.Phase.DONE } }
         val saved = withTimeout(5_000) { bp.calibration.first { it != null } }!!
-        assertEquals(4, saved.points.size)
-        assertEquals(listOf(false, false, false, true), saved.points.map { it.standing })
+        assertEquals(3, saved.points.size)
+        assertEquals(listOf(false, false, false), saved.points.map { it.standing })
         assertEquals(seated, saved.points.first().gravity)
         assertEquals(BpProfile(betaBlocker = true), saved.profile)
         assertTrue(saved.isValid(2_000))
@@ -190,8 +185,7 @@ class CalibrationTest {
         }
         bp.saveSession("s2", session("s2"))
         bp.saveSession("s3", session("s3"))
-        withTimeout(5_000) { vm.state.first { it.phase == CalibrationUi.Phase.OFFER_STANDING } }
-        vm.finish()
+        withTimeout(5_000) { vm.state.first { it.phase == CalibrationUi.Phase.DONE } }
         val saved = withTimeout(5_000) { bp.calibration.first { it != null } }!!
         assertEquals(listOf("s1", "s2", "s3"), saved.points.map { it.sessionId })
         for (round in 1..3) {

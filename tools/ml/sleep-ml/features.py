@@ -8,6 +8,8 @@ from __future__ import annotations
 import numpy as np
 from scipy.ndimage import maximum_filter1d, median_filter, minimum_filter1d, uniform_filter1d
 
+MOTION_MAX_GAP_EPOCHS = 12
+
 ROLLING_SCALES = (
     ("5m", 11),
     ("15m", 31),
@@ -24,7 +26,6 @@ MOTION_FEATURES: list[str] = [
     "vm_std",
     "mad_vm",
     "axis_std_sum",
-    "anglez_mean",
     "anglez_std",
     "anglez_diff_abs",
     "lids_10m",
@@ -201,15 +202,30 @@ def compute_features(
     for _, _, sl in slices:
         n = sl.stop - sl.start
         mot_valid = (data["n_mot"][sl] > 0) & np.isfinite(data["enmo_mean"][sl])
-        enmo = np.where(mot_valid, np.maximum(0.0, data["enmo_mean"][sl].astype(np.float64)), 0.0)
-        enmo_p90 = np.where(mot_valid, np.maximum(0.0, data["enmo_p90"][sl].astype(np.float64)), 0.0)
-        enmo_max = np.where(mot_valid, np.maximum(0.0, data["enmo_max"][sl].astype(np.float64)), 0.0)
-        enmo_std = np.where(mot_valid, np.maximum(0.0, data["enmo_std"][sl].astype(np.float64)), 0.0)
-        vm_std = np.where(mot_valid, np.maximum(0.0, data["vm_std"][sl].astype(np.float64)), 0.0)
-        mad_vm = np.where(mot_valid, np.maximum(0.0, data["mad_vm"][sl].astype(np.float64)), 0.0)
-        axis_std = np.where(mot_valid, np.maximum(0.0, data["axis_std_sum"][sl].astype(np.float64)), 0.0)
-        anglez = np.where(mot_valid & np.isfinite(data["anglez_mean"][sl]), data["anglez_mean"][sl].astype(np.float64), 0.0)
-        anglez_std = np.where(mot_valid & np.isfinite(data["anglez_std"][sl]), data["anglez_std"][sl].astype(np.float64), 0.0)
+
+        def _mot_interp(key: str, clamp_nonneg: bool = True) -> np.ndarray:
+            vals = data[key][sl].astype(np.float64)
+            finite = mot_valid & np.isfinite(vals)
+            if clamp_nonneg:
+                vals = np.maximum(0.0, vals)
+            raw = np.where(finite, vals, np.nan)
+            return _fill_short_hr_gaps(raw, max_gap=MOTION_MAX_GAP_EPOCHS)
+
+        enmo_interp = _mot_interp("enmo_mean")
+        mot_filled = np.isfinite(enmo_interp)
+        enmo = np.where(mot_filled, enmo_interp, 0.0)
+        enmo_p90 = np.where(mot_filled, _mot_interp("enmo_p90"), 0.0)
+        enmo_max = np.where(mot_filled, _mot_interp("enmo_max"), 0.0)
+        enmo_std = np.where(mot_filled, _mot_interp("enmo_std"), 0.0)
+        vm_std = np.where(mot_filled, _mot_interp("vm_std"), 0.0)
+        mad_vm = np.where(mot_filled, _mot_interp("mad_vm"), 0.0)
+        axis_std = np.where(mot_filled, _mot_interp("axis_std_sum"), 0.0)
+
+        anglez_raw = np.where(mot_valid & np.isfinite(data["anglez_mean"][sl]), data["anglez_mean"][sl].astype(np.float64), np.nan)
+        anglez_interp = _fill_short_hr_gaps(anglez_raw, max_gap=MOTION_MAX_GAP_EPOCHS)
+        anglez = np.where(mot_filled & np.isfinite(anglez_interp), anglez_interp, 0.0)
+        anglez_std_interp = _mot_interp("anglez_std")
+        anglez_std = np.where(mot_filled & np.isfinite(anglez_std_interp), anglez_std_interp, 0.0)
 
         log_enmo = np.log1p(enmo * 1000.0)
         log_enmo_p90 = np.log1p(enmo_p90 * 1000.0)
@@ -217,14 +233,17 @@ def compute_features(
         log_enmo_std = np.log1p(enmo_std * 1000.0)
 
         anglez_diff = np.zeros(n, dtype=np.float64)
-        if n > 1:
-            both_v = mot_valid[1:] & mot_valid[:-1]
-            anglez_diff[1:] = np.where(both_v, np.abs(anglez[1:] - anglez[:-1]), 0.0)
+        last_v = -1
+        for i in range(n):
+            if mot_valid[i] and np.isfinite(anglez_raw[i]):
+                if last_v >= 0 and (i - last_v) <= (MOTION_MAX_GAP_EPOCHS + 1):
+                    anglez_diff[i] = abs(anglez_raw[i] - anglez_raw[last_v])
+                last_v = i
 
         # LIDS (10-min = 21 epochs): 100 / (1 + sum(ENMO * 1000 / 1000)) = 100 / (1 + 21 * rolling_mean(enmo*100))
         lids = 100.0 / (1.0 + 21.0 * _rolling_mean(enmo, 21) * 100.0)
-        still_bool = mot_valid & (enmo < 0.015) & (anglez_diff < 5.0)
-        active_bool = mot_valid & (enmo >= 0.05)
+        still_bool = mot_filled & (enmo < 0.015) & (anglez_diff < 5.0)
+        active_bool = mot_filled & (enmo >= 0.05)
 
         X[sl, col_idx["mot_valid"]] = mot_valid.astype(np.float32)
         X[sl, col_idx["log_enmo"]] = log_enmo.astype(np.float32)
@@ -234,7 +253,6 @@ def compute_features(
         X[sl, col_idx["vm_std"]] = vm_std.astype(np.float32)
         X[sl, col_idx["mad_vm"]] = mad_vm.astype(np.float32)
         X[sl, col_idx["axis_std_sum"]] = axis_std.astype(np.float32)
-        X[sl, col_idx["anglez_mean"]] = anglez.astype(np.float32)
         X[sl, col_idx["anglez_std"]] = anglez_std.astype(np.float32)
         X[sl, col_idx["anglez_diff_abs"]] = anglez_diff.astype(np.float32)
         X[sl, col_idx["lids_10m"]] = lids.astype(np.float32)
@@ -364,3 +382,84 @@ def hdcza_baseline_predict(data: dict[str, np.ndarray], anglez_diff_thresh: floa
         still = mot_v & (med_diff <= anglez_diff_thresh) & (med_enmo < enmo_thresh)
         preds[sl] = postprocess_sleep_bouts(still.astype(np.float64), threshold=0.5, smooth_win=1, min_bout_epochs=40)
     return preds
+
+
+_MOT_KEYS = (
+    "enmo_mean",
+    "enmo_std",
+    "enmo_p90",
+    "enmo_max",
+    "vm_std",
+    "mad_vm",
+    "axis_std_sum",
+    "anglez_mean",
+    "anglez_std",
+)
+
+
+def augment_watch4_epochs(
+    data: dict[str, np.ndarray],
+    seed: int,
+    include_hr: bool = True,
+) -> dict[str, np.ndarray]:
+    """
+    Creates a non-mutating copy of preprocessed epoch arrays simulating Galaxy Watch4 runtime gaps:
+    blockwise AP-suspend motion dropout (45–72% in 0.5–5 min gaps), 50% Z-sign flips, and
+    mixed integer BPM rounding / 1 Hz passive RMSSD-proxy jitter when HR is included.
+    """
+    rng = np.random.default_rng(seed)
+    out = {k: v.copy() for k, v in data.items()}
+    has_hr = include_hr and ("hr_mean" in out)
+
+    for _, _, sl in _group_recordings(out):
+        n = sl.stop - sl.start
+        if n <= 0:
+            continue
+
+        p_drop = float(rng.uniform(0.45, 0.72))
+        drop_mask = np.zeros(n, dtype=bool)
+        pos = 0
+        while pos < n:
+            present_len = int(rng.choice((1, 2, 3, 4), p=(0.35, 0.35, 0.20, 0.10)))
+            pos += present_len
+            if pos >= n:
+                break
+            mean_gap = present_len * p_drop / max(1.0 - p_drop, 1e-6)
+            gap_len = int(np.clip(round(float(rng.uniform(0.5, 1.5) * mean_gap)), 1, 10))
+            drop_mask[pos : min(n, pos + gap_len)] = True
+            pos += gap_len
+
+        if n > 60 and rng.random() < 0.20:
+            dense_len = int(rng.integers(30, min(61, n + 1)))
+            dense_start = int(rng.integers(0, n - dense_len + 1))
+            drop_mask[dense_start : dense_start + dense_len] = False
+
+        idx_drop = np.flatnonzero(drop_mask) + sl.start
+        if idx_drop.size > 0:
+            out["n_mot"][idx_drop] = 0
+            for key in _MOT_KEYS:
+                out[key][idx_drop] = np.nan
+
+        if rng.random() < 0.50:
+            az = out["anglez_mean"][sl]
+            finite_az = np.isfinite(az)
+            az[finite_az] = -az[finite_az]
+
+        if has_hr and rng.random() < 0.50:
+            hr_m = out["hr_mean"][sl]
+            hv = np.isfinite(hr_m)
+            if hv.any():
+                if "hr_rmssd_proxy" in out:
+                    rm_scale = float(rng.uniform(0.50, 0.90))
+                    rm = out["hr_rmssd_proxy"][sl]
+                    rm_v = hv & np.isfinite(rm)
+                    rm[rm_v] = (rm[rm_v].astype(np.float64) * rm_scale).astype(rm.dtype)
+                if "hr_std" in out:
+                    std_scale = float(rng.uniform(0.80, 1.05))
+                    hs = out["hr_std"][sl]
+                    hs_v = hv & np.isfinite(hs)
+                    hs[hs_v] = (hs[hs_v].astype(np.float64) * std_scale).astype(hs.dtype)
+                if rng.random() < 0.50:
+                    hr_m[hv] = np.round(hr_m[hv]).astype(hr_m.dtype)
+
+    return out

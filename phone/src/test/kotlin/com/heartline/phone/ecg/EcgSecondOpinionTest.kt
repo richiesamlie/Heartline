@@ -85,6 +85,20 @@ class EcgSecondOpinionTest {
     }
 
     @Test
+    fun skipsSecondOpinionWhenPacemakerOrIcdIsSet() = runBlocking {
+        val (meta, wave) = ecgRecord()
+        val opinion = EcgSecondOpinion(
+            founder = { error("founder should not run for paced patients") },
+            model = { model },
+            isPacemaker = { true },
+        )
+        opinion.onRecordSaved(records, meta, wave)
+        val stored = (records.get("e1")!!.summary as RecordSummary.Ecg).metrics!!
+        assertNull(stored.secondOpinion)
+        assertNull(stored.secondOpinionAfProbability)
+    }
+
+    @Test
     fun invalidSampleRateReturnsNullBeforeFounder() {
         val opinion = EcgSecondOpinion({ error("founder should not be called") }, { model })
         assertNull(opinion.assess(FloatArray(5000), fs = 0))

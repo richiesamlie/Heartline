@@ -19,7 +19,7 @@ import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier
 
 from datasets import DATASETS, DatasetSpec, download_dataset, extract_dataset, sha256_file, write_manifest
-from features import MOTION_FEATURES, compute_features, postprocess_sleep_bouts
+from features import MOTION_FEATURES, augment_watch4_epochs, compute_features, postprocess_sleep_bouts
 from metrics import assign_subject_folds, bland_altman, ebe_metrics, evaluate_release_gate, macro_sleep_summary
 from preprocess import decode_geneactiv_hex_page
 
@@ -222,6 +222,55 @@ class FeatureAndParityTests(unittest.TestCase):
         for fname in ("log_enmo_excess", "log_axis_std"):
             col = b_names.index(fname)
             np.testing.assert_allclose(s_base[0]["X"][:, col], s_shift[0]["X"][:, col], atol=1e-6)
+
+    def test_orientation_invariance_gap_bridging_and_watch4_augmentation(self):
+        from staging_model import STAGING_MOTION_FEATURES, compute_staging_features
+
+        self.assertNotIn("anglez_mean", MOTION_FEATURES)
+        self.assertNotIn("anglez_mean", STAGING_MOTION_FEATURES)
+
+        rec = self._synth_recording("s1", "s1_g", 1, 90, enmo_val=0.004, hr_val=60.0)
+        rec["anglez_mean"] = np.where(np.arange(90) < 40, 48.0, -32.0).astype(np.float32)
+        for gap_slice in (slice(15, 19), slice(38, 42), slice(60, 74)):
+            rec["n_mot"][gap_slice] = 0
+            for k in ("enmo_mean", "enmo_std", "enmo_p90", "enmo_max", "vm_std", "mad_vm", "axis_std_sum", "anglez_mean", "anglez_std"):
+                rec[k][gap_slice] = np.nan
+
+        flipped = {k: v.copy() for k, v in rec.items()}
+        az_f = flipped["anglez_mean"]
+        az_f[np.isfinite(az_f)] = -az_f[np.isfinite(az_f)]
+
+        X_sw, sw_names = compute_features(rec, include_hr=True)
+        X_sw_flip, _ = compute_features(flipped, include_hr=True)
+        np.testing.assert_allclose(X_sw, X_sw_flip, atol=1e-6)
+
+        X_st, st_names = compute_staging_features(rec, hr_norm_mode="night")
+        X_st_flip, _ = compute_staging_features(flipped, hr_norm_mode="night")
+        np.testing.assert_allclose(X_st, X_st_flip, atol=1e-6)
+
+        # Stationary 4-epoch gap (15..18) produces zero fake anglez std and keeps stillness continuous.
+        self.assertAlmostEqual(float(X_sw[16, sw_names.index("anglez_mean_std_5m")]), 0.0, places=5)
+        self.assertEqual(float(X_sw[16, sw_names.index("still_flag")]), 1.0)
+        self.assertGreaterEqual(float(X_sw[16, sw_names.index("still_run_centered_min")]), 15.0)
+
+        # Posture flip (48 -> -32 = 80 deg) across 4-epoch gap (38..41) is detected at epoch 42.
+        self.assertAlmostEqual(float(X_sw[42, sw_names.index("anglez_diff_abs")]), 80.0, places=4)
+        self.assertAlmostEqual(float(X_st[42, st_names.index("log_anglez_diff")]), np.log1p(80.0), places=4)
+
+        # Unbridged 14-epoch gap (60..73) stays unbridged (still_flag == 0).
+        self.assertEqual(float(X_sw[66, sw_names.index("still_flag")]), 0.0)
+        self.assertEqual(float(X_st[66, st_names.index("still_flag")]), 0.0)
+
+        # Watch4 augmentation does not mutate input and yields ~45-72% motion dropout while preserving HR.
+        dense = self._synth_recording("s2", "s2_1", 1, 600, enmo_val=0.005, hr_val=62.0)
+        dense_copy = {k: v.copy() for k, v in dense.items()}
+        aug = augment_watch4_epochs(dense, seed=123, include_hr=True)
+        for k in dense:
+            np.testing.assert_array_equal(dense[k], dense_copy[k])
+        drop_frac = float(np.mean(aug["n_mot"] == 0))
+        self.assertGreater(drop_frac, 0.30)
+        self.assertLess(drop_frac, 0.85)
+        self.assertEqual(int(np.sum(np.isfinite(aug["hr_mean"]))), 600)
 
     def test_geneactiv_hex_decoder_calibrates_gravity_to_1g(self):
         # Sample first 6 bytes from MECSLEEP01 header inspection: 12-bit signed (-13, +248, -106).

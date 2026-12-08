@@ -212,12 +212,19 @@ object BpPipeline {
         log?.features("green", features)
         if (features == null) return done(BpOutcome.PoorSignal)
 
+        val irFeatures = input.ir?.takeIf { precise == null && range.first < it.size }?.let { ir ->
+            com.heartline.shared.dsp.PpgRepair.repair(ir.copyOfRange(range.first, minOf(range.last + 1, ir.size)))?.let { repaired ->
+                PpgFeatures.extract(repaired, fs, irPolarity)
+            }
+        }
+        log?.features("ir", irFeatures)
+
         val gravity = times?.takeIf { range.last < it.size }
             ?.let { t -> input.imu.meanGravity(t[range.first], t[range.last]) }
             ?: input.imu.meanGravity()
         val context = MeasurementContext(gravity, input.skinTempC, input.edaMicroSiemens, input.recentEcg)
         log?.note("rhythm.lastEcg", input.recentEcg?.name ?: "none")
-        val state = HemodynamicStateClassifier.assess(features, calibration, context)
+        val state = HemodynamicStateClassifier.assess(features, calibration, context, irFeatures)
         log?.note("state", state.state.name)
         state.reason?.let { log?.note("state.reason", it.name) }
 
@@ -249,23 +256,41 @@ object BpPipeline {
 
         val channels = mutableListOf<ChannelEstimate>()
         val applied = (hydrostatic ?: 0.0) * tuning.hydrostaticFactor
-        val green = BpEstimator.estimate(calibration, features, nowMs, history, context, BpChannel.PWA_GREEN, state, applied, fs, tuning)
+        val green = BpEstimator.estimate(
+            calibration,
+            features,
+            nowMs,
+            history,
+            context,
+            BpChannel.PWA_GREEN,
+            state,
+            applied,
+            fs,
+            tuning,
+            peerFeatures = irFeatures
+        )
         if (green !is BpOutcome.Ok) {
             if (green == BpOutcome.NeedsCalibration) log?.note("needsCalibration", needsCalibrationReason(calibration, nowMs))
-            return BpResult(green, features, null, state, range, null, null, null).also {
+            return BpResult(green, features, irFeatures, state, range, null, null, null).also {
                 log?.value("outcome.code", outcomeCode(green).toDouble())
             }
         }
         channels += green.estimate.channels
 
-        val irFeatures = input.ir?.takeIf { precise == null && range.first < it.size }?.let { ir ->
-            com.heartline.shared.dsp.PpgRepair.repair(ir.copyOfRange(range.first, minOf(range.last + 1, ir.size)))?.let { repaired ->
-                PpgFeatures.extract(repaired, fs, irPolarity)
-            }
-        }
-        log?.features("ir", irFeatures)
         irFeatures?.let { f ->
-            val ir = BpEstimator.estimate(calibration, f, nowMs, emptyList(), context, BpChannel.PWA_IR, state, applied, fs, tuning)
+            val ir = BpEstimator.estimate(
+                calibration,
+                f,
+                nowMs,
+                emptyList(),
+                context,
+                BpChannel.PWA_IR,
+                state,
+                applied,
+                fs,
+                tuning,
+                peerFeatures = features
+            )
             (ir as? BpOutcome.Ok)?.let { channels += it.estimate.channels }
         }
 

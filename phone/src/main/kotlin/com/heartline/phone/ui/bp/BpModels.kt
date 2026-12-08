@@ -441,8 +441,7 @@ class CalibrationViewModel(
                 mutable.value = ui.copy(round = ui.round + 1, phase = CalibrationUi.Phase.WAITING_FOR_WATCH, completedRounds = points.size, inputError = false, watch = null)
                 requestRound(ui.round + 1)
             }
-            ui.standingRound -> save()
-            else -> mutable.value = ui.copy(phase = CalibrationUi.Phase.OFFER_STANDING, completedRounds = points.size, inputError = false)
+            else -> save()
         }
     }
 

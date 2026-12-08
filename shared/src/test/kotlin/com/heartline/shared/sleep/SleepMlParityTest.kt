@@ -193,6 +193,19 @@ class SleepMlParityTest {
                 assertEquals("offset invariance $colName[$i]", kStNight[i][c], kStShift[i][c], 1e-5f)
             }
         }
+
+        // Flipping Z-axis orientation (anglezMean -> -anglezMean) must leave all sleep/wake and staging features invariant.
+        val flipped = n1.map { ep -> ep.copy(anglezMean = ep.anglezMean?.unaryMinus()) }
+        val kSwFlip = SleepMlFeatures.computeSleepWakeFeatures(flipped, hrNormMode = SleepHrNormMode.NIGHT, includeHr = true)
+        val kStFlip = SleepMlFeatures.computeStagingFeatures(flipped, hrNormMode = SleepHrNormMode.NIGHT, timeMode = SleepTimeMode.BOTH)
+        for (i in n1.indices) {
+            for (j in kSwHr[i].indices) {
+                assertEquals("sw sign-flip invariance [$i,$j]", kSwHr[i][j], kSwFlip[i][j], 1e-5f)
+            }
+            for (j in kStNight[i].indices) {
+                assertEquals("st sign-flip invariance [$i,$j]", kStNight[i][j], kStFlip[i][j], 1e-5f)
+            }
+        }
     }
 
     @Test

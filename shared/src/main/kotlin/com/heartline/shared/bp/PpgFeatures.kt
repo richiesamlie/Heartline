@@ -376,7 +376,8 @@ object PpgFeatures {
     private const val ECTOPIC_LONG = 1.1
 
     /** Pulse amplitude above this share of the light level means there is no real DC offset. */
-    private const val MAX_AC_DC = 0.2
+    const val MAX_AC_DC = 0.05
+    internal const val MAX_VALID_PI = MAX_AC_DC * 100.0
 
     /**
      * The reflected (diastolic) wave: the first local maximum of the beat after the systolic peak,

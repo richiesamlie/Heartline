@@ -173,6 +173,16 @@ class SleepEpochCollector(
         }
     }
 
+    /** Records passive HR samples with full floating-point BPM precision from Health Services. */
+    fun recordHrValues(samples: List<Pair<Long, Double>>) {
+        if (samples.isEmpty()) return
+        synchronized(accLock) {
+            for ((tsMs, bpm) in samples) {
+                accumulator.addHr(tsMs, bpm)
+            }
+        }
+    }
+
     /**
      * Requests a hardware FIFO flush and awaits `onFlushCompleted` (bounded by [flushTimeoutMs])
      * without holding [accLock], then drains completed 30-second epochs ending at or before [cutoffMs].

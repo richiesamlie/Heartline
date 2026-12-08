@@ -135,4 +135,22 @@ class Wave2aPhoneBpRegressionTest {
         assertEquals(1, afterSession.size)
         assertTrue("classicalSys=${afterSession.single().classicalSys} must not reflect future 180 mmHg cuff", afterSession.single().classicalSys < 135)
     }
+
+    @Test
+    fun cachingEmbedderDifferentiatesSignalPolarity() {
+        var delegateCalls = 0
+        val cached = BpRefiner.CachingEmbedder(
+            com.heartline.shared.bp.PpgEmbedder { _, _, fv ->
+                delegateCalls++
+                doubleArrayOf(if (fv.inverted) -1.0 else 1.0)
+            },
+        )
+        val wave = SyntheticPpg.generate(20.0, 70.0, 0.55, seed = 4)
+        val base = PpgFeatures.extract(wave, 100)!!.copy(inverted = false)
+        assertEquals(1.0, cached.embed(wave, 100, base)!!.single(), 1e-9)
+        assertEquals(1.0, cached.embed(wave, 100, base)!!.single(), 1e-9)
+        assertEquals(1, delegateCalls)
+        assertEquals(-1.0, cached.embed(wave, 100, base.copy(inverted = true))!!.single(), 1e-9)
+        assertEquals(2, delegateCalls)
+    }
 }

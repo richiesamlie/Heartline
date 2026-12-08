@@ -1043,6 +1043,12 @@ b = \frac{\sum_i y_i}{n + 1}, \qquad \boldsymbol\alpha = (K + \lambda s I)^{-1}(
 
 ## 13. Worked example on a real reading
 
+> **Note (Algorithm 6.4 historical walkthrough):** The numerical walkthrough below was logged under
+> **Algorithm 6.4** priors and uncorrelated channel fusion; current **Algorithm 7** damped priors
+> and correlated GLS fusion (`BpTuning.DEFAULT`) supersede those exact weights and numbers. In the
+> current UI, the unused standing calibration round is no longer offered after 3 seated rounds and
+> Precise mode remains disabled pending multi-user validation.
+
 Session `7ef6f470` (Galaxy Watch6 Classic, treated hypertension, 1 Oct 2026). Cuff taken with it:
 **137/86**. The watch showed **152/92** under algorithm 6.3. Replayed through 6.4 with the
 calibration as it was before the reading (8 seated points: 3 base rounds and 5 earlier cuff checks,
@@ -1187,9 +1193,11 @@ The reading taken lying in bed (no cuff; cuff ≈ 142/87 sitting the same aftern
 146/99 is still 19 mmHg low.
 
 Always showing the mean of the cuff readings taken before each check (§14.2 baseline) would have
-missed by +0.8 / 4.7 / 3.7 systolic and −3.2 / 8.2 / 6.4 diastolic (mean / SD / MAE, watch − cuff): the model's
-skill over it is about 0.15 systolic and 0.06 diastolic (on the green channel alone, `BpRealLog2Test`: 0.35 and 0.06). In this narrow range, the model has not
-yet shown that it follows the pressure better than the calibration's mean.
+missed by +0.8 / 4.7 / 3.7 systolic and −3.2 / 8.2 / 6.4 diastolic (mean / SD / MAE, watch − cuff): under
+Algorithm 6.4/6.6 the model's skill over it was about 0.15 systolic and 0.06 diastolic (on the green
+channel alone in `BpRealLog2Test`, 0.35 and 0.06 under 6.4/6.6, and ~0.07 / ~0.04 under current
+**Algorithm 7** `BpTuning.DEFAULT` priors). In this narrow range, the model has not yet shown that it
+follows pressure better than the calibration's mean.
 
 **This is not a validation.** Nine readings from one person in a narrow range cannot show how the
 algorithm follows large changes (for example a fall to 90/60) or how it behaves on other people

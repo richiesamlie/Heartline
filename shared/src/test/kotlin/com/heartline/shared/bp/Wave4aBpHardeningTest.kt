@@ -170,4 +170,63 @@ class Wave4aBpHardeningTest {
         assertFalse(PpgFeatures.shouldInvert(floatArrayOf(), floatArrayOf(1f), null))
         assertNull(PulseRate.bpm(FloatArray(500) { 1f }, 0))
     }
+
+    @Test
+    fun watch4IrFallbackIgnoresBogusGreenPiAndFixesUncertaintyEdgeCases() {
+        val raw = SyntheticPpg.generate(20.0, 68.0, 0.5, seed = 7)
+        // AC/DC = 0.12 (12% PI) would pass old MAX_AC_DC=0.2, but exceeds MAX_AC_DC=0.05 -> 0.0.
+        val bogusPiWave = FloatArray(raw.size) { i -> 100.0f - 12.0f * raw[i] }
+        assertEquals(0.0, PpgFeatures.extract(bogusPiWave, 100)!!.perfusionIndex, 0.0)
+
+        // Watch4 calibration: 1 bogus/high green PI (0.28 + 12.63 in legacy saved points) + two 0.0 green
+        // rounds alongside valid IR PI (0.61, 0.63, 1.25). Green ref must be 0.0 and IR ref must be 0.63.
+        fun pt(seed: Int, sys: Int, dia: Int, greenPi: Double, irPi: Double): CalibrationPoint {
+            val f = PpgFeatures.extract(SyntheticPpg.generate(25.0, 72.0, 0.55, seed = seed), 100)!!
+            return CalibrationPoint(
+                features = f.copy(perfusionIndex = greenPi),
+                cuffSystolic = sys,
+                cuffDiastolic = dia,
+                cuffPulse = 72,
+                irFeatures = f.copy(perfusionIndex = irPi)
+            )
+        }
+        val cal = BpCalibration(
+            id = "watch4-ir",
+            createdAtMs = 0L,
+            points = listOf(
+                pt(1, 135, 90, greenPi = 12.63, irPi = 0.61),
+                pt(2, 129, 89, greenPi = 0.0, irPi = 0.63),
+                pt(3, 138, 91, greenPi = 0.0, irPi = 1.25)
+            )
+        )
+        assertEquals(0.0, cal.referencePerfusionIndex(BpChannel.PWA_GREEN), 0.0)
+        assertEquals(0.63, cal.referencePerfusionIndex(BpChannel.PWA_IR), 1e-6)
+
+        val measBase = PpgFeatures.extract(SyntheticPpg.generate(25.0, 102.0, 0.55, seed = 8), 100)!!
+        val measGreenZero = measBase.copy(perfusionIndex = 0.0)
+        val measIrWeak = measBase.copy(perfusionIndex = 0.25) // ratio = 0.25 / 0.63 = 0.397 < 0.6
+        assertEquals(0.25 / 0.63, cal.perfusionRatio(measGreenZero, measIrWeak)!!, 1e-6)
+
+        val assessed = HemodynamicStateClassifier.assess(measGreenZero, cal, MeasurementContext.NONE, measIrWeak)
+        assertEquals(HemodynamicState.COMPENSATORY, assessed.state)
+
+        val irEst = BpEstimator.estimate(
+            calibration = cal,
+            features = measGreenZero,
+            nowMs = 1_000L,
+            channel = BpChannel.PWA_GREEN,
+            peerFeatures = measIrWeak
+        ) as BpOutcome.Ok
+        assertTrue(irEst.estimate.channels.single().parts["doubt"]!! > 0.0)
+
+        // Uncertainty edge cases: sysCov at HR stays finite without w_HR==0 discontinuity,
+        // commonSys adds systolic residual misfit above COMMON_SD, and diaRatioVar widens sdDia.
+        val ch1 = ChannelEstimate(BpChannel.PWA_GREEN, 130.0, 82.0, 6.0, 5.0, parts = mapOf("residual" to 6.0, "residualDia" to 5.0))
+        val ch2 = ChannelEstimate(BpChannel.PWA_IR, 130.0, 82.0, 6.0, 5.0, parts = mapOf("residual" to 6.0, "residualDia" to 5.0))
+        assertTrue(BpFusion.commonSys(listOf(ch1, ch2)) > BpFusion.COMMON_SD + 2.0)
+
+        val farDelta = measBase.copy(perfusionIndex = 0.0, upstrokeMs = measBase.upstrokeMs - 30.0)
+        val farEst = BpEstimator.estimate(cal, farDelta, 1_000L, peerFeatures = measBase.copy(perfusionIndex = 0.63)) as BpOutcome.Ok
+        assertTrue(farEst.estimate.channels.single().parts["extrapolation"]!!.isFinite())
+    }
 }

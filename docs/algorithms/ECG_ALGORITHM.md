@@ -147,14 +147,14 @@ out "poor", and 12–16 % of recordings with extra beats or other arrhythmias we
   and `sinus_beneath_model.json` use 35 of them, dropping `amplitude_mv` and `intervals` so
   12-lead voltage and 30 s vs 60 s strip length cannot act as shortcuts): gradient-boosted trees
   (300 × 4, depth 4, `early_stopping=False`) with out-of-fold temperature and logit-bias
-  calibration (`RhythmModel`, `temp=1.182`, `beneath_temp=1.209`), pure Kotlin, so it runs on the
+  calibration (`RhythmModel`, `temp=1.167`, `beneath_temp=1.209`), pure Kotlin, so it runs on the
   watch. Trained only on signal-passing recordings (`reason == NONE`) across CinC 2017, MIT-BIH
-  (201/202 merged), AFDB, CPSC 2021 lead I, SVDB, INCART (32 patients) and LTAFDB (22 508 clean
+  (201/202 merged), AFDB, CPSC 2021 lead I, SVDB, INCART (32 patients) and LTAFDB (22 587 clean
   recordings, `tools/ml/ecg-eval`), sharing patient folds with `train_beats.py`. Thresholds
-  (fit inside each nested CV fold): AFib only where ≤ 1 % of short single-lead normal recordings
-  (CinC, MIT-BIH) would be called AFib (≤ 4 % on each Holter database, whose "normal" stretches
-  are noisier); final thresholds `af=0.30`, `noisy=0.05` (≤ 3 % of normal recordings),
-  `normal=0.50`, `sinus_beneath=0.94`.
+  (fit inside each nested CV fold): AFib only where ≤ 1 % of each short single-lead database's
+  normal recordings (CinC and MIT-BIH individually) would be called AFib (≤ 4 % on each Holter
+  database, whose "normal" stretches are noisier); final thresholds `af=0.27`, `noisy=0.05` (≤ 3 %
+  of normal recordings), `normal=0.50`, `sinus_beneath=0.94`.
 - AFib is classified up to 150 bpm. Inconclusive comes with a reason (`EcgNote`): extra beats,
   frequent extra beats, irregular but not like AFib, no clear P wave, rate above 150, pauses,
   too noisy to call AFib.
@@ -172,18 +172,18 @@ are left out of training. "Extra beats" in algorithm 3 meant sinus segments with
 
 | | Algorithm 3 | **Algorithm 4** |
 |---|---|---|
-| AFib recognised: CinC / MIT-BIH / AFDB / CPSC 2021 | 81 / 100 / 93 / 89 % | 79 / 94 / 92 / 88 % |
-| AFib recognised: LTAFDB (new) / INCART / all pooled | – / – / – | 85 / 45 % / **87 %** |
-| Normal → called AFib: CinC / MIT-BIH / CPSC 2021 (short / Holter) | 1 / 1 / 3 % | 0 / 1 / 1 % (1 / 2 %) |
+| AFib recognised: CinC / MIT-BIH / AFDB / CPSC 2021 | 81 / 100 / 93 / 89 % | 78 / 97 / 91 / 87 % |
+| AFib recognised: LTAFDB (new) / INCART / all pooled | – / – / – | 85 / 45 % / **86 %** |
+| Normal → called AFib: CinC / MIT-BIH / CPSC 2021 (short / Holter) | 1 / 1 / 3 % | 0 / 1 / 1 % (1 / 1 %) |
 | Normal → sinus rhythm (any): Short (CinC + MIT-BIH) / Holter | 83 / – % | **91 / 75 %** |
-| Extra beats → *named* (sinus with extra beats, or frequent, pooled) | – (none) | **45 %** (`6164` segs) |
-| Extra beats → inconclusive (pooled `V,S,VS`) | – | **34 %** |
+| Extra beats → *named* (sinus with extra beats, or frequent, pooled) | – (none) | **44 %** (`6243` segs) |
+| Extra beats → inconclusive (pooled `V,S,VS`) | – | **35 %** |
 | Extra beats → called AFib (pooled `V,S,VS`) | – | **4 %** |
 | Normal (annotated) → extra beats reported | – | 3 % (`4712` segs) |
 | Other rhythms → called AFib (`CinC O` / pooled `O`) | 7 / – % | 5 / 5 % |
 | CinC noisy → poor | 80 % | 79 % |
-| Inconclusive, all recordings (`N,A,O,V,S,VS`) | ≈ 26 % | **17 %** (`22508` segs) |
-| NSTDB (noise stress, never trained on) → called AFib, 6–24 dB | 0–4 % | 2–6 % (`0 %` at −6/0 dB; `0 %` phone AI) |
+| Inconclusive, all recordings (`N,A,O,V,S,VS`) | ≈ 26 % | **17 %** (`22587` segs) |
+| NSTDB (noise stress, never trained on) → called AFib, 6–24 dB | 0–4 % | 2–6 % (`0 %` at −6/0 dB; `0 %` phone AI at 6–24 dB, `2 %` at 0 dB) |
 
 Which kind of extra beats (beat model, nested cross-validated by patient, `results/train-beats-cv.txt`):
 
@@ -203,11 +203,14 @@ the `2 993` recordings with PR > 200 ms or a first-degree AV block found, at 95.
 
 - **Trade-offs, stated plainly.** Evaluating with nested CV (no threshold peeking across folds) and
   dropping `amplitude_mv` and `intervals` trades clinical-benchmark shortcuts for wrist robustness:
-  in the `ECG_SCALE=0.3` wrist-amplitude check (`results/app-report-wrist-amplitude.txt`), CinC 2017
-  and MIT-BIH stay identical to full scale (`91 %` AF sensitivity, `100 %` AF specificity, `92 %`
-  N→sinus on CinC; `100 %` AF, `92 %` flutter→AF, `93 %` N→sinus on MIT-BIH), whereas on untrained
-  10 s strips below, AF sensitivity fell because 10 s strips carry a third as many beats without
-  duration or voltage cues. Still about a third (`34 %`) of recordings with extra beats stay
+  in the `ECG_SCALE=0.3` wrist-amplitude check (`results/app-report-wrist-amplitude.txt`, which
+  evaluates the shipped full-data model **in-sample** by scaling signal and noise together to test
+  amplitude scale-invariance rather than dry-electrode SNR/P-wave loss), CinC 2017 and MIT-BIH stay
+  identical to full scale (`91 %` AF sensitivity, `100 %` AF specificity, `92 %` N→sinus on CinC;
+  `100 %` AF, `92 %` flutter→AF, `93 %` N→sinus on MIT-BIH), whereas patient-grouped out-of-fold CV
+  (`results/train-cv.txt`) is `78 %` CinC AFib, `97 %` MIT-BIH AFib, and `79 %` noisy → poor. Still
+  on untrained 10 s strips below, AF sensitivity fell because 10 s strips carry a third as many beats
+  without duration or voltage cues, and about a third (`35 %`) of recordings with extra beats stay
   inconclusive: the thresholds favour saying nothing over a wrong name.
 - On the 10 s databases, never trained on for rhythm (`results/short-records.txt`, a third of the
   watch's beats, so pessimistic): AFib found 68 % (`3 290`); normal sinus → AFib 0 %, → extra beats
@@ -226,13 +229,18 @@ The phone runs the ECGFounder foundation model (NEJM AI 2025, MIT licence; singl
 62 MB in the APK) on every clean synced ECG (`signalReason == NONE`, even if the watch rhythm model
 called poor; preprocessed per segment with 0.5 Hz HPF + 50/60 Hz notch and polarity alignment) and
 feeds its 150 label probabilities, with the app's 35 rhythm features, into a second calibrated tree
-model (`phone/src/main/assets/ecg/second_opinion_model.json`, 185 inputs, `af=0.10`, `temp=1.303`).
+model (`phone/src/main/assets/ecg/second_opinion_model.json`, 185 inputs, `af=0.10`, `temp=1.309`).
 Its result is shown as "Second opinion (phone AI)" next to the watch's, never instead of it.
 Trained across all six 30 s datasets using shared folds, out-of-fold beat counts, and an app-only
-`sinus_beneath` gate (`0.94`) matching runtime, it raises pooled AFib sensitivity to **89 %** (vs
-87 % on the watch: MIT-BIH 100 %, INCART 90 %, AFDB 94 %, CPSC 2021 91 %, LTAFDB 87 %, CinC 82 %)
-while holding normal → AFib at 1 % short / 2 % Holter (`1 %` CinC, `0 %` MIT-BIH) and 0 % AFib false
-alarms on NSTDB noise (`-6..24` dB). Details: `tools/ml/ecg-ml/README.md`.
+`sinus_beneath` gate (`0.94`) matching runtime, it raises pooled AFib sensitivity to **90 %** (vs
+86 % on the watch: MIT-BIH 100 %, INCART 95 %, AFDB 93 %, CPSC 2021 91 %, LTAFDB 87 %, CinC 84 %)
+while holding normal → AFib at 1 % short / 2 % Holter (`1 %` CinC, `0 %` MIT-BIH) and `0–2 %` AFib
+on NSTDB noise (`0 %` at `-6`, `6`, `12`, `18`, `24` dB; `2 %` at `0` dB), with `SB → LOW: 74 %`
+(`ltafdb SB`, `n = 72`) after fixing `mitdb_232` ectopic-first bradycardia labeling in
+`tools/ml/ecg-eval/convert.py`. Because held-out paced recordings (`mitdb P`, `n = 219` in
+`results/second-opinion-cv.txt`) flag **23 %** as AFib on the phone AI (vs. **6 %** on the watch),
+the phone skips the ECGFounder second opinion when pacemaker/ICD is set in health answers or BP
+profile. Details: `tools/ml/ecg-ml/README.md`.
 
 ## Re-running
 

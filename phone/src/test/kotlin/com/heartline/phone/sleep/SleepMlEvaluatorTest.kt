@@ -439,7 +439,7 @@ class SleepMlEvaluatorTest {
 
         assertEquals(1, SleepMlEvaluator(repo, { stager }, zone = { zone }, signatureStore = sigStore).evaluateRecentIfNeeded(afterGrace))
         assertEquals(1, calls)
-        assertTrue(persisted.containsKey(sleepDay))
+        assertTrue(persisted[sleepDay]?.startsWith("v${SleepMlEvaluator.MODEL_SIGNATURE_VERSION}:") == true)
 
         // Fresh process with identical motCount/hrCount skips re-staging.
         assertEquals(0, SleepMlEvaluator(repo, { stager }, zone = { zone }, signatureStore = sigStore).evaluateRecentIfNeeded(afterGrace + 60_000L))
@@ -454,6 +454,12 @@ class SleepMlEvaluatorTest {
         // Subsequent restart skips again now that persisted signature reflects 45 motion epochs.
         assertEquals(0, SleepMlEvaluator(repo, { stager }, zone = { zone }, signatureStore = sigStore).evaluateRecentIfNeeded(afterGrace + 180_000L))
         assertEquals(2, calls)
+
+        // Upgrade from legacy unversioned signature forces re-staging and upgrades stored signature prefix.
+        persisted[sleepDay] = "$sleepStart:60:45:60"
+        assertEquals(1, SleepMlEvaluator(repo, { stager }, zone = { zone }, signatureStore = sigStore).evaluateRecentIfNeeded(afterGrace + 240_000L))
+        assertEquals(3, calls)
+        assertTrue(persisted[sleepDay]?.startsWith("v${SleepMlEvaluator.MODEL_SIGNATURE_VERSION}:") == true)
     }
 
     private fun makeActiveEpochs(startMs: Long, count: Int): List<SleepEpoch> =
@@ -468,7 +474,7 @@ class SleepMlEvaluatorTest {
                 vmStd = 0.07f,
                 madVm = 0.045f,
                 axisStdSum = 0.28f,
-                anglezMean = 18f,
+                anglezMean = 18f + ((i % 4) - 1) * 14f,
                 anglezStd = 14f,
                 nHr = 30,
                 hrMean = 78f + (i % 4),
@@ -629,5 +635,105 @@ class SleepMlEvaluatorTest {
         )
         assertEquals(0, eval.evaluateRecentIfNeeded(evalNow))
         assertEquals(0, calls)
+    }
+
+    @Test
+    fun ignoresOneSampleMotionFragmentsAndUsesWithinNightHrNorm() = runBlocking {
+        val zone = ZoneOffset.UTC
+        val day1Start = java.time.LocalDateTime.of(2026, 12, 6, 23, 0).toInstant(zone).toEpochMilli()
+        val day1End = day1Start + 60 * 30_000L
+        val day2Start = day1Start + 86_400_000L
+        val day2End = day2Start + 60 * 30_000L
+
+        // Day 1 has high HR (~90 bpm) and 60 epochs of single-sample motion fragments (nMot == 1).
+        val oneSampleFragments = List(60) { i ->
+            SleepEpoch(
+                epochStartMs = day1Start + i * 30_000L,
+                nMot = 1,
+                enmoMean = 0f,
+                enmoStd = 0f,
+                enmoP90 = 0f,
+                enmoMax = 0f,
+                vmStd = 0f,
+                madVm = 0f,
+                axisStdSum = 0f,
+                anglezMean = 0f,
+                anglezStd = 0f,
+                nHr = 30,
+                hrMean = 90f,
+                hrStd = 1f,
+                hrMin = 88f,
+                hrMax = 92f,
+                hrRmssdProxy = 1f,
+            )
+        }
+        // Day 2 has full motion + identical normalized night HR around 60 bpm.
+        val day2Epochs = makeEpochs(day2Start, 60, withMot = true, withHr = true).map {
+            it.copy(hrMean = 60f + ((it.epochStartMs / 30_000L) % 4))
+        }
+        repo.storeBatch(
+            HrBatch(
+                id = "sanitize-night",
+                minutes = emptyList(),
+                activities = listOf(
+                    ActivityChange(day1Start, WatchActivity.ASLEEP),
+                    ActivityChange(day1End, WatchActivity.PASSIVE),
+                    ActivityChange(day2Start, WatchActivity.ASLEEP),
+                    ActivityChange(day2End, WatchActivity.PASSIVE),
+                ),
+                sleepEpochs = oneSampleFragments + day2Epochs,
+            ),
+        )
+
+        val seenFeatures = mutableListOf<Array<FloatArray>>()
+        val eval = SleepMlEvaluator(
+            heart = repo,
+            stager = {
+                SleepStager { f ->
+                    seenFeatures += f
+                    Array(f.size) { floatArrayOf(0.05f, 0.8f, 0.1f, 0.05f) }
+                }
+            },
+            zone = { zone },
+        )
+        // Day 1 is skipped (nMot == 1 sanitized to 0 -> 0% motion coverage); Day 2 stages once using within-night HR.
+        assertEquals(1, eval.evaluateRecentIfNeeded(day2End + 15 * 60_000L))
+        assertTrue(repo.sleepStagesForDay(SleepAnalyzer.dayOf(day1End, zone)).isEmpty())
+        assertEquals(60, repo.sleepStagesForDay(SleepAnalyzer.dayOf(day2End, zone)).size)
+
+        // Compare against staging Day 2 alone with zero priorNights -> identical features confirm NIGHT normalization.
+        val dbSolo = HeartlineDatabase.inMemory(ApplicationProvider.getApplicationContext())
+        try {
+            val repoSolo = HeartRepository(dbSolo.heart())
+            repoSolo.storeBatch(
+                HrBatch(
+                    id = "solo",
+                    minutes = emptyList(),
+                    activities = listOf(
+                        ActivityChange(day2Start, WatchActivity.ASLEEP),
+                        ActivityChange(day2End, WatchActivity.PASSIVE),
+                    ),
+                    sleepEpochs = day2Epochs,
+                ),
+            )
+            val soloFeatures = mutableListOf<Array<FloatArray>>()
+            val evalSolo = SleepMlEvaluator(
+                heart = repoSolo,
+                stager = {
+                    SleepStager { f ->
+                        soloFeatures += f
+                        Array(f.size) { floatArrayOf(0.05f, 0.8f, 0.1f, 0.05f) }
+                    }
+                },
+                zone = { zone },
+            )
+            assertEquals(1, evalSolo.evaluateRecentIfNeeded(day2End + 15 * 60_000L))
+            assertEquals(seenFeatures.single().size, soloFeatures.single().size)
+            for (i in seenFeatures.single().indices) {
+                org.junit.Assert.assertArrayEquals(soloFeatures.single()[i], seenFeatures.single()[i], 1e-6f)
+            }
+        } finally {
+            dbSolo.close()
+        }
     }
 }

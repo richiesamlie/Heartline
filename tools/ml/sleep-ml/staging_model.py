@@ -13,6 +13,7 @@ import torch
 from torch import nn
 
 from features import (
+    MOTION_MAX_GAP_EPOCHS,
     ROLLING_SCALES,
     _dist_to_active_minutes,
     _fill_short_hr_gaps,
@@ -45,7 +46,6 @@ STAGING_MOTION_FEATURES: list[str] = [
     "log_mad_vm",
     "log_axis_std",
     "axis_std_z",
-    "anglez_mean",
     "log_anglez_std",
     "log_anglez_diff",
     "lids_excess_10m",
@@ -377,17 +377,32 @@ def compute_staging_features(data: dict[str, np.ndarray], hr_norm_mode: str = "n
     for _, _, sl in slices:
         n = sl.stop - sl.start
         mot_valid = (data["n_mot"][sl] > 0) & np.isfinite(data["enmo_mean"][sl])
-        enmo = np.where(mot_valid, np.maximum(0.0, data["enmo_mean"][sl].astype(np.float64)), 0.0)
-        enmo_p90 = np.where(mot_valid, np.maximum(0.0, data["enmo_p90"][sl].astype(np.float64)), 0.0)
-        enmo_max = np.where(mot_valid, np.maximum(0.0, data["enmo_max"][sl].astype(np.float64)), 0.0)
-        enmo_std = np.where(mot_valid, np.maximum(0.0, data["enmo_std"][sl].astype(np.float64)), 0.0)
-        vm_std = np.where(mot_valid, np.maximum(0.0, data["vm_std"][sl].astype(np.float64)), 0.0)
-        mad_vm = np.where(mot_valid, np.maximum(0.0, data["mad_vm"][sl].astype(np.float64)), 0.0)
-        axis_std = np.where(mot_valid, np.maximum(0.0, data["axis_std_sum"][sl].astype(np.float64)), 0.0)
-        anglez = np.where(mot_valid & np.isfinite(data["anglez_mean"][sl]), data["anglez_mean"][sl].astype(np.float64), 0.0)
-        anglez_std = np.where(mot_valid & np.isfinite(data["anglez_std"][sl]), np.maximum(0.0, data["anglez_std"][sl].astype(np.float64)), 0.0)
 
-        log_axis = np.where(mot_valid, np.log1p(axis_std * 1000.0), 0.0)
+        def _mot_interp(key: str, clamp_nonneg: bool = True) -> np.ndarray:
+            vals = data[key][sl].astype(np.float64)
+            finite = mot_valid & np.isfinite(vals)
+            if clamp_nonneg:
+                vals = np.maximum(0.0, vals)
+            raw = np.where(finite, vals, np.nan)
+            return _fill_short_hr_gaps(raw, max_gap=MOTION_MAX_GAP_EPOCHS)
+
+        enmo_interp = _mot_interp("enmo_mean")
+        mot_filled = np.isfinite(enmo_interp)
+        enmo = np.where(mot_filled, enmo_interp, 0.0)
+        enmo_p90 = np.where(mot_filled, _mot_interp("enmo_p90"), 0.0)
+        enmo_max = np.where(mot_filled, _mot_interp("enmo_max"), 0.0)
+        enmo_std = np.where(mot_filled, _mot_interp("enmo_std"), 0.0)
+        vm_std = np.where(mot_filled, _mot_interp("vm_std"), 0.0)
+        mad_vm = np.where(mot_filled, _mot_interp("mad_vm"), 0.0)
+        axis_std = np.where(mot_filled, _mot_interp("axis_std_sum"), 0.0)
+
+        anglez_raw = np.where(mot_valid & np.isfinite(data["anglez_mean"][sl]), data["anglez_mean"][sl].astype(np.float64), np.nan)
+        anglez_interp = _fill_short_hr_gaps(anglez_raw, max_gap=MOTION_MAX_GAP_EPOCHS)
+        anglez = np.where(mot_filled & np.isfinite(anglez_interp), anglez_interp, 0.0)
+        anglez_std_interp = _mot_interp("anglez_std")
+        anglez_std = np.where(mot_filled & np.isfinite(anglez_std_interp), anglez_std_interp, 0.0)
+
+        log_axis = np.where(mot_filled, np.log1p(axis_std * 1000.0), 0.0)
         if sl in prior_mot:
             enmo_floor, ax_med, ax_mad = prior_mot[sl]
         elif mot_valid.any():
@@ -396,20 +411,23 @@ def compute_staging_features(data: dict[str, np.ndarray], hr_norm_mode: str = "n
         else:
             enmo_floor, ax_med, ax_mad = 0.0, 2.0, 0.5
 
-        enmo_exc = np.where(mot_valid, np.maximum(0.0, enmo - enmo_floor), 0.0)
-        enmo_p90_exc = np.where(mot_valid, np.maximum(0.0, enmo_p90 - enmo_floor), 0.0)
-        enmo_max_exc = np.where(mot_valid, np.maximum(0.0, enmo_max - enmo_floor), 0.0)
+        enmo_exc = np.where(mot_filled, np.maximum(0.0, enmo - enmo_floor), 0.0)
+        enmo_p90_exc = np.where(mot_filled, np.maximum(0.0, enmo_p90 - enmo_floor), 0.0)
+        enmo_max_exc = np.where(mot_filled, np.maximum(0.0, enmo_max - enmo_floor), 0.0)
         log_enmo_exc = np.log1p(enmo_exc * 1000.0)
-        log_axis_z = np.where(mot_valid, (log_axis - ax_med) / ax_mad, 0.0)
+        log_axis_z = np.where(mot_filled, (log_axis - ax_med) / ax_mad, 0.0)
 
         anglez_diff = np.zeros(n, dtype=np.float64)
-        if n > 1:
-            both_v = mot_valid[1:] & mot_valid[:-1]
-            anglez_diff[1:] = np.where(both_v, np.abs(anglez[1:] - anglez[:-1]), 0.0)
+        last_v = -1
+        for i in range(n):
+            if mot_valid[i] and np.isfinite(anglez_raw[i]):
+                if last_v >= 0 and (i - last_v) <= (MOTION_MAX_GAP_EPOCHS + 1):
+                    anglez_diff[i] = abs(anglez_raw[i] - anglez_raw[last_v])
+                last_v = i
 
         lids_exc = 100.0 / (1.0 + 21.0 * _rolling_mean(enmo_exc, 21) * 100.0)
-        still_bool = mot_valid & (enmo_exc < 0.012) & (anglez_diff < 5.0) & (axis_std < 0.025)
-        active_bool = mot_valid & ((enmo_exc >= 0.035) | (axis_std >= 0.050))
+        still_bool = mot_filled & (enmo_exc < 0.012) & (anglez_diff < 5.0) & (axis_std < 0.025)
+        active_bool = mot_filled & ((enmo_exc >= 0.035) | (axis_std >= 0.050))
 
         X[sl, col_idx["mot_valid"]] = mot_valid.astype(np.float32)
         X[sl, col_idx["mot_valid_frac_15m"]] = _rolling_mean(mot_valid.astype(np.float64), 31).astype(np.float32)
@@ -421,7 +439,6 @@ def compute_staging_features(data: dict[str, np.ndarray], hr_norm_mode: str = "n
         X[sl, col_idx["log_mad_vm"]] = np.log1p(mad_vm * 1000.0).astype(np.float32)
         X[sl, col_idx["log_axis_std"]] = log_axis.astype(np.float32)
         X[sl, col_idx["axis_std_z"]] = log_axis_z.astype(np.float32)
-        X[sl, col_idx["anglez_mean"]] = anglez.astype(np.float32)
         X[sl, col_idx["log_anglez_std"]] = np.log1p(anglez_std * 10.0).astype(np.float32)
         X[sl, col_idx["log_anglez_diff"]] = np.log1p(anglez_diff).astype(np.float32)
         X[sl, col_idx["lids_excess_10m"]] = lids_exc.astype(np.float32)

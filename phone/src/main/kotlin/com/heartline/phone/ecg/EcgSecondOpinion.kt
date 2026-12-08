@@ -102,6 +102,7 @@ class EcgSecondOpinion internal constructor(
     private val model: () -> RhythmModel?,
     private val onClose: () -> Unit = {},
     private val analyze: (FloatArray, Int, EcgSession) -> EcgAnalysis = EcgAnalyzer::analyze,
+    private val isPacemaker: suspend () -> Boolean = { false },
 ) : AutoCloseable {
     constructor(
         founder: () -> EcgFounder?,
@@ -147,6 +148,10 @@ class EcgSecondOpinion internal constructor(
         val summary = meta.summary as? RecordSummary.Ecg ?: return
         val metrics = summary.metrics ?: return
         if (metrics.secondOpinion != null) return
+        if (isPacemaker()) {
+            HLog.i("Heartline/ECG", "skipped second opinion for ${meta.id}: pacemaker/ICD set")
+            return
+        }
         val (result, af) = withContext(OnnxInferenceDispatcher) {
             assess(wave, meta.sampleRateHz, summary.leadOffRatio, metrics.segmentStarts)
         } ?: return
@@ -171,7 +176,11 @@ class EcgSecondOpinion internal constructor(
             return out
         }
 
-        fun fromAssets(context: Context, idleScope: CoroutineScope? = null): EcgSecondOpinion {
+        fun fromAssets(
+            context: Context,
+            idleScope: CoroutineScope? = null,
+            isPacemaker: suspend () -> Boolean = { false },
+        ): EcgSecondOpinion {
             val founderHolder = RetryableHolder(
                 idleTimeoutMs = MlModelRegistry.DEFAULT_IDLE_TIMEOUT_MS,
                 idleScope = idleScope,
@@ -186,10 +195,15 @@ class EcgSecondOpinion internal constructor(
                     RhythmModel.parse(context.assets.open(MODEL_ASSET).use { it.readBytes().decodeToString() })
                 }.onFailure { HLog.w("Heartline/ECG", "second opinion model unavailable", it) }.getOrNull()
             }
-            return EcgSecondOpinion(founderHolder::get, modelHolder::get) {
-                founderHolder.close()
-                modelHolder.close()
-            }
+            return EcgSecondOpinion(
+                founder = founderHolder::get,
+                model = modelHolder::get,
+                onClose = {
+                    founderHolder.close()
+                    modelHolder.close()
+                },
+                isPacemaker = isPacemaker,
+            )
         }
     }
 }

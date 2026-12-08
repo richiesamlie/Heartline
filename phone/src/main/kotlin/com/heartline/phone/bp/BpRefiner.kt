@@ -207,9 +207,10 @@ class BpRefiner(
         val width50Ms: Double,
         val reflectionDelayMs: Double,
         val reflectionIndex: Double,
+        val inverted: Boolean,
     )
 
-    private class CachingEmbedder(private val delegate: PpgEmbedder) : PpgEmbedder {
+    internal class CachingEmbedder(private val delegate: PpgEmbedder) : PpgEmbedder {
         private val cache = object : LinkedHashMap<EmbeddingKey, DoubleArray>(64, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<EmbeddingKey, DoubleArray>): Boolean = size > MAX_CACHE_ENTRIES
         }
@@ -228,6 +229,7 @@ class BpRefiner(
                 width50Ms = features.width50Ms,
                 reflectionDelayMs = features.reflectionDelayMs,
                 reflectionIndex = features.reflectionIndex,
+                inverted = features.inverted,
             )
             synchronized(cache) { cache[key]?.let { return it } }
             val computed = delegate.embed(ppg, fs, features) ?: return null

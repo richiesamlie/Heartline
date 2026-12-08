@@ -152,7 +152,9 @@ def label_of(cover, beats):
         sv = bool(sym & ECTOPIC_S) or "(AB" in r
         return "VS" if v and sv else "V" if v else "S" if sv else "N"
     if r == {"(SBR"}:
-        return "SB"
+        v = bool(sym & ECTOPIC_V)
+        sv = bool(sym & ECTOPIC_S)
+        return "VS" if v and sv else "V" if v else "S" if sv else "SB"
     if cover.get("(SVTA", 0) >= 0.8:
         return "SVT"
     return "O"

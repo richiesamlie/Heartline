@@ -36,8 +36,8 @@ enum class SleepTimeMode {
 
 /**
  * Pure-Kotlin feature extraction matching Track 2 Python pipelines verbatim:
- * - Sleep/Wake GBDT features (`tools/ml/sleep-ml/features.py`, 57 or 39 features)
- * - 4-Class staging ONNX features (`tools/ml/sleep-ml/staging_model.py`, 96 / 94 / 89 features)
+ * - Sleep/Wake GBDT features (`tools/ml/sleep-ml/features.py`, 56 or 38 features)
+ * - 4-Class staging ONNX features (`tools/ml/sleep-ml/staging_model.py`, 95 / 93 / 88 features)
  * - van Hees / Heartline 20-minute bout filtering (`postprocess_sleep_bouts`).
  */
 object SleepMlFeatures {
@@ -59,7 +59,6 @@ object SleepMlFeatures {
                 "vm_std",
                 "mad_vm",
                 "axis_std_sum",
-                "anglez_mean",
                 "anglez_std",
                 "anglez_diff_abs",
                 "lids_10m",
@@ -112,7 +111,6 @@ object SleepMlFeatures {
                 "log_mad_vm",
                 "log_axis_std",
                 "axis_std_z",
-                "anglez_mean",
                 "log_anglez_std",
                 "log_anglez_diff",
                 "lids_excess_10m",
@@ -216,51 +214,73 @@ object SleepMlFeatures {
         if (n == 0) return emptyArray()
 
         val motValid = BooleanArray(n)
-        val enmo = DoubleArray(n)
-        val enmoP90 = DoubleArray(n)
-        val enmoMax = DoubleArray(n)
-        val enmoStd = DoubleArray(n)
-        val vmStd = DoubleArray(n)
-        val madVm = DoubleArray(n)
-        val axisStd = DoubleArray(n)
-        val anglez = DoubleArray(n)
-        val anglezStd = DoubleArray(n)
-        val logEnmo = DoubleArray(n)
-        val logEnmoP90 = DoubleArray(n)
-        val logEnmoMax = DoubleArray(n)
-        val logEnmoStd = DoubleArray(n)
+        val enmoRaw = DoubleArray(n) { Double.NaN }
+        val enmoP90Raw = DoubleArray(n) { Double.NaN }
+        val enmoMaxRaw = DoubleArray(n) { Double.NaN }
+        val enmoStdRaw = DoubleArray(n) { Double.NaN }
+        val vmStdRaw = DoubleArray(n) { Double.NaN }
+        val madVmRaw = DoubleArray(n) { Double.NaN }
+        val axisStdRaw = DoubleArray(n) { Double.NaN }
+        val anglezRaw = DoubleArray(n) { Double.NaN }
+        val anglezStdRaw = DoubleArray(n) { Double.NaN }
 
         for (i in 0 until n) {
             val ep = epochs[i]
             val mv = ep.nMot > 0 && ep.enmoMean.isFiniteValue()
             motValid[i] = mv
             if (mv) {
-                enmo[i] = safeNonNeg(ep.enmoMean)
-                enmoP90[i] = safeNonNeg(ep.enmoP90)
-                enmoMax[i] = safeNonNeg(ep.enmoMax)
-                enmoStd[i] = safeNonNeg(ep.enmoStd)
-                vmStd[i] = safeNonNeg(ep.vmStd)
-                madVm[i] = safeNonNeg(ep.madVm)
-                axisStd[i] = safeNonNeg(ep.axisStdSum)
-                anglez[i] = ep.anglezMean.finiteOr(0.0)
-                anglezStd[i] = ep.anglezStd.finiteOr(0.0)
+                enmoRaw[i] = safeNonNegNanMissing(ep.enmoMean)
+                enmoP90Raw[i] = safeNonNegNanMissing(ep.enmoP90)
+                enmoMaxRaw[i] = safeNonNegNanMissing(ep.enmoMax)
+                enmoStdRaw[i] = safeNonNegNanMissing(ep.enmoStd)
+                vmStdRaw[i] = safeNonNegNanMissing(ep.vmStd)
+                madVmRaw[i] = safeNonNegNanMissing(ep.madVm)
+                axisStdRaw[i] = safeNonNegNanMissing(ep.axisStdSum)
+                anglezRaw[i] = ep.anglezMean.finiteOr(Double.NaN)
+                anglezStdRaw[i] = safeNonNegNanMissing(ep.anglezStd)
             }
-            logEnmo[i] = ln(1.0 + enmo[i] * 1000.0)
-            logEnmoP90[i] = ln(1.0 + enmoP90[i] * 1000.0)
-            logEnmoMax[i] = ln(1.0 + enmoMax[i] * 1000.0)
-            logEnmoStd[i] = ln(1.0 + enmoStd[i] * 1000.0)
         }
 
+        val enmoInterp = fillShortGaps(enmoRaw, maxGap = MOTION_MAX_GAP_EPOCHS)
+        val enmoP90Interp = fillShortGaps(enmoP90Raw, maxGap = MOTION_MAX_GAP_EPOCHS)
+        val enmoMaxInterp = fillShortGaps(enmoMaxRaw, maxGap = MOTION_MAX_GAP_EPOCHS)
+        val enmoStdInterp = fillShortGaps(enmoStdRaw, maxGap = MOTION_MAX_GAP_EPOCHS)
+        val vmStdInterp = fillShortGaps(vmStdRaw, maxGap = MOTION_MAX_GAP_EPOCHS)
+        val madVmInterp = fillShortGaps(madVmRaw, maxGap = MOTION_MAX_GAP_EPOCHS)
+        val axisStdInterp = fillShortGaps(axisStdRaw, maxGap = MOTION_MAX_GAP_EPOCHS)
+        val anglezInterp = fillShortGaps(anglezRaw, maxGap = MOTION_MAX_GAP_EPOCHS)
+        val anglezStdInterp = fillShortGaps(anglezStdRaw, maxGap = MOTION_MAX_GAP_EPOCHS)
+
+        val motFilled = BooleanArray(n) { enmoInterp[it].isFinite() }
+        val enmo = DoubleArray(n) { if (motFilled[it]) enmoInterp[it] else 0.0 }
+        val enmoP90 = DoubleArray(n) { if (motFilled[it] && enmoP90Interp[it].isFinite()) enmoP90Interp[it] else 0.0 }
+        val enmoMax = DoubleArray(n) { if (motFilled[it] && enmoMaxInterp[it].isFinite()) enmoMaxInterp[it] else 0.0 }
+        val enmoStd = DoubleArray(n) { if (motFilled[it] && enmoStdInterp[it].isFinite()) enmoStdInterp[it] else 0.0 }
+        val vmStd = DoubleArray(n) { if (motFilled[it] && vmStdInterp[it].isFinite()) vmStdInterp[it] else 0.0 }
+        val madVm = DoubleArray(n) { if (motFilled[it] && madVmInterp[it].isFinite()) madVmInterp[it] else 0.0 }
+        val axisStd = DoubleArray(n) { if (motFilled[it] && axisStdInterp[it].isFinite()) axisStdInterp[it] else 0.0 }
+        val anglez = DoubleArray(n) { if (motFilled[it] && anglezInterp[it].isFinite()) anglezInterp[it] else 0.0 }
+        val anglezStd = DoubleArray(n) { if (motFilled[it] && anglezStdInterp[it].isFinite()) anglezStdInterp[it] else 0.0 }
+
+        val logEnmo = DoubleArray(n) { ln(1.0 + enmo[it] * 1000.0) }
+        val logEnmoP90 = DoubleArray(n) { ln(1.0 + enmoP90[it] * 1000.0) }
+        val logEnmoMax = DoubleArray(n) { ln(1.0 + enmoMax[it] * 1000.0) }
+        val logEnmoStd = DoubleArray(n) { ln(1.0 + enmoStd[it] * 1000.0) }
+
         val anglezDiff = DoubleArray(n)
-        for (i in 1 until n) {
-            if (motValid[i] && motValid[i - 1]) {
-                anglezDiff[i] = abs(anglez[i] - anglez[i - 1])
+        var lastValidAz = -1
+        for (i in 0 until n) {
+            if (motValid[i] && anglezRaw[i].isFinite()) {
+                if (lastValidAz >= 0 && (i - lastValidAz) <= (MOTION_MAX_GAP_EPOCHS + 1)) {
+                    anglezDiff[i] = abs(anglezRaw[i] - anglezRaw[lastValidAz])
+                }
+                lastValidAz = i
             }
         }
         val enmoMean21 = rollingMeanNearest(enmo, 21)
         val lids = DoubleArray(n) { 100.0 / (1.0 + 21.0 * enmoMean21[it] * 100.0) }
-        val stillBool = BooleanArray(n) { motValid[it] && enmo[it] < 0.015 && anglezDiff[it] < 5.0 }
-        val activeBool = BooleanArray(n) { motValid[it] && enmo[it] >= 0.05 }
+        val stillBool = BooleanArray(n) { motFilled[it] && enmo[it] < 0.015 && anglezDiff[it] < 5.0 }
+        val activeBool = BooleanArray(n) { motFilled[it] && enmo[it] >= 0.05 }
         val stillRun = stillRunMinutes(stillBool)
         val distActive = distToActiveMinutes(activeBool)
         val flip5 = DoubleArray(n) { if (anglezDiff[it] > 5.0) 1.0 else 0.0 }
@@ -287,14 +307,13 @@ object SleepMlFeatures {
             r[5] = cleanFloat(vmStd[i])
             r[6] = cleanFloat(madVm[i])
             r[7] = cleanFloat(axisStd[i])
-            r[8] = cleanFloat(anglez[i])
-            r[9] = cleanFloat(anglezStd[i])
-            r[10] = cleanFloat(anglezDiff[i])
-            r[11] = cleanFloat(lids[i])
-            r[12] = if (stillBool[i]) 1f else 0f
-            r[13] = cleanFloat(stillRun[i])
-            r[14] = cleanFloat(distActive[i])
-            var col = 15
+            r[8] = cleanFloat(anglezStd[i])
+            r[9] = cleanFloat(anglezDiff[i])
+            r[10] = cleanFloat(lids[i])
+            r[11] = if (stillBool[i]) 1f else 0f
+            r[12] = cleanFloat(stillRun[i])
+            r[13] = cleanFloat(distActive[i])
+            var col = 14
             for (scaleSet in rollMotMeans) {
                 for (arr in scaleSet) {
                     r[col++] = cleanFloat(arr[i])
@@ -376,54 +395,78 @@ object SleepMlFeatures {
         if (n == 0) return emptyArray()
 
         val motValid = BooleanArray(n)
-        val enmo = DoubleArray(n)
-        val enmoP90 = DoubleArray(n)
-        val enmoMax = DoubleArray(n)
-        val enmoStd = DoubleArray(n)
-        val vmStd = DoubleArray(n)
-        val madVm = DoubleArray(n)
-        val axisStd = DoubleArray(n)
-        val anglez = DoubleArray(n)
-        val anglezStd = DoubleArray(n)
-        val logAxis = DoubleArray(n)
+        val enmoRaw = DoubleArray(n) { Double.NaN }
+        val enmoP90Raw = DoubleArray(n) { Double.NaN }
+        val enmoMaxRaw = DoubleArray(n) { Double.NaN }
+        val enmoStdRaw = DoubleArray(n) { Double.NaN }
+        val vmStdRaw = DoubleArray(n) { Double.NaN }
+        val madVmRaw = DoubleArray(n) { Double.NaN }
+        val axisStdRaw = DoubleArray(n) { Double.NaN }
+        val anglezRaw = DoubleArray(n) { Double.NaN }
+        val anglezStdRaw = DoubleArray(n) { Double.NaN }
 
         for (i in 0 until n) {
             val ep = epochs[i]
             val mv = ep.nMot > 0 && ep.enmoMean.isFiniteValue()
             motValid[i] = mv
             if (mv) {
-                enmo[i] = safeNonNeg(ep.enmoMean)
-                enmoP90[i] = safeNonNeg(ep.enmoP90)
-                enmoMax[i] = safeNonNeg(ep.enmoMax)
-                enmoStd[i] = safeNonNeg(ep.enmoStd)
-                vmStd[i] = safeNonNeg(ep.vmStd)
-                madVm[i] = safeNonNeg(ep.madVm)
-                axisStd[i] = safeNonNeg(ep.axisStdSum)
-                anglez[i] = ep.anglezMean.finiteOr(0.0)
-                anglezStd[i] = safeNonNeg(ep.anglezStd)
-                logAxis[i] = ln(1.0 + axisStd[i] * 1000.0)
+                enmoRaw[i] = safeNonNegNanMissing(ep.enmoMean)
+                enmoP90Raw[i] = safeNonNegNanMissing(ep.enmoP90)
+                enmoMaxRaw[i] = safeNonNegNanMissing(ep.enmoMax)
+                enmoStdRaw[i] = safeNonNegNanMissing(ep.enmoStd)
+                vmStdRaw[i] = safeNonNegNanMissing(ep.vmStd)
+                madVmRaw[i] = safeNonNegNanMissing(ep.madVm)
+                axisStdRaw[i] = safeNonNegNanMissing(ep.axisStdSum)
+                anglezRaw[i] = ep.anglezMean.finiteOr(Double.NaN)
+                anglezStdRaw[i] = safeNonNegNanMissing(ep.anglezStd)
             }
         }
 
+        val enmoInterp = fillShortGaps(enmoRaw, maxGap = MOTION_MAX_GAP_EPOCHS)
+        val enmoP90Interp = fillShortGaps(enmoP90Raw, maxGap = MOTION_MAX_GAP_EPOCHS)
+        val enmoMaxInterp = fillShortGaps(enmoMaxRaw, maxGap = MOTION_MAX_GAP_EPOCHS)
+        val enmoStdInterp = fillShortGaps(enmoStdRaw, maxGap = MOTION_MAX_GAP_EPOCHS)
+        val vmStdInterp = fillShortGaps(vmStdRaw, maxGap = MOTION_MAX_GAP_EPOCHS)
+        val madVmInterp = fillShortGaps(madVmRaw, maxGap = MOTION_MAX_GAP_EPOCHS)
+        val axisStdInterp = fillShortGaps(axisStdRaw, maxGap = MOTION_MAX_GAP_EPOCHS)
+        val anglezInterp = fillShortGaps(anglezRaw, maxGap = MOTION_MAX_GAP_EPOCHS)
+        val anglezStdInterp = fillShortGaps(anglezStdRaw, maxGap = MOTION_MAX_GAP_EPOCHS)
+
+        val motFilled = BooleanArray(n) { enmoInterp[it].isFinite() }
+        val enmo = DoubleArray(n) { if (motFilled[it]) enmoInterp[it] else 0.0 }
+        val enmoP90 = DoubleArray(n) { if (motFilled[it] && enmoP90Interp[it].isFinite()) enmoP90Interp[it] else 0.0 }
+        val enmoMax = DoubleArray(n) { if (motFilled[it] && enmoMaxInterp[it].isFinite()) enmoMaxInterp[it] else 0.0 }
+        val enmoStd = DoubleArray(n) { if (motFilled[it] && enmoStdInterp[it].isFinite()) enmoStdInterp[it] else 0.0 }
+        val vmStd = DoubleArray(n) { if (motFilled[it] && vmStdInterp[it].isFinite()) vmStdInterp[it] else 0.0 }
+        val madVm = DoubleArray(n) { if (motFilled[it] && madVmInterp[it].isFinite()) madVmInterp[it] else 0.0 }
+        val axisStd = DoubleArray(n) { if (motFilled[it] && axisStdInterp[it].isFinite()) axisStdInterp[it] else 0.0 }
+        val anglez = DoubleArray(n) { if (motFilled[it] && anglezInterp[it].isFinite()) anglezInterp[it] else 0.0 }
+        val anglezStd = DoubleArray(n) { if (motFilled[it] && anglezStdInterp[it].isFinite()) anglezStdInterp[it] else 0.0 }
+        val logAxis = DoubleArray(n) { if (motFilled[it]) ln(1.0 + axisStd[it] * 1000.0) else 0.0 }
+
         val (enmoFloor, axMed, axMad) = resolveStagingMotionStats(motValid, enmo, logAxis, priorNights, hrNormMode)
 
-        val enmoExc = DoubleArray(n) { if (motValid[it]) max(0.0, enmo[it] - enmoFloor) else 0.0 }
-        val enmoP90Exc = DoubleArray(n) { if (motValid[it]) max(0.0, enmoP90[it] - enmoFloor) else 0.0 }
-        val enmoMaxExc = DoubleArray(n) { if (motValid[it]) max(0.0, enmoMax[it] - enmoFloor) else 0.0 }
+        val enmoExc = DoubleArray(n) { if (motFilled[it]) max(0.0, enmo[it] - enmoFloor) else 0.0 }
+        val enmoP90Exc = DoubleArray(n) { if (motFilled[it]) max(0.0, enmoP90[it] - enmoFloor) else 0.0 }
+        val enmoMaxExc = DoubleArray(n) { if (motFilled[it]) max(0.0, enmoMax[it] - enmoFloor) else 0.0 }
         val logEnmoExc = DoubleArray(n) { ln(1.0 + enmoExc[it] * 1000.0) }
-        val logAxisZ = DoubleArray(n) { if (motValid[it]) (logAxis[it] - axMed) / axMad else 0.0 }
+        val logAxisZ = DoubleArray(n) { if (motFilled[it]) (logAxis[it] - axMed) / axMad else 0.0 }
 
         val anglezDiff = DoubleArray(n)
-        for (i in 1 until n) {
-            if (motValid[i] && motValid[i - 1]) {
-                anglezDiff[i] = abs(anglez[i] - anglez[i - 1])
+        var lastValidAz = -1
+        for (i in 0 until n) {
+            if (motValid[i] && anglezRaw[i].isFinite()) {
+                if (lastValidAz >= 0 && (i - lastValidAz) <= (MOTION_MAX_GAP_EPOCHS + 1)) {
+                    anglezDiff[i] = abs(anglezRaw[i] - anglezRaw[lastValidAz])
+                }
+                lastValidAz = i
             }
         }
 
         val enmoExcMean21 = rollingMeanNearest(enmoExc, 21)
         val lidsExc = DoubleArray(n) { 100.0 / (1.0 + 21.0 * enmoExcMean21[it] * 100.0) }
-        val stillBool = BooleanArray(n) { motValid[it] && enmoExc[it] < 0.012 && anglezDiff[it] < 5.0 && axisStd[it] < 0.025 }
-        val activeBool = BooleanArray(n) { motValid[it] && (enmoExc[it] >= 0.035 || axisStd[it] >= 0.050) }
+        val stillBool = BooleanArray(n) { motFilled[it] && enmoExc[it] < 0.012 && anglezDiff[it] < 5.0 && axisStd[it] < 0.025 }
+        val activeBool = BooleanArray(n) { motFilled[it] && (enmoExc[it] >= 0.035 || axisStd[it] >= 0.050) }
         val stillRun = stillRunMinutes(stillBool)
         val distActive = distToActiveMinutes(activeBool)
         val motValidFrac15 = rollingMeanNearest(DoubleArray(n) { if (motValid[it]) 1.0 else 0.0 }, 31)
@@ -534,15 +577,14 @@ object SleepMlFeatures {
             r[7] = cleanFloat(ln(1.0 + madVm[i] * 1000.0))
             r[8] = cleanFloat(logAxis[i])
             r[9] = cleanFloat(logAxisZ[i])
-            r[10] = cleanFloat(anglez[i])
-            r[11] = cleanFloat(ln(1.0 + anglezStd[i] * 10.0))
-            r[12] = cleanFloat(ln(1.0 + anglezDiff[i]))
-            r[13] = cleanFloat(lidsExc[i])
-            r[14] = if (stillBool[i]) 1f else 0f
-            r[15] = cleanFloat(stillRun[i])
-            r[16] = cleanFloat(distActive[i])
+            r[10] = cleanFloat(ln(1.0 + anglezStd[i] * 10.0))
+            r[11] = cleanFloat(ln(1.0 + anglezDiff[i]))
+            r[12] = cleanFloat(lidsExc[i])
+            r[13] = if (stillBool[i]) 1f else 0f
+            r[14] = cleanFloat(stillRun[i])
+            r[15] = cleanFloat(distActive[i])
 
-            var col = 17
+            var col = 16
             for (scaleSet in rollStagingMot) {
                 for (arr in scaleSet) {
                     r[col++] = cleanFloat(arr[i])
@@ -989,5 +1031,6 @@ object SleepMlFeatures {
         return lo
     }
 
+    private const val MOTION_MAX_GAP_EPOCHS = 12
     private const val CAUSAL_MIN_PRIOR_EPOCHS = 60
 }

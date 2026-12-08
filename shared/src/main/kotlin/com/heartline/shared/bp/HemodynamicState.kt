@@ -136,7 +136,8 @@ object HemodynamicStateClassifier {
     fun assess(
         features: PpgFeatureVector,
         calibration: BpCalibration,
-        context: MeasurementContext = MeasurementContext.NONE
+        context: MeasurementContext = MeasurementContext.NONE,
+        irFeatures: PpgFeatureVector? = null
     ): StateAssessment {
         val profile = calibration.profile
         if (features.version < PpgFeatureVector.STATE_VERSION) return StateAssessment.STEADY
@@ -145,9 +146,8 @@ object HemodynamicStateClassifier {
             return StateAssessment(HemodynamicState.IRREGULAR, StateReason.IRREGULAR_RHYTHM)
         }
         val refHr = calibration.referenceHeartRate()
-        val refPi = calibration.referencePerfusionIndex()
         val hrRise = features.heartRateBpm - refHr
-        val piRatio = if (refPi > 0 && features.perfusionIndex > 0) features.perfusionIndex / refPi else null
+        val piRatio = calibration.perfusionRatio(features, irFeatures)
         val changing = abs(features.hrSlopeBpmPerS) > TRANSIENT_HR_SLOPE
         val amplitudeChanging = abs(features.amplitudeTrend) > TRANSIENT_AMPLITUDE
 

@@ -29,6 +29,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -379,5 +380,27 @@ class SleepEpochCollectorTest {
             shadowOf(context.getSystemService(PowerManager::class.java)!!).setIsPowerSaveMode(false)
             stopKoin()
         }
+    }
+
+    @Test
+    fun recordHrValuesPreservesFractionalPassiveBpmIntoSleepEpoch() {
+        val base = 1_800_000_000_000L
+        val collector = SleepEpochCollector(clockMs = { base + 45_000L })
+        collector.recordHrValues(
+            listOf(
+                base + 1_000L to 58.2,
+                base + 2_000L to 58.7,
+                base + 3_000L to 58.1,
+            ),
+        )
+        val ep = collector.drainCompleted().single()
+        assertEquals(3, ep.nHr)
+        assertTrue((ep.hrStd ?: 0f) > 0f)
+        assertTrue((ep.hrRmssdProxy ?: 0f) > 0f)
+        assertTrue(ep.hrRmssdProxy!! < 0.6f)
+
+        assertEquals(62.4, PassiveHeartRateService.sanitizePassiveBpmDouble(62.4)!!, 1e-6)
+        assertNull(PassiveHeartRateService.sanitizePassiveBpmDouble(Double.NaN))
+        assertNull(PassiveHeartRateService.sanitizePassiveBpmDouble(24.9))
     }
 }

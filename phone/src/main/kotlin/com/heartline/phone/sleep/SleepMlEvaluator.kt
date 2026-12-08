@@ -182,18 +182,15 @@ class SleepMlEvaluator internal constructor(
                 val stored = heart.sleepEpochsBetween(startEpoch, endExclusive).associateBy { it.epochStartMs }
                 val grid = List(nEpochs) { i ->
                     val t = startEpoch + i * EPOCH_MS
-                    stored[t] ?: SleepEpoch(t)
+                    stored[t]?.let(::sanitizeEpoch) ?: SleepEpoch(t)
                 }
                 val motCount = grid.count { it.nMot > 0 && it.enmoMean?.isFinite() == true }
                 val hrCount = grid.count { it.nHr > 0 && it.hrMean?.isFinite() == true }
                 val priorSnapshot = priorNights.toList()
-                if (!isEarlyWake && motCount >= MIN_STAGING_EPOCHS && hrCount >= MIN_STAGING_EPOCHS) {
-                    priorNights += grid
-                }
 
                 val motCov = motCount.toDouble() / nEpochs
                 val hrCov = hrCount.toDouble() / nEpochs
-                val sig = "$startEpoch:$nEpochs:$motCount:$hrCount"
+                val sig = "v$MODEL_SIGNATURE_VERSION:$startEpoch:$nEpochs:$motCount:$hrCount"
                 if (nEpochs < MIN_STAGING_EPOCHS || motCov < MIN_MOT_COVERAGE || hrCov < MIN_HR_COVERAGE) {
                     if (lastSkipSignature.put(day.day, sig) != sig) {
                         HLog.i(
@@ -203,6 +200,9 @@ class SleepMlEvaluator internal constructor(
                         )
                     }
                     continue
+                }
+                if (!isEarlyWake) {
+                    priorNights += grid
                 }
                 if (lastSignature[day.day] == sig) continue
                 if (!lastSignature.containsKey(day.day)) {
@@ -222,7 +222,7 @@ class SleepMlEvaluator internal constructor(
                 val features = SleepMlFeatures.computeStagingFeatures(
                     epochs = grid,
                     priorNights = priorSnapshot,
-                    hrNormMode = SleepHrNormMode.CAUSAL_PRIOR,
+                    hrNormMode = SleepHrNormMode.NIGHT,
                     timeMode = SleepTimeMode.BOTH,
                 )
                 val probs = withContext(OnnxInferenceDispatcher) {
@@ -261,12 +261,20 @@ class SleepMlEvaluator internal constructor(
                         "(wake=${wakeEp / 2}m light=${lightEp / 2}m deep=${deepEp / 2}m rem=${remEp / 2}m)",
                 )
                 runCatching {
+                    val ovModel = overnightWake()
+                    val flModel = freeLivingWake()
                     val (overnightProbs, freeLivingProbs) = withContext(OnnxInferenceDispatcher) {
-                        classifyOvernightShadow(grid, priorSnapshot) to classifyFreeLivingShadow(grid)
+                        ovModel?.predictProbabilities(
+                            epochs = grid,
+                            priorNights = priorSnapshot,
+                            hrNormMode = SleepHrNormMode.NIGHT,
+                        ) to flModel?.predictProbabilities(epochs = grid)
                     }
                     if (overnightProbs != null || freeLivingProbs != null) {
-                        val overnightMin = overnightProbs?.let { p -> "${p.count { it >= 0.5 } / 2}m" } ?: "-"
-                        val freeLivingMin = freeLivingProbs?.let { p -> "${p.count { it >= 0.5 } / 2}m" } ?: "-"
+                        val ovThr = ovModel?.defaultThreshold ?: 0.5
+                        val flThr = flModel?.defaultThreshold ?: 0.5
+                        val overnightMin = overnightProbs?.let { p -> "${p.count { it >= ovThr } / 2}m" } ?: "-"
+                        val freeLivingMin = freeLivingProbs?.let { p -> "${p.count { it >= flThr } / 2}m" } ?: "-"
                         HLog.i(
                             TAG,
                             "shadow sleep day=${day.day} overnight_asleep=$overnightMin freeliving_asleep=$freeLivingMin",
@@ -321,7 +329,7 @@ class SleepMlEvaluator internal constructor(
         val stored = heart.sleepEpochsBetween(startEpoch, evalEndExclusive).associateBy { it.epochStartMs }
         val fullGrid = List(totalEpochs) { i ->
             val t = startEpoch + i * EPOCH_MS
-            stored[t] ?: SleepEpoch(t)
+            stored[t]?.let(::sanitizeEpoch) ?: SleepEpoch(t)
         }
         // Only treat trailing wake as real up to the newest motion-backed epoch so unflushed tail
         // gaps never trigger a premature wake cutoff.
@@ -363,6 +371,24 @@ class SleepMlEvaluator internal constructor(
         }
     }
 
+    private fun sanitizeEpoch(epoch: SleepEpoch): SleepEpoch =
+        if (epoch.nMot <= 1) {
+            epoch.copy(
+                nMot = 0,
+                enmoMean = null,
+                enmoStd = null,
+                enmoP90 = null,
+                enmoMax = null,
+                vmStd = null,
+                madVm = null,
+                axisStdSum = null,
+                anglezMean = null,
+                anglezStd = null,
+            )
+        } else {
+            epoch
+        }
+
     /** Shadow inference using bundled overnight motion+HR GBDT (`sleep/overnight_motion_hr_gbdt.json`). */
     internal fun classifyOvernightShadow(
         epochs: List<SleepEpoch>,
@@ -370,7 +396,7 @@ class SleepMlEvaluator internal constructor(
     ): DoubleArray? = overnightWake()?.predictProbabilities(
         epochs = epochs,
         priorNights = priorNights,
-        hrNormMode = SleepHrNormMode.CAUSAL_PRIOR,
+        hrNormMode = SleepHrNormMode.NIGHT,
     )
 
     /** Shadow inference using bundled free-living motion GBDT (`sleep/freeliving_motion_gbdt.json`). */
@@ -397,6 +423,7 @@ class SleepMlEvaluator internal constructor(
     companion object {
         const val OVERNIGHT_MODEL_ASSET = "sleep/overnight_motion_hr_gbdt.json"
         const val FREELIVING_MODEL_ASSET = "sleep/freeliving_motion_gbdt.json"
+        const val MODEL_SIGNATURE_VERSION = 2
         const val EPOCH_MS = 30_000L
         const val LOOKBACK_DAYS = 7
         const val COMPLETED_GRACE_MS = 10 * 60_000L

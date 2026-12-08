@@ -403,12 +403,15 @@ class PassiveHeartRateService :
         val steps = dataPoints.getData(DataType.STEPS).map {
             StepSpan(it.getStartInstant(boot).toEpochMilli(), it.getEndInstant(boot).toEpochMilli(), it.value)
         }
-        val samples = dataPoints.getData(DataType.HEART_RATE_BPM).mapNotNull { point ->
-            val bpm = sanitizePassiveBpm(point.value) ?: return@mapNotNull null
-            HrSample(tsMs = point.getTimeInstant(boot).toEpochMilli(), bpm = bpm, ibiMs = emptyList(), onBody = true)
+        val rawHr = dataPoints.getData(DataType.HEART_RATE_BPM).mapNotNull { point ->
+            val bpm = sanitizePassiveBpmDouble(point.value) ?: return@mapNotNull null
+            point.getTimeInstant(boot).toEpochMilli() to bpm
+        }
+        val samples = rawHr.map { (tsMs, bpm) ->
+            HrSample(tsMs = tsMs, bpm = kotlin.math.round(bpm).toInt(), ibiMs = emptyList(), onBody = true)
         }
         val app = applicationContext
-        submit(app) { processDataPoints(app, steps, samples, receivedAtMs) }
+        submit(app) { processDataPoints(app, steps, samples, rawHr, receivedAtMs) }
     }
 
     override fun onUserActivityInfoReceived(info: UserActivityInfo) {
@@ -427,6 +430,7 @@ class PassiveHeartRateService :
         app: Context,
         steps: List<StepSpan>,
         samples: List<HrSample>,
+        rawHr: List<Pair<Long, Double>>,
         receivedAtMs: Long,
     ) {
         if (steps.isNotEmpty()) store.recordSteps(steps)
@@ -440,9 +444,9 @@ class PassiveHeartRateService :
         if (steps.isNotEmpty()) StandTrigger.onSteps(app, receivedAtMs)
         val battery = PowerGuard.batteryPercent(app)?.let { "$it%" } ?: "?"
         HLog.i("Heartline/Monitor", "passive HR: ${samples.size} samples, steps: ${steps.sumOf { it.steps }}, battery=$battery")
-        RawCapture.values("healthServices.HEART_RATE_BPM", listOf("bpm"), samples.map { it.tsMs to floatArrayOf(it.bpm.toFloat()) })
+        RawCapture.values("healthServices.HEART_RATE_BPM", listOf("bpm"), rawHr.map { it.first to floatArrayOf(it.second.toFloat()) })
         if (samples.isNotEmpty()) {
-            if (sleepCollector.isCollectingWindow) sleepCollector.recordHrSamples(samples)
+            if (sleepCollector.isCollectingWindow) sleepCollector.recordHrValues(rawHr)
             heart.onPassive(samples)
         }
     }
@@ -502,6 +506,9 @@ class PassiveHeartRateService :
         }
 
         internal fun sanitizePassiveBpm(value: Double): Int? = value.toInt().takeIf { it in VALID_BPM }
+
+        internal fun sanitizePassiveBpmDouble(value: Double): Double? =
+            value.takeIf { it.isFinite() && it >= VALID_BPM.first && it <= VALID_BPM.last }
     }
 }
 

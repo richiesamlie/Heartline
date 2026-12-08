@@ -14,7 +14,7 @@ import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier
 
 from datasets import is_inside_git_repo
-from features import HR_FEATURES, MOTION_FEATURES, _group_recordings, compute_features, count_sleep_bouts, hdcza_baseline_predict, postprocess_sleep_bouts
+from features import HR_FEATURES, MOTION_FEATURES, _group_recordings, augment_watch4_epochs, compute_features, count_sleep_bouts, hdcza_baseline_predict, postprocess_sleep_bouts
 from metrics import assign_subject_folds, bland_altman, ebe_metrics, evaluate_release_gate, macro_sleep_summary
 from preprocess import ACT_OTHER_SEDENTARY, ACT_SITTING
 
@@ -105,7 +105,8 @@ def _nested_oof_gbdt(
     min_wake_spec: float = 0.55,
     n_splits: int = 5,
     seed: int = 42,
-) -> tuple[np.ndarray, np.ndarray, list[float]]:
+    X_aug: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray, list[float], np.ndarray, np.ndarray]:
     """Strict nested subject-grouped CV: inner OOF fits calibration & threshold, evaluated strictly on outer folds."""
     valid_idx = np.flatnonzero(valid_mask)
     y_val = y[valid_idx]
@@ -118,6 +119,8 @@ def _nested_oof_gbdt(
     subj_to_fold = {str(s): int(f) for s, f in zip(subj_val, outer_folds_val)}
     oof_probs = np.full(y.shape, np.nan, dtype=np.float64)
     oof_pred = np.zeros(y.shape, dtype=np.int8)
+    oof_probs_aug = np.full(y.shape, np.nan, dtype=np.float64)
+    oof_pred_aug = np.zeros(y.shape, dtype=np.int8)
     chosen_thrs: list[float] = []
 
     for k in range(n_splits):
@@ -125,6 +128,7 @@ def _nested_oof_gbdt(
         tr_mask_val = valid_mask & (~te_mask_all)
         tr_idx = np.flatnonzero(tr_mask_val)
         X_tr, y_tr, s_tr = X[tr_idx], y[tr_idx], subjects[tr_idx]
+        X_tr_aug = X_aug[tr_idx] if X_aug is not None else None
         c_tr = cohorts[tr_idx] if cohorts is not None else None
         sw_tr = _subject_weights(s_tr, y_tr, c_tr)
 
@@ -132,32 +136,71 @@ def _nested_oof_gbdt(
         inner_strat = y_tr if c_tr is None else (c_tr * 2 + y_tr)
         inner_folds = assign_subject_folds(s_tr, inner_strat, n_splits=3, seed=seed + k)
         inner_logits = np.zeros((y_tr.size, 2), dtype=np.float64)
+        inner_logits_aug = np.zeros((y_tr.size, 2), dtype=np.float64) if X_tr_aug is not None else None
         for ik in range(3):
             itr = inner_folds != ik
             ite = inner_folds == ik
+            sw_in = _subject_weights(s_tr[itr], y_tr[itr], c_tr[itr] if c_tr is not None else None)
+            if X_tr_aug is not None:
+                X_in_fit = np.vstack([X_tr[itr], X_tr_aug[itr]])
+                y_in_fit = np.concatenate([y_tr[itr], y_tr[itr]])
+                sw_in_fit = np.concatenate([0.5 * sw_in, 0.5 * sw_in])
+            else:
+                X_in_fit, y_in_fit, sw_in_fit = X_tr[itr], y_tr[itr], sw_in
             m_in = _make_gbdt(max_iter=150, seed=seed + k * 10 + ik)
-            m_in.fit(X_tr[itr], y_tr[itr], sample_weight=_subject_weights(s_tr[itr], y_tr[itr], c_tr[itr] if c_tr is not None else None))
+            m_in.fit(X_in_fit, y_in_fit, sample_weight=sw_in_fit)
             inner_logits[ite] = ML_UTILS.raw_logits(m_in, X_tr[ite])
+            if X_tr_aug is not None and inner_logits_aug is not None:
+                inner_logits_aug[ite] = ML_UTILS.raw_logits(m_in, X_tr_aug[ite])
 
-        temp, bias = ML_UTILS.fit_logit_calibration(inner_logits, y_tr, sample_weight=sw_tr)
-        inner_probs = ML_UTILS.calibrated_proba(inner_logits, temp, bias)[:, 1]
-        if tune_mask is not None:
-            tm_tr = tune_mask[tr_idx]
-            thr = _select_threshold(y_tr[tm_tr], inner_probs[tm_tr], min_wake_spec=min_wake_spec)
+        if inner_logits_aug is not None:
+            cal_logits = np.vstack([inner_logits, inner_logits_aug])
+            cal_y = np.concatenate([y_tr, y_tr])
+            cal_sw = np.concatenate([0.5 * sw_tr, 0.5 * sw_tr])
+            temp, bias = ML_UTILS.fit_logit_calibration(cal_logits, cal_y, sample_weight=cal_sw)
+            inner_probs_d = ML_UTILS.calibrated_proba(inner_logits, temp, bias)[:, 1]
+            inner_probs_a = ML_UTILS.calibrated_proba(inner_logits_aug, temp, bias)[:, 1]
+            if tune_mask is not None:
+                tm_tr = tune_mask[tr_idx]
+                thr = _select_threshold(
+                    np.concatenate([y_tr[tm_tr], y_tr[tm_tr]]),
+                    np.concatenate([inner_probs_d[tm_tr], inner_probs_a[tm_tr]]),
+                    min_wake_spec=min_wake_spec,
+                )
+            else:
+                thr = _select_threshold(cal_y, np.concatenate([inner_probs_d, inner_probs_a]), min_wake_spec=min_wake_spec)
         else:
-            thr = _select_threshold(y_tr, inner_probs, min_wake_spec=min_wake_spec)
+            temp, bias = ML_UTILS.fit_logit_calibration(inner_logits, y_tr, sample_weight=sw_tr)
+            inner_probs = ML_UTILS.calibrated_proba(inner_logits, temp, bias)[:, 1]
+            if tune_mask is not None:
+                tm_tr = tune_mask[tr_idx]
+                thr = _select_threshold(y_tr[tm_tr], inner_probs[tm_tr], min_wake_spec=min_wake_spec)
+            else:
+                thr = _select_threshold(y_tr, inner_probs, min_wake_spec=min_wake_spec)
         chosen_thrs.append(thr)
 
         model = _make_gbdt(max_iter=200, seed=seed + k)
-        model.fit(X_tr, y_tr, sample_weight=sw_tr)
+        if X_tr_aug is not None:
+            model.fit(
+                np.vstack([X_tr, X_tr_aug]),
+                np.concatenate([y_tr, y_tr]),
+                sample_weight=np.concatenate([0.5 * sw_tr, 0.5 * sw_tr]),
+            )
+        else:
+            model.fit(X_tr, y_tr, sample_weight=sw_tr)
 
         te_idx = np.flatnonzero(te_mask_all)
         te_logits = ML_UTILS.raw_logits(model, X[te_idx])
         te_p = ML_UTILS.calibrated_proba(te_logits, temp, bias)[:, 1]
         oof_probs[te_idx] = te_p
         oof_pred[te_idx] = (te_p >= thr).astype(np.int8)
+        if X_aug is not None:
+            te_logits_a = ML_UTILS.raw_logits(model, X_aug[te_idx])
+            te_pa = ML_UTILS.calibrated_proba(te_logits_a, temp, bias)[:, 1]
+            oof_probs_aug[te_idx] = te_pa
+            oof_pred_aug[te_idx] = (te_pa >= thr).astype(np.int8)
 
-    return oof_probs, oof_pred, chosen_thrs
+    return oof_probs, oof_pred, chosen_thrs, oof_probs_aug, oof_pred_aug
 
 
 def _apply_recording_bout_filter(data: dict[str, np.ndarray], probs: np.ndarray, threshold: float) -> np.ndarray:
@@ -246,27 +289,45 @@ def _fit_and_export_model(
     threshold: float,
     out_path: Path,
     info: dict,
+    X_aug: np.ndarray | None = None,
 ) -> float:
     """Fits final GBDT on all valid data, calibrates logit bias/temp via 5-fold OOF, exports JSON, and verifies parity."""
     idx = np.flatnonzero(valid_mask)
     X_v, y_v, s_v = X[idx], y[idx], subjects[idx]
+    X_a = X_aug[idx] if X_aug is not None else None
     c_v = cohorts[idx] if cohorts is not None else None
     sw = _subject_weights(s_v, y_v, c_v)
 
     strat = y_v if c_v is None else (c_v * 2 + y_v)
     folds = assign_subject_folds(s_v, strat, n_splits=5, seed=42)
     oof_logits = np.zeros((y_v.size, 2), dtype=np.float64)
+    oof_logits_a = np.zeros((y_v.size, 2), dtype=np.float64) if X_a is not None else None
     for k in range(5):
         tr, te = folds != k, folds == k
         mf = _make_gbdt(max_iter=200, seed=42 + k)
-        mf.fit(X_v[tr], y_v[tr], sample_weight=_subject_weights(s_v[tr], y_v[tr], c_v[tr] if c_v is not None else None))
+        sw_f = _subject_weights(s_v[tr], y_v[tr], c_v[tr] if c_v is not None else None)
+        if X_a is not None:
+            mf.fit(np.vstack([X_v[tr], X_a[tr]]), np.concatenate([y_v[tr], y_v[tr]]), sample_weight=np.concatenate([0.5 * sw_f, 0.5 * sw_f]))
+            oof_logits_a[te] = ML_UTILS.raw_logits(mf, X_a[te])
+        else:
+            mf.fit(X_v[tr], y_v[tr], sample_weight=sw_f)
         oof_logits[te] = ML_UTILS.raw_logits(mf, X_v[te])
-    temp, bias = ML_UTILS.fit_logit_calibration(oof_logits, y_v, sample_weight=sw)
+    if oof_logits_a is not None:
+        temp, bias = ML_UTILS.fit_logit_calibration(
+            np.vstack([oof_logits, oof_logits_a]),
+            np.concatenate([y_v, y_v]),
+            sample_weight=np.concatenate([0.5 * sw, 0.5 * sw]),
+        )
+    else:
+        temp, bias = ML_UTILS.fit_logit_calibration(oof_logits, y_v, sample_weight=sw)
 
     import json
 
     final_model = _make_gbdt(max_iter=200, seed=42)
-    final_model.fit(X_v, y_v, sample_weight=sw)
+    if X_a is not None:
+        final_model.fit(np.vstack([X_v, X_a]), np.concatenate([y_v, y_v]), sample_weight=np.concatenate([0.5 * sw, 0.5 * sw]))
+    else:
+        final_model.fit(X_v, y_v, sample_weight=sw)
     info_str = json.dumps(info, separators=(",", ":")) if isinstance(info, dict) else str(info)
     exported = ML_UTILS.export_hist_model(
         final_model,
@@ -282,6 +343,8 @@ def _fit_and_export_model(
 
     # Verify JSON tree inference matches sklearn + calibration within 1e-5.
     probe = X_v[: min(4000, X_v.shape[0])]
+    if X_a is not None:
+        probe = np.vstack([probe, X_a[: min(2000, X_a.shape[0])]])
     sk_p = ML_UTILS.calibrated_proba(ML_UTILS.raw_logits(final_model, probe), temp, bias)[:, 1]
     js_p = ML_UTILS.predict_exported(exported, probe)[:, 1]
     max_diff = float(np.max(np.abs(sk_p - js_p)))
@@ -319,11 +382,16 @@ def main(argv: list[str] | None = None) -> int:
     X_ov_mot_hr, feat_mot_hr = compute_features(ov_data, hr_norm_mode="night", include_hr=True)
     X_ov_mot_only, feat_mot_only = compute_features(ov_data, include_hr=False)
     X_ov_causal_hr, _ = compute_features(ov_data, hr_norm_mode="causal_prior", include_hr=True)
+    ov_w4 = augment_watch4_epochs(ov_data, seed=101, include_hr=True)
+    X_ov_mot_hr_w4, _ = compute_features(ov_w4, hr_norm_mode="night", include_hr=True)
+    X_ov_mot_only_w4, _ = compute_features(ov_w4, include_hr=False)
 
     # 2. Load CAPTURE-24 (cohort = 2).
     with np.load(work_dir / "processed" / "capture24_epochs.npz", allow_pickle=False) as npz:
         c24_data = {k: npz[k] for k in npz.files}
     X_c24_mot, _ = compute_features(c24_data, include_hr=False)
+    c24_w4 = augment_watch4_epochs(c24_data, seed=202, include_hr=False)
+    X_c24_mot_w4, _ = compute_features(c24_w4, include_hr=False)
 
     # --- Benchmark 0: Classical HDCZA baseline ---
     hdcza_ov = hdcza_baseline_predict(ov_data)
@@ -333,24 +401,27 @@ def main(argv: list[str] | None = None) -> int:
     hdcza_c24_eval = _capture24_eval(c24_data, hdcza_c24)
 
     # --- Benchmark 1: Overnight Motion+HR GBDT (5-fold subject-grouped nested CV) ---
-    ov_probs, ov_pred_raw, ov_thrs = _nested_oof_gbdt(
+    ov_probs, ov_pred_raw, ov_thrs, ov_probs_w4, _ = _nested_oof_gbdt(
         X_ov_mot_hr,
         ov_data["is_sleep"],
         ov_data["subject_id"],
         ov_valid,
         cohorts=ov_cohorts,
         min_wake_spec=0.58,
+        X_aug=X_ov_mot_hr_w4,
     )
     mean_ov_thr = float(np.mean(ov_thrs))
     ov_pred_bout = _apply_recording_bout_filter(ov_data, ov_probs, mean_ov_thr)
+    ov_pred_bout_w4 = _apply_recording_bout_filter(ov_data, ov_probs_w4, mean_ov_thr)
     ov_ebe_raw = ebe_metrics(ov_data["is_sleep"][ov_valid], ov_pred_raw[ov_valid], labels=[0, 1], wake_label=0)
     ov_ebe_bout = ebe_metrics(ov_data["is_sleep"][ov_valid], ov_pred_bout[ov_valid], labels=[0, 1], wake_label=0)
+    ov_ebe_w4_bout = ebe_metrics(ov_data["is_sleep"][ov_valid], ov_pred_bout_w4[ov_valid], labels=[0, 1], wake_label=0)
     ov_sa_ebe = ebe_metrics(ov_data["is_sleep"][ov_valid & (ov_cohorts == 0)], ov_pred_bout[ov_valid & (ov_cohorts == 0)], labels=[0, 1], wake_label=0)
     ov_bs_ebe = ebe_metrics(ov_data["is_sleep"][ov_valid & (ov_cohorts == 1)], ov_pred_bout[ov_valid & (ov_cohorts == 1)], labels=[0, 1], wake_label=0)
     ov_ba = _overnight_macro_eval(ov_data, ov_pred_bout)
 
     # Causal prior-night HR normalization on bidsleep nights >= 2 (strictly using prior nights for HR stats).
-    c_probs, c_pred_raw, c_thrs = _nested_oof_gbdt(
+    c_probs, c_pred_raw, c_thrs, _, _ = _nested_oof_gbdt(
         X_ov_causal_hr,
         ov_data["is_sleep"],
         ov_data["subject_id"],
@@ -384,9 +455,10 @@ def main(argv: list[str] | None = None) -> int:
     # --- Benchmark 3: Free-Living 24h Motion-Only GBDT (Sleep-Accel + bidsleep + CAPTURE-24, 229 subjects) ---
     fl_data, fl_cohorts = _concat_cached(work_dir, ["sleep_accel_epochs.npz", "bidsleep_epochs.npz", "capture24_epochs.npz"])
     X_fl_mot = np.concatenate([X_ov_mot_only, X_c24_mot], axis=0)
+    X_fl_mot_w4 = np.concatenate([X_ov_mot_only_w4, X_c24_mot_w4], axis=0)
     fl_valid = fl_data["is_sleep"] >= 0
     fl_tune_psg = fl_cohorts < 2
-    fl_probs, fl_pred_raw, fl_thrs = _nested_oof_gbdt(
+    fl_probs, fl_pred_raw, fl_thrs, fl_probs_w4, _ = _nested_oof_gbdt(
         X_fl_mot,
         fl_data["is_sleep"],
         fl_data["subject_id"],
@@ -394,18 +466,22 @@ def main(argv: list[str] | None = None) -> int:
         cohorts=fl_cohorts,
         tune_mask=fl_tune_psg,
         min_wake_spec=0.58,
+        X_aug=X_fl_mot_w4,
     )
     mean_fl_thr = float(np.mean(fl_thrs))
     fl_pred_bout = _apply_recording_bout_filter(fl_data, fl_probs, mean_fl_thr)
+    fl_pred_bout_w4 = _apply_recording_bout_filter(fl_data, fl_probs_w4, mean_fl_thr)
 
     fl_ov_mask = fl_valid & (fl_cohorts < 2)
     fl_ov_ebe = ebe_metrics(fl_data["is_sleep"][fl_ov_mask], fl_pred_bout[fl_ov_mask], labels=[0, 1], wake_label=0)
+    fl_ov_w4_ebe = ebe_metrics(fl_data["is_sleep"][fl_ov_mask], fl_pred_bout_w4[fl_ov_mask], labels=[0, 1], wake_label=0)
     fl_ov_ba = _overnight_macro_eval(fl_data, fl_pred_bout, mask_nights=(fl_cohorts < 2))
 
     # Extract CAPTURE-24 slice cleanly from fl_data (same ordering at end).
     c24_n = c24_data["is_sleep"].size
     fl_c24_pred = fl_pred_bout[-c24_n:]
     fl_c24_eval = _capture24_eval(c24_data, fl_c24_pred)
+    fl_c24_w4_eval = _capture24_eval(c24_data, fl_pred_bout_w4[-c24_n:])
 
     # --- Candidate JSON Export & Parity Verification (external work_dir/models) ---
     models_dir = work_dir / "models"
@@ -418,7 +494,8 @@ def main(argv: list[str] | None = None) -> int:
         ov_valid,
         mean_ov_thr,
         models_dir / "overnight_motion_hr_gbdt.json",
-        {"task": "overnight_sleep_wake_motion_hr", "cohorts": "sleep-accel+bidsleep"},
+        {"task": "overnight_sleep_wake_motion_hr", "cohorts": "sleep-accel+bidsleep", "watch4_aug": True},
+        X_aug=X_ov_mot_hr_w4,
     )
     parity_fl, fl_final_model, fl_temp, fl_bias = _fit_and_export_model(
         X_fl_mot,
@@ -429,16 +506,20 @@ def main(argv: list[str] | None = None) -> int:
         fl_valid,
         mean_fl_thr,
         models_dir / "freeliving_motion_gbdt.json",
-        {"task": "freeliving_24h_sleep_wake_motion", "cohorts": "sleep-accel+bidsleep+capture24"},
+        {"task": "freeliving_24h_sleep_wake_motion", "cohorts": "sleep-accel+bidsleep+capture24", "watch4_aug": True},
+        X_aug=X_fl_mot_w4,
     )
 
     # --- Benchmark 4: Zero-Shot External Clinical Test on Newcastle (28 patients, GENEActiv, never trained on) ---
     nc_sections: list[str] = []
+    nc_w4_row = ""
     nc_path = work_dir / "processed" / "newcastle_epochs.npz"
     if nc_path.exists():
         with np.load(nc_path, allow_pickle=False) as npz:
             nc_data = {k: npz[k] for k in npz.files}
         X_nc_mot, _ = compute_features(nc_data, include_hr=False)
+        nc_w4 = augment_watch4_epochs(nc_data, seed=303, include_hr=False)
+        X_nc_mot_w4, _ = compute_features(nc_w4, include_hr=False)
         nc_valid = nc_data["is_sleep"] >= 0
         nc_hdcza = hdcza_baseline_predict(nc_data)
         nc_hdcza_ebe = ebe_metrics(nc_data["is_sleep"][nc_valid], nc_hdcza[nc_valid], labels=[0, 1], wake_label=0)
@@ -452,6 +533,16 @@ def main(argv: list[str] | None = None) -> int:
         nc_fl_pred = _apply_recording_bout_filter(nc_data, nc_fl_p, mean_fl_thr)
         nc_fl_ebe = ebe_metrics(nc_data["is_sleep"][nc_valid], nc_fl_pred[nc_valid], labels=[0, 1], wake_label=0)
         nc_fl_ba = _overnight_macro_eval(nc_data, nc_fl_pred)
+
+        nc_fl_p_w4 = ML_UTILS.calibrated_proba(ML_UTILS.raw_logits(fl_final_model, X_nc_mot_w4), fl_temp, fl_bias)[:, 1]
+        nc_fl_pred_w4 = _apply_recording_bout_filter(nc_data, nc_fl_p_w4, mean_fl_thr)
+        nc_fl_w4_ebe = ebe_metrics(nc_data["is_sleep"][nc_valid], nc_fl_pred_w4[nc_valid], labels=[0, 1], wake_label=0)
+        nc_w4_row = (
+            f"| Zero-shot Newcastle Free-Living GBDT (Watch4-sparse, 28 subj) | "
+            f"{nc_fl_w4_ebe['accuracy']:.1%} | {nc_fl_w4_ebe['kappa']:.3f} | "
+            f"{nc_fl_w4_ebe['sleep_sensitivity']:.1%} | {nc_fl_w4_ebe['wake_specificity']:.1%} | "
+            f"{nc_fl_w4_ebe['macro_f1']:.3f} | n/a |\n"
+        )
 
         def _nc_ba_line(label: str, d: dict) -> str:
             return (
@@ -544,7 +635,18 @@ def main(argv: list[str] | None = None) -> int:
             f"| **Free-Living Motion GBDT** (5-fold OOF) | **{fl_c24_eval['wake_fp_rate']:.2%}** | **{fl_c24_eval['sitting_fp_rate']:.2%}** | {fl_c24_eval['other_sedentary_fp_rate']:.2%} | **{fl_c24_eval['wake_false_bouts_per_24h_wake']:.2f}** | **{fl_c24_eval['subjects_with_false_bout_frac']:.1%}** |",
             "",
             *nc_sections,
-            "## 5. de Zambotti Release Gate Check",
+            "## 5. Watch4-Sparse (~60% Blockwise Motion Dropout) Robustness",
+            "",
+            "| Model & Evaluation Scope (Watch4-sparse + 50% Z-flip) | Accuracy | Kappa | Sleep Sens | Wake Spec | Macro-F1 | Sitting FP |",
+            "|---|---:|---:|---:|---:|---:|---:|",
+            f"| Overnight Motion+HR GBDT (+20m bout filter, 78 subj) | {ov_ebe_w4_bout['accuracy']:.1%} | {ov_ebe_w4_bout['kappa']:.3f} | {ov_ebe_w4_bout['sleep_sensitivity']:.1%} | {ov_ebe_w4_bout['wake_specificity']:.1%} | {ov_ebe_w4_bout['macro_f1']:.3f} | n/a |",
+            f"| Free-Living Motion GBDT (PSG/EEG OOF, 78 subj) | {fl_ov_w4_ebe['accuracy']:.1%} | {fl_ov_w4_ebe['kappa']:.3f} | {fl_ov_w4_ebe['sleep_sensitivity']:.1%} | {fl_ov_w4_ebe['wake_specificity']:.1%} | {fl_ov_w4_ebe['macro_f1']:.3f} | n/a |",
+            f"| Free-Living Motion GBDT (`CAPTURE-24` OOF, 151 subj) | {fl_c24_w4_eval['ebe']['accuracy']:.1%} | {fl_c24_w4_eval['ebe']['kappa']:.3f} | {fl_c24_w4_eval['ebe']['sleep_sensitivity']:.1%} | {fl_c24_w4_eval['ebe']['wake_specificity']:.1%} | {fl_c24_w4_eval['ebe']['macro_f1']:.3f} | {fl_c24_w4_eval['sitting_fp_rate']:.2%} |",
+            nc_w4_row.rstrip("\n"),
+            "",
+            f"- Watch4-sparse CAPTURE-24 false bouts / 24h wake: `{fl_c24_w4_eval['wake_false_bouts_per_24h_wake']:.2f}` (`{fl_c24_w4_eval['subjects_with_false_bout_frac']:.1%}` subjects).",
+            "",
+            "## 6. de Zambotti Release Gate Check",
             "",
             f"- **Overnight Motion+HR GBDT (`sleep_wake_accuracy >= 88%` & `wake_specificity > 50%`):** `{'PASS' if gate_ov['passed'] else 'FAIL'}` ({gate_ov['checks']})",
             f"- **Free-Living Motion GBDT (`PSG/EEG gate` & `CAPTURE-24 sitting FP <= 5%`):** `{'PASS' if gate_fl['passed'] else 'FAIL'}` ({gate_fl['checks']})",
