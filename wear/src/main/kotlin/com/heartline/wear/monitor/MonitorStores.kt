@@ -34,6 +34,7 @@ import com.heartline.shared.stress.StressHistory
 import com.heartline.shared.vitals.VitalsHistory
 import com.heartline.shared.model.EcgResult
 import com.heartline.shared.sleep.SleepEpoch
+import com.heartline.shared.sleep.StagedSleepSummary
 import com.heartline.shared.sync.Protocol
 import com.heartline.wear.MainActivity
 import com.heartline.wear.R
@@ -181,6 +182,43 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
         }
         @Suppress("UNCHECKED_CAST")
         activityMutable as StateFlow<ActivityTimeline>
+    }
+
+    @Volatile private var stagedSleepLoaded = false
+    @Volatile private var cachedStagedSleep: StagedSleepSummary? = null
+    private val stagedSleepMutable = MutableStateFlow<StagedSleepSummary?>(null)
+
+    /** Latest phone-staged sleep summary so watch cards match the phone's ML sleep totals. */
+    var stagedSleep: StagedSleepSummary?
+        @Synchronized get() {
+            if (!stagedSleepLoaded) {
+                cachedStagedSleep = decodePref<StagedSleepSummary>(KEY_STAGED_SLEEP)
+                stagedSleepLoaded = true
+                stagedSleepMutable.value = cachedStagedSleep
+            }
+            return cachedStagedSleep
+        }
+        @Synchronized set(value) {
+            cachedStagedSleep = value
+            stagedSleepLoaded = true
+            stagedSleepMutable.value = value
+            val edit = prefs.edit()
+            if (value == null) edit.remove(KEY_STAGED_SLEEP) else edit.putString(KEY_STAGED_SLEEP, Protocol.json.encodeToString(value))
+            edit.apply()
+        }
+
+    /** Observable phone-staged sleep summary for watch sleep UI and launcher. */
+    val stagedSleepFlow: StateFlow<StagedSleepSummary?> by lazy {
+        stagedSleep
+        stagedSleepMutable
+    }
+
+    @Synchronized
+    fun updateStagedSleep(summary: StagedSleepSummary) {
+        val current = stagedSleep
+        // Ignore stale deliveries from older sleep days so out-of-order sync never regresses UI.
+        if (current != null && summary.day < current.day) return
+        stagedSleep = summary
     }
 
     @Synchronized
@@ -460,6 +498,7 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
         const val KEY_LAST_HEART_PUSH = "last_heart_tile_push"
         const val KEY_LAST_SENT_ACT_SIG = "last_sent_activity_sig"
         const val KEY_LAST_RECONNECT_ACT_PUSH = "last_reconnect_activity_push"
+        const val KEY_STAGED_SLEEP = "staged_sleep"
         const val SLEEP_GAP_MS = 20 * 60_000L
         const val RECONNECT_ACTIVITY_PUSH_MIN_MS = 30 * 60_000L
     }

@@ -240,6 +240,7 @@ object SleepFormat {
             chosenMain.segments
         }
 
+        val chosenEndMs = SleepAnalyzer.effectiveEndMs(chosenMain, activities, chosenStages?.endMs)
         val selectedUi = SleepNightUi(
             day = chosen.day,
             dateLabel = dayLabel(chosen.day),
@@ -247,7 +248,7 @@ object SleepFormat {
             goalMinutes = clampedGoal,
             efficiencyPercent = chosenStages?.stageEfficiencyPercent ?: chosenMain.efficiencyPercent,
             bedtime = formatter.time(chosenMain.startMs),
-            wakeTime = formatter.time(chosenMain.endMs),
+            wakeTime = formatter.time(chosenEndMs),
             awakeMinutes = chosenStages?.wakeMinutes ?: (chosenMain.awakeMs / 60_000L).toInt(),
             wakeups = chosenStages?.awakenings?.size ?: chosenMain.wakeupCount,
             approximate = chosenMain.precision == SleepPrecision.APPROXIMATE,
@@ -269,10 +270,12 @@ object SleepFormat {
                 back % 7 == 0 || back == count - 1 -> shortDateFmt.format(date)
                 else -> null
             }
-            var bedRel = SleepAnalyzer.sleepMinutesRelativeToEvening(main.startMs, zone)
-            val wakeRel = SleepAnalyzer.sleepMinutesRelativeToEvening(main.endMs, zone)
-            if (wakeRel < bedRel) bedRel -= SleepAnalyzer.MINUTES_PER_DAY
             val dayStages = stagesByDay[d]?.takeIf { it.isNotEmpty() }
+            val dayStagedEndMs = dayStages?.maxOfOrNull { it.epochStartMs }?.plus(30_000L)
+            val barEndMs = SleepAnalyzer.effectiveEndMs(main, activities, dayStagedEndMs)
+            var bedRel = SleepAnalyzer.sleepMinutesRelativeToEvening(main.startMs, zone)
+            val wakeRel = SleepAnalyzer.sleepMinutesRelativeToEvening(barEndMs, zone)
+            if (wakeRel < bedRel) bedRel -= SleepAnalyzer.MINUTES_PER_DAY
             val deepMin = dayStages?.let { (it.count { e -> e.stage == SleepStage.DEEP } * 0.5).roundToInt() } ?: 0
             val lightMin = dayStages?.let { (it.count { e -> e.stage == SleepStage.LIGHT } * 0.5).roundToInt() } ?: 0
             val remMin = dayStages?.let { (it.count { e -> e.stage == SleepStage.REM } * 0.5).roundToInt() } ?: 0
@@ -307,10 +310,12 @@ object SleepFormat {
             val nightAwake = dayStages?.let { (it.count { e -> e.stage == SleepStage.WAKE } * 0.5).roundToInt() }
                 ?: (m.awakeMs / 60_000L).toInt()
             val nightWakeups = dayStages?.let { countInteriorAwakenings(it) } ?: m.wakeupCount
+            val nightStagedEndMs = dayStages?.lastOrNull()?.epochStartMs?.plus(30_000L)
+            val nightEndMs = SleepAnalyzer.effectiveEndMs(m, activities, nightStagedEndMs)
             SleepShareNight(
                 date = dayLabel(d.day),
                 bedtime = formatter.time(m.startMs),
-                wakeTime = formatter.time(m.endMs),
+                wakeTime = formatter.time(nightEndMs),
                 duration = nightDur,
                 awakeMinutes = nightAwake,
                 wakeups = nightWakeups,
@@ -322,9 +327,12 @@ object SleepFormat {
             )
         }
 
+        val latestStagedEndMs = stagesByDay[latest.day]?.takeIf { it.isNotEmpty() }?.maxOfOrNull { it.epochStartMs }?.plus(30_000L)
+        val latestEndMs = SleepAnalyzer.effectiveEndMs(latestMain, activities, latestStagedEndMs)
+
         return SleepUi(
             hasData = true,
-            subtitle = "${dayLabel(latest.day)} · ${formatter.time(latestMain.startMs)}–${formatter.time(latestMain.endMs)}",
+            subtitle = "${dayLabel(latest.day)} · ${formatter.time(latestMain.startMs)}–${formatter.time(latestEndMs)}",
             selected = selectedUi,
             goalMinutes = clampedGoal,
             weekBars = makeBars(7),

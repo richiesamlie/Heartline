@@ -442,4 +442,95 @@ class SleepTest {
         val fallDays = daysAcross(LocalDate.of(2026, 10, 29), 6)
         assertEquals(100, SleepAnalyzer.sri(fallDays, fallDays.last().day, ny))
     }
+
+    @Test
+    fun backdatedAsleepDoesNotPrematurelyCloseOnEarlyRestMinutes() {
+        val asleepAt = ts(2026, 12, 7, 23, 14) - 1_000L
+        val earlyRest = listOf(
+            HrMinute(ts(2026, 12, 7, 23, 15), 60, 58, 62, activity = HrContext.REST),
+            HrMinute(ts(2026, 12, 7, 23, 25), 58, 56, 60, activity = HrContext.REST)
+        )
+        // At 23:38 (> 20m min bout, inside the 45m backdate grace), early REST minutes must NOT collapse ASLEEP to 23:15.
+        val midBackdate = SleepAnalyzer.extractBouts(
+            listOf(ActivityChange(asleepAt, WatchActivity.ASLEEP)),
+            hrMinutes = earlyRest,
+            nowMs = ts(2026, 12, 7, 23, 38)
+        )
+        assertEquals(1, midBackdate.size)
+        assertEquals(ts(2026, 12, 7, 23, 38), midBackdate.single().endMs)
+
+        // Later at 06:21 after real SLEEP minutes arrive, the bout remains open until 06:21 (not 23:15).
+        val sleepAndRest = earlyRest + listOf(
+            HrMinute(ts(2026, 12, 7, 23, 35), 54, 52, 56, activity = HrContext.SLEEP),
+            HrMinute(ts(2026, 12, 8, 6, 15), 55, 53, 57, activity = HrContext.SLEEP)
+        )
+        val morning = SleepAnalyzer.extractBouts(
+            listOf(ActivityChange(asleepAt, WatchActivity.ASLEEP)),
+            hrMinutes = sleepAndRest,
+            nowMs = ts(2026, 12, 8, 6, 21)
+        )
+        assertEquals(1, morning.size)
+        assertEquals(ts(2026, 12, 8, 6, 21), morning.single().endMs)
+    }
+
+    @Test
+    fun stagedSleepSummaryFromStagesComputesCountsAwakeningsAndRoundTrips() {
+        val epochMs = 30_000L
+        val startMs = ts(2026, 12, 7, 23, 0)
+        val day = SleepAnalyzer.dayOf(startMs + 8 * hour, zone)
+        fun mk(idx: Int, stage: SleepStage) = SleepStageEpoch(
+            epochStartMs = startMs + idx * epochMs,
+            stage = stage,
+            wakeProb = if (stage == SleepStage.WAKE) 0.8f else 0.05f,
+            lightProb = if (stage == SleepStage.LIGHT) 0.8f else 0.05f,
+            deepProb = if (stage == SleepStage.DEEP) 0.8f else 0.05f,
+            remProb = if (stage == SleepStage.REM) 0.8f else 0.05f
+        )
+        val epochs = buildList {
+            var i = 0
+            repeat(4) { add(mk(i++, SleepStage.WAKE)) } // 2m leading wake -> not an interior awakening
+            repeat(20) { add(mk(i++, SleepStage.LIGHT)) } // 10m
+            repeat(2) { add(mk(i++, SleepStage.WAKE)) } // 1m micro-arousal (< 4 epochs) -> not counted
+            repeat(20) { add(mk(i++, SleepStage.DEEP)) } // 10m
+            repeat(6) { add(mk(i++, SleepStage.WAKE)) } // 3m interior awakening (>= 4 epochs) -> 1 wakeup
+            repeat(20) { add(mk(i++, SleepStage.REM)) } // 10m
+            repeat(4) { add(mk(i++, SleepStage.WAKE)) } // 2m trailing wake -> not an interior awakening
+        }
+        val endMs = startMs + epochs.size * epochMs
+        val summary = StagedSleepSummary.fromStages(day, startMs, endMs, epochs)!!
+        assertEquals(day, summary.day)
+        assertEquals(30, summary.asleepMinutes)
+        assertEquals(8, summary.awakeMinutes)
+        assertEquals(1, summary.wakeupCount)
+        assertEquals(10, summary.lightMinutes)
+        assertEquals(10, summary.deepMinutes)
+        assertEquals(10, summary.remMinutes)
+        assertEquals(7, summary.segments.size)
+
+        val roundTripped = Protocol.json.decodeFromString<StagedSleepSummary>(
+            Protocol.json.encodeToString(StagedSleepSummary.serializer(), summary)
+        )
+        assertEquals(summary, roundTripped)
+    }
+
+    @Test
+    fun effectiveEndMsUsesStagedWakeOnlyWhileAsleepIsOpenWithinMain() {
+        val bed = ts(2026, 12, 7, 23, 0)
+        val earlyWake = ts(2026, 12, 8, 6, 10)
+        val nowMs = ts(2026, 12, 8, 6, 30)
+        val openBout = SleepBout(
+            bed,
+            nowMs,
+            nowMs - bed,
+            0L,
+            0,
+            listOf(SleepSegment(bed, nowMs, SleepSegmentKind.ASLEEP)),
+            SleepPrecision.EXACT
+        )
+        val openActs = listOf(ActivityChange(bed, WatchActivity.ASLEEP))
+        assertEquals(earlyWake, SleepAnalyzer.effectiveEndMs(openBout, openActs, earlyWake))
+
+        val closedActs = openActs + ActivityChange(ts(2026, 12, 8, 6, 15), WatchActivity.PASSIVE)
+        assertEquals(nowMs, SleepAnalyzer.effectiveEndMs(openBout, closedActs, earlyWake))
+    }
 }

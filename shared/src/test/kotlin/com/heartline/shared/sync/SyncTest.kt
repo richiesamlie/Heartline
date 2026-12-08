@@ -12,6 +12,9 @@ import com.heartline.shared.sample.SyntheticEcg
 import com.heartline.shared.sensor.MetricRequirements
 import com.heartline.shared.sensor.PermissionPolicy
 import com.heartline.shared.sensor.TrackerKind
+import com.heartline.shared.sleep.SleepSegment
+import com.heartline.shared.sleep.SleepSegmentKind
+import com.heartline.shared.sleep.StagedSleepSummary
 import com.heartline.shared.sync.Envelope
 import com.heartline.shared.sync.Hello
 import com.heartline.shared.sync.InMemoryTransport
@@ -401,5 +404,36 @@ class SyncTest {
         assertEquals(msgA, msgB)
         assertEquals(msgA.hashCode(), msgB.hashCode())
         assertFalse(msgA == msgC)
+    }
+
+    @Test
+    fun sendSleepSummaryDeliversStagedSummaryToWatch() = runBlocking {
+        val (watchSide, phoneSide) = InMemoryTransport.pair()
+        val received = kotlinx.coroutines.CompletableDeferred<StagedSleepSummary>()
+        val watch = WatchSyncEngine(
+            watchSide,
+            MemoryOutbox(emptyList()),
+            onSleepSummary = { received.complete(it) }
+        )
+        val pump = watchSide.incoming.onEach { watch.handle(it) }.launchIn(this)
+        yield()
+        val sender = PhoneSyncSender(phoneSide, MemorySink())
+        val expected = StagedSleepSummary(
+            day = 20_795L,
+            startMs = 1_796_655_600_000L,
+            endMs = 1_796_680_800_000L,
+            asleepMinutes = 352,
+            awakeMinutes = 68,
+            wakeupCount = 2,
+            deepMinutes = 90,
+            lightMinutes = 190,
+            remMinutes = 72,
+            segments = listOf(
+                SleepSegment(1_796_655_600_000L, 1_796_680_800_000L, SleepSegmentKind.ASLEEP)
+            )
+        )
+        assertTrue(sender.sendSleepSummary(expected))
+        assertEquals(expected, received.await())
+        pump.cancel()
     }
 }

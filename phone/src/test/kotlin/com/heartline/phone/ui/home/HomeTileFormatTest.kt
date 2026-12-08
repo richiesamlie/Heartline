@@ -181,4 +181,26 @@ class HomeTileFormatTest {
         assertEquals(90, meta.remMinutes)
         assertEquals(10, meta.wakeMinutes)
     }
+
+    @Test
+    fun sleepTileUsesStagedWakeTimeWhileAsleepIsOpen() {
+        val bedMs = at(todayEpoch - 1, 23, 0)
+        val earlyWakeMs = at(todayEpoch, 6, 10)
+        val nowMs = at(todayEpoch, 6, 30)
+        val activities = listOf(ActivityChange(bedMs, WatchActivity.ASLEEP))
+        val epochs = (0 until 860).map { i ->
+            SleepStageEpoch(bedMs + i * 30_000L, SleepStage.LIGHT, 0.05f, 0.8f, 0.1f, 0.05f)
+        }
+        val (tile, _) = HomeTileFormat.sleep(
+            activities,
+            emptyList(),
+            mapOf(todayEpoch to epochs),
+            formatter,
+            nowMs = nowMs,
+            zone = zone,
+        )!!
+        assertEquals(earlyWakeMs, bedMs + 860 * 30_000L)
+        assertEquals("7h 10m", tile.value)
+        assertEquals("${formatter.time(bedMs)}–${formatter.time(earlyWakeMs)}", tile.detail)
+    }
 }

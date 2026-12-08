@@ -5,6 +5,8 @@ package com.heartline.wear.data
 
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.heartline.shared.hr.ActivityChange
+import com.heartline.shared.hr.WatchActivity
 import com.heartline.shared.model.EcgResult
 import com.heartline.shared.model.Metric
 import com.heartline.shared.model.RecordKind
@@ -12,8 +14,11 @@ import com.heartline.shared.model.RecordMeta
 import com.heartline.shared.model.RecordSummary
 import com.heartline.shared.sample.SyntheticEcg
 import com.heartline.shared.sensor.TrackerKind
+import com.heartline.shared.sleep.SleepAnalyzer
+import com.heartline.shared.sleep.StagedSleepSummary
 import com.heartline.wear.data.WatchDatabase
 import com.heartline.wear.data.WatchRecordStore
+import com.heartline.wear.monitor.WatchSettingsStore
 import com.heartline.wear.sensor.FakeSensorGateway
 import com.heartline.wear.sensor.SensorProblem
 import com.heartline.wear.ui.launcher.LauncherState
@@ -94,6 +99,62 @@ class WatchStoreTest {
         vm.connect()
         val state = withTimeout(5_000) { vm.state.first { it is LauncherState.Problem } } as LauncherState.Problem
         assertEquals(SensorProblem.SDK_POLICY, state.problem)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun launcherPrefersSyncedStagedSleepAndFallsBackOnNewerNight() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        app.getSharedPreferences("monitor", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+        val nowMs = 1_800_000_000_000L
+        val zone = java.time.ZoneOffset.UTC
+        val bed = nowMs - 9 * 3_600_000L
+        val wake = nowMs - 2 * 3_600_000L // 7h coarse ASLEEP
+        val day = SleepAnalyzer.dayOf(wake, zone)
+        val settings = WatchSettingsStore(app, now = { nowMs }).apply {
+            recordActivity(ActivityChange(bed, WatchActivity.ASLEEP))
+            recordActivity(ActivityChange(wake, WatchActivity.PASSIVE))
+        }
+        val vm = LauncherViewModel(
+            gateway = FakeSensorGateway(setOf(TrackerKind.HEART_RATE_CONTINUOUS)),
+            store = store,
+            settings = settings,
+            now = { nowMs },
+            zone = { zone },
+        )
+        vm.connect()
+        val initial = withTimeout(5_000) { vm.state.first { it is LauncherState.Ready } } as LauncherState.Ready
+        assertEquals("7h", initial.sleepSummary)
+
+        settings.updateStagedSleep(
+            StagedSleepSummary(
+                day = day,
+                startMs = bed,
+                endMs = wake,
+                asleepMinutes = 352,
+                awakeMinutes = 68,
+                wakeupCount = 1,
+            ),
+        )
+        val synced = withTimeout(5_000) {
+            vm.state.first { (it as? LauncherState.Ready)?.sleepSummary == "5h 52m" }
+        } as LauncherState.Ready
+        assertEquals("5h 52m", synced.sleepSummary)
+
+        // Newer night on next day reverts back to local coarse duration until staged.
+        val nextNow = nowMs + 86_400_000L
+        settings.recordActivity(ActivityChange(nextNow - 6 * 3_600_000L, WatchActivity.ASLEEP))
+        settings.recordActivity(ActivityChange(nextNow - 1 * 3_600_000L, WatchActivity.PASSIVE))
+        val vmNext = LauncherViewModel(
+            gateway = FakeSensorGateway(setOf(TrackerKind.HEART_RATE_CONTINUOUS)),
+            store = store,
+            settings = settings,
+            now = { nextNow },
+            zone = { zone },
+        )
+        vmNext.connect()
+        val nextReady = withTimeout(5_000) { vmNext.state.first { it is LauncherState.Ready } } as LauncherState.Ready
+        assertEquals("5h", nextReady.sleepSummary)
     }
 
     @Test

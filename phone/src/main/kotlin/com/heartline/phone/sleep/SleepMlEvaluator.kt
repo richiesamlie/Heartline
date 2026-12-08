@@ -21,6 +21,7 @@ import com.heartline.shared.sleep.SleepStage
 import com.heartline.shared.sleep.SleepStageEpoch
 import com.heartline.shared.sleep.SleepTimeMode
 import com.heartline.shared.sleep.SleepWakeClassifier
+import com.heartline.shared.sleep.StagedSleepSummary
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
@@ -68,6 +69,7 @@ class SleepMlEvaluator internal constructor(
     private val zone: () -> ZoneId = ZoneId::systemDefault,
     private val now: () -> Long = System::currentTimeMillis,
     private val signatureStore: SleepSignatureStore? = null,
+    private val onNightStaged: suspend (StagedSleepSummary) -> Unit = {},
 ) : AutoCloseable {
     private val evalMutex = Mutex()
     private val lastSignature = ConcurrentHashMap<Long, String>()
@@ -97,159 +99,261 @@ class SleepMlEvaluator internal constructor(
     suspend fun evaluateRecentIfNeeded(
         referenceMs: Long = now(),
         incomingEpochSpan: LongRange? = null,
-    ): Int = evalMutex.withLock {
-        val currentZone = zone()
-        val fromMs = referenceMs - (LOOKBACK_DAYS + 2) * DAY_MS
-        val activities = heart.activitiesSinceOnce(fromMs)
-        val actFingerprint = activitiesFingerprint(activities, currentZone)
-        if (activities.isEmpty()) {
-            lastActFingerprint = actFingerprint
-            cachedBoutSpans = emptyList()
-            nextGraceDueMs = Long.MAX_VALUE
-            return@withLock 0
-        }
-        val hasOpenSleep = activities.withIndex()
-            .maxWithOrNull(compareBy<IndexedValue<ActivityChange>> { it.value.atMs }.thenBy { it.index })
-            ?.value?.activity == WatchActivity.ASLEEP
+    ): Int {
+        var latestStagedSummary: StagedSleepSummary? = null
+        val stagedNights = evalMutex.withLock {
+            val currentZone = zone()
+            val fromMs = referenceMs - (LOOKBACK_DAYS + 2) * DAY_MS
+            val activities = heart.activitiesSinceOnce(fromMs)
+            val actFingerprint = activitiesFingerprint(activities, currentZone)
+            if (activities.isEmpty()) {
+                lastActFingerprint = actFingerprint
+                cachedBoutSpans = emptyList()
+                nextGraceDueMs = Long.MAX_VALUE
+                return@withLock 0
+            }
+            val latestActivity = activities.withIndex()
+                .maxWithOrNull(compareBy<IndexedValue<ActivityChange>> { it.value.atMs }.thenBy { it.index })
+                ?.value
+            val openSleepStartMs = latestActivity?.takeIf { it.activity == WatchActivity.ASLEEP }?.atMs
+            val hasOpenSleep = openSleepStartMs != null
 
-        if (incomingEpochSpan != null &&
-            activities.isNotEmpty() &&
-            !hasOpenSleep &&
-            actFingerprint == lastActFingerprint &&
-            referenceMs < nextGraceDueMs &&
-            cachedBoutSpans.none { it.first <= incomingEpochSpan.last && incomingEpochSpan.first <= it.last }
-        ) {
-            return@withLock 0
-        }
-
-        fullEvalCount++
-        val minutes = heart.minutesBetween(fromMs, Long.MAX_VALUE)
-        val bouts = SleepAnalyzer.extractBouts(activities, minutes, referenceMs)
-        val days = SleepAnalyzer.groupByDay(bouts, currentZone).sortedBy { it.day }
-        if (days.isEmpty()) {
-            lastActFingerprint = actFingerprint
-            cachedBoutSpans = emptyList()
-            nextGraceDueMs = Long.MAX_VALUE
-            return@withLock 0
-        }
-
-        val boutSpans = ArrayList<LongRange>(days.size)
-        var earliestGrace = Long.MAX_VALUE
-        val priorNights = ArrayList<List<SleepEpoch>>()
-        var stagedNights = 0
-
-        for (day in days) {
-            val main = day.main ?: continue
-            if (main.precision != SleepPrecision.EXACT) continue
-            val startEpoch = Math.floorDiv(main.startMs, EPOCH_MS) * EPOCH_MS
-            val endExclusive = Math.floorDiv(main.endMs + EPOCH_MS - 1L, EPOCH_MS) * EPOCH_MS
-            val nEpochs = ((endExclusive - startEpoch) / EPOCH_MS).toInt()
-            if (nEpochs <= 0) continue
-            boutSpans += startEpoch..(endExclusive - 1L)
-            val graceEndMs = main.endMs + COMPLETED_GRACE_MS
-            if (graceEndMs > referenceMs) {
-                earliestGrace = minOf(earliestGrace, graceEndMs)
-                continue
+            if (incomingEpochSpan != null &&
+                activities.isNotEmpty() &&
+                !hasOpenSleep &&
+                actFingerprint == lastActFingerprint &&
+                referenceMs < nextGraceDueMs &&
+                cachedBoutSpans.none { it.first <= incomingEpochSpan.last && incomingEpochSpan.first <= it.last }
+            ) {
+                return@withLock 0
             }
 
-            val stored = heart.sleepEpochsBetween(startEpoch, endExclusive).associateBy { it.epochStartMs }
-            val grid = List(nEpochs) { i ->
-                val t = startEpoch + i * EPOCH_MS
-                stored[t] ?: SleepEpoch(t)
-            }
-            val motCount = grid.count { it.nMot > 0 && it.enmoMean?.isFinite() == true }
-            val hrCount = grid.count { it.nHr > 0 && it.hrMean?.isFinite() == true }
-            val priorSnapshot = priorNights.toList()
-            if (motCount >= MIN_STAGING_EPOCHS && hrCount >= MIN_STAGING_EPOCHS) {
-                priorNights += grid
+            fullEvalCount++
+            val minutes = heart.minutesBetween(fromMs, Long.MAX_VALUE)
+            val bouts = SleepAnalyzer.extractBouts(activities, minutes, referenceMs)
+            val days = SleepAnalyzer.groupByDay(bouts, currentZone).sortedBy { it.day }
+            if (days.isEmpty()) {
+                lastActFingerprint = actFingerprint
+                cachedBoutSpans = emptyList()
+                nextGraceDueMs = Long.MAX_VALUE
+                return@withLock 0
             }
 
-            val motCov = motCount.toDouble() / nEpochs
-            val hrCov = hrCount.toDouble() / nEpochs
-            val sig = "$startEpoch:$nEpochs:$motCount:$hrCount"
-            if (nEpochs < MIN_STAGING_EPOCHS || motCov < MIN_MOT_COVERAGE || hrCov < MIN_HR_COVERAGE) {
-                if (lastSkipSignature.put(day.day, sig) != sig) {
-                    HLog.i(
-                        TAG,
-                        "skipped sleep staging day=${day.day} epochs=$nEpochs " +
-                            "mot=$motCount (${(motCov * 100).toInt()}%) hr=$hrCount (${(hrCov * 100).toInt()}%)",
-                    )
+            val boutSpans = ArrayList<LongRange>(days.size)
+            var earliestGrace = Long.MAX_VALUE
+            val priorNights = ArrayList<List<SleepEpoch>>()
+            var staged = 0
+
+            for (day in days) {
+                val main = day.main ?: continue
+                if (main.precision != SleepPrecision.EXACT) continue
+                val startEpoch = Math.floorDiv(main.startMs, EPOCH_MS) * EPOCH_MS
+                val isOpenDay = openSleepStartMs != null &&
+                    referenceMs - openSleepStartMs <= SleepAnalyzer.MAX_OPEN_SLEEP_MS &&
+                    (openSleepStartMs in main.startMs..main.endMs || day.day == SleepAnalyzer.dayOf(openSleepStartMs, currentZone))
+
+                val effectiveEndMs: Long
+                val endExclusive: Long
+                val isEarlyWake: Boolean
+                if (isOpenDay) {
+                    if (openSleepStartMs !in main.startMs..main.endMs) continue
+                    val detectedWakeMs = detectEarlyWakeEndMs(startEpoch, minOf(referenceMs, main.endMs), openSleepStartMs)
+                        ?: continue
+                    effectiveEndMs = detectedWakeMs
+                    endExclusive = detectedWakeMs
+                    isEarlyWake = true
+                    boutSpans += startEpoch..(endExclusive - 1L)
+                } else {
+                    effectiveEndMs = main.endMs
+                    endExclusive = Math.floorDiv(main.endMs + EPOCH_MS - 1L, EPOCH_MS) * EPOCH_MS
+                    isEarlyWake = false
+                    if (endExclusive <= startEpoch) continue
+                    boutSpans += startEpoch..(endExclusive - 1L)
+                    val graceEndMs = main.endMs + COMPLETED_GRACE_MS
+                    if (graceEndMs > referenceMs) {
+                        earliestGrace = minOf(earliestGrace, graceEndMs)
+                        continue
+                    }
                 }
-                continue
-            }
-            if (lastSignature[day.day] == sig) continue
-            if (!lastSignature.containsKey(day.day)) {
-                val existing = heart.sleepStagesForDay(day.day)
-                val expectedLast = startEpoch + (nEpochs - 1L) * EPOCH_MS
-                val persistedMatch = signatureStore?.let { it.get(day.day) == sig } ?: true
-                if (persistedMatch &&
-                    existing.size == nEpochs &&
-                    existing.firstOrNull()?.epochStartMs == startEpoch &&
-                    existing.lastOrNull()?.epochStartMs == expectedLast
-                ) {
-                    lastSignature[day.day] = sig
+
+                val nEpochs = ((endExclusive - startEpoch) / EPOCH_MS).toInt()
+                if (nEpochs <= 0) continue
+
+                val stored = heart.sleepEpochsBetween(startEpoch, endExclusive).associateBy { it.epochStartMs }
+                val grid = List(nEpochs) { i ->
+                    val t = startEpoch + i * EPOCH_MS
+                    stored[t] ?: SleepEpoch(t)
+                }
+                val motCount = grid.count { it.nMot > 0 && it.enmoMean?.isFinite() == true }
+                val hrCount = grid.count { it.nHr > 0 && it.hrMean?.isFinite() == true }
+                val priorSnapshot = priorNights.toList()
+                if (!isEarlyWake && motCount >= MIN_STAGING_EPOCHS && hrCount >= MIN_STAGING_EPOCHS) {
+                    priorNights += grid
+                }
+
+                val motCov = motCount.toDouble() / nEpochs
+                val hrCov = hrCount.toDouble() / nEpochs
+                val sig = "$startEpoch:$nEpochs:$motCount:$hrCount"
+                if (nEpochs < MIN_STAGING_EPOCHS || motCov < MIN_MOT_COVERAGE || hrCov < MIN_HR_COVERAGE) {
+                    if (lastSkipSignature.put(day.day, sig) != sig) {
+                        HLog.i(
+                            TAG,
+                            "skipped sleep staging day=${day.day} epochs=$nEpochs " +
+                                "mot=$motCount (${(motCov * 100).toInt()}%) hr=$hrCount (${(hrCov * 100).toInt()}%)",
+                        )
+                    }
                     continue
                 }
-            }
-
-            val features = SleepMlFeatures.computeStagingFeatures(
-                epochs = grid,
-                priorNights = priorSnapshot,
-                hrNormMode = SleepHrNormMode.CAUSAL_PRIOR,
-                timeMode = SleepTimeMode.BOTH,
-            )
-            val probs = withContext(OnnxInferenceDispatcher) {
-                stager()?.stage(features)
-            } ?: continue
-            if (probs.size != nEpochs) continue
-
-            val staged = List(nEpochs) { idx ->
-                val row = probs[idx]
-                SleepStageEpoch(
-                    epochStartMs = grid[idx].epochStartMs,
-                    stage = argmaxStage(row),
-                    wakeProb = row[0],
-                    lightProb = row[1],
-                    deepProb = row[2],
-                    remProb = row[3],
-                )
-            }
-            heart.replaceSleepStagesForDay(day.day, staged)
-            signatureStore?.put(day.day, sig, pruneBeforeDay = day.day - HeartRepository.SLEEP_STAGES_KEPT_DAYS)
-            lastSignature[day.day] = sig
-            lastSkipSignature.remove(day.day)
-            stagedNights++
-
-            val wakeEp = staged.count { it.stage == SleepStage.WAKE }
-            val lightEp = staged.count { it.stage == SleepStage.LIGHT }
-            val deepEp = staged.count { it.stage == SleepStage.DEEP }
-            val remEp = staged.count { it.stage == SleepStage.REM }
-            HLog.i(
-                TAG,
-                "staged sleep day=${day.day} epochs=$nEpochs mot=$motCount hr=$hrCount " +
-                    "(wake=${wakeEp / 2}m light=${lightEp / 2}m deep=${deepEp / 2}m rem=${remEp / 2}m)",
-            )
-            runCatching {
-                val (overnightProbs, freeLivingProbs) = withContext(OnnxInferenceDispatcher) {
-                    classifyOvernightShadow(grid, priorSnapshot) to classifyFreeLivingShadow(grid)
+                if (lastSignature[day.day] == sig) continue
+                if (!lastSignature.containsKey(day.day)) {
+                    val existing = heart.sleepStagesForDay(day.day)
+                    val expectedLast = startEpoch + (nEpochs - 1L) * EPOCH_MS
+                    val persistedMatch = signatureStore?.let { it.get(day.day) == sig } ?: true
+                    if (persistedMatch &&
+                        existing.size == nEpochs &&
+                        existing.firstOrNull()?.epochStartMs == startEpoch &&
+                        existing.lastOrNull()?.epochStartMs == expectedLast
+                    ) {
+                        lastSignature[day.day] = sig
+                        continue
+                    }
                 }
-                if (overnightProbs != null || freeLivingProbs != null) {
-                    val overnightMin = overnightProbs?.let { probs -> "${probs.count { it >= 0.5 } / 2}m" } ?: "-"
-                    val freeLivingMin = freeLivingProbs?.let { probs -> "${probs.count { it >= 0.5 } / 2}m" } ?: "-"
-                    HLog.i(
-                        TAG,
-                        "shadow sleep day=${day.day} overnight_asleep=$overnightMin freeliving_asleep=$freeLivingMin",
+
+                val features = SleepMlFeatures.computeStagingFeatures(
+                    epochs = grid,
+                    priorNights = priorSnapshot,
+                    hrNormMode = SleepHrNormMode.CAUSAL_PRIOR,
+                    timeMode = SleepTimeMode.BOTH,
+                )
+                val probs = withContext(OnnxInferenceDispatcher) {
+                    stager()?.stage(features)
+                } ?: continue
+                if (probs.size != nEpochs) continue
+
+                val stagedEpochs = List(nEpochs) { idx ->
+                    val row = probs[idx]
+                    SleepStageEpoch(
+                        epochStartMs = grid[idx].epochStartMs,
+                        stage = argmaxStage(row),
+                        wakeProb = row[0],
+                        lightProb = row[1],
+                        deepProb = row[2],
+                        remProb = row[3],
                     )
                 }
-            }.onFailure {
+                heart.replaceSleepStagesForDay(day.day, stagedEpochs)
+                signatureStore?.put(day.day, sig, pruneBeforeDay = day.day - HeartRepository.SLEEP_STAGES_KEPT_DAYS)
+                lastSignature[day.day] = sig
+                lastSkipSignature.remove(day.day)
+                staged++
+                StagedSleepSummary.fromStages(day.day, main.startMs, effectiveEndMs, stagedEpochs)?.let {
+                    latestStagedSummary = it
+                }
+
+                val wakeEp = stagedEpochs.count { it.stage == SleepStage.WAKE }
+                val lightEp = stagedEpochs.count { it.stage == SleepStage.LIGHT }
+                val deepEp = stagedEpochs.count { it.stage == SleepStage.DEEP }
+                val remEp = stagedEpochs.count { it.stage == SleepStage.REM }
+                val mode = if (isEarlyWake) " (early wake)" else ""
+                HLog.i(
+                    TAG,
+                    "staged sleep$mode day=${day.day} epochs=$nEpochs mot=$motCount hr=$hrCount " +
+                        "(wake=${wakeEp / 2}m light=${lightEp / 2}m deep=${deepEp / 2}m rem=${remEp / 2}m)",
+                )
+                runCatching {
+                    val (overnightProbs, freeLivingProbs) = withContext(OnnxInferenceDispatcher) {
+                        classifyOvernightShadow(grid, priorSnapshot) to classifyFreeLivingShadow(grid)
+                    }
+                    if (overnightProbs != null || freeLivingProbs != null) {
+                        val overnightMin = overnightProbs?.let { p -> "${p.count { it >= 0.5 } / 2}m" } ?: "-"
+                        val freeLivingMin = freeLivingProbs?.let { p -> "${p.count { it >= 0.5 } / 2}m" } ?: "-"
+                        HLog.i(
+                            TAG,
+                            "shadow sleep day=${day.day} overnight_asleep=$overnightMin freeliving_asleep=$freeLivingMin",
+                        )
+                    }
+                }.onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    HLog.w(TAG, "shadow sleep GBDT failed", it)
+                }
+            }
+            lastActFingerprint = actFingerprint
+            cachedBoutSpans = boutSpans
+            nextGraceDueMs = earliestGrace
+            staged
+        }
+        latestStagedSummary?.let { summary ->
+            runCatching { onNightStaged(summary) }.onFailure {
                 if (it is kotlinx.coroutines.CancellationException) throw it
-                HLog.w(TAG, "shadow sleep GBDT failed", it)
+                HLog.w(TAG, "sleep summary push failed", it)
             }
         }
-        lastActFingerprint = actFingerprint
-        cachedBoutSpans = boutSpans
-        nextGraceDueMs = earliestGrace
-        return@withLock stagedNights
+        return stagedNights
+    }
+
+    /**
+     * Builds a compact [StagedSleepSummary] for the most recent staged night within the watch sync
+     * window (48h) so reconnecting watches stay synchronized with the phone.
+     */
+    suspend fun latestStagedSummary(referenceMs: Long = now()): StagedSleepSummary? {
+        val currentZone = zone()
+        val fromMs = referenceMs - 4 * DAY_MS
+        val activities = heart.activitiesSinceOnce(fromMs)
+        if (activities.isEmpty()) return null
+        val minutes = heart.minutesBetween(fromMs, Long.MAX_VALUE)
+        val bouts = SleepAnalyzer.extractBouts(activities, minutes, referenceMs)
+        val days = SleepAnalyzer.groupByDay(bouts, currentZone)
+        val latest = days.lastOrNull { it.main != null && it.main!!.endMs >= referenceMs - WATCH_SUMMARY_MAX_AGE_MS }
+            ?: return null
+        val main = latest.main ?: return null
+        val stages = heart.sleepStagesForDay(latest.day)
+        if (stages.isEmpty()) return null
+        val stagedEndMs = stages.maxOf { it.epochStartMs } + EPOCH_MS
+        val effectiveEndMs = SleepAnalyzer.effectiveEndMs(main, activities, stagedEndMs)
+        return StagedSleepSummary.fromStages(latest.day, main.startMs, effectiveEndMs, stages)
+    }
+
+    private suspend fun detectEarlyWakeEndMs(startEpoch: Long, evalLimitMs: Long, openSleepStartMs: Long): Long? {
+        val evalEndExclusive = Math.floorDiv(evalLimitMs, EPOCH_MS) * EPOCH_MS
+        val totalEpochs = ((evalEndExclusive - startEpoch) / EPOCH_MS).toInt()
+        if (totalEpochs < MIN_STAGING_EPOCHS + EARLY_WAKE_CONFIRM_EPOCHS) return null
+        val wakeModel = freeLivingWake() ?: return null
+        val stored = heart.sleepEpochsBetween(startEpoch, evalEndExclusive).associateBy { it.epochStartMs }
+        val fullGrid = List(totalEpochs) { i ->
+            val t = startEpoch + i * EPOCH_MS
+            stored[t] ?: SleepEpoch(t)
+        }
+        // Only treat trailing wake as real up to the newest motion-backed epoch so unflushed tail
+        // gaps never trigger a premature wake cutoff.
+        val latestMotIdx = fullGrid.indexOfLast { it.nMot > 0 && it.enmoMean?.isFinite() == true }
+        if (latestMotIdx < MIN_STAGING_EPOCHS + EARLY_WAKE_CONFIRM_EPOCHS - 1) return null
+        val scanGrid = fullGrid.subList(0, latestMotIdx + 1)
+        val probs = withContext(OnnxInferenceDispatcher) {
+            wakeModel.predictProbabilities(epochs = scanGrid)
+        }
+        if (probs.size != scanGrid.size) return null
+        val mask = SleepMlFeatures.postprocessSleepBouts(
+            probs = probs,
+            threshold = wakeModel.defaultThreshold,
+            smoothWin = 5,
+            minBoutEpochs = EARLY_WAKE_MIN_SLEEP_EPOCHS,
+            maxWakeGapEpochs = 120,
+        )
+        val lastSleepIdx = mask.indexOfLast { it }
+        if (lastSleepIdx < 0) return null
+        val trailingWakeEpochs = scanGrid.lastIndex - lastSleepIdx
+        if (trailingWakeEpochs < EARLY_WAKE_CONFIRM_EPOCHS) return null
+        val trailing = scanGrid.subList(lastSleepIdx + 1, scanGrid.size)
+        val trailingMot = trailing.count { it.nMot > 0 && it.enmoMean?.isFinite() == true }
+        if (trailingMot < EARLY_WAKE_MIN_TRAILING_MOT_EPOCHS ||
+            trailingMot.toDouble() / trailing.size < EARLY_WAKE_MIN_TRAILING_MOT_RATIO
+        ) {
+            return null
+        }
+        val detectedWakeMs = scanGrid[lastSleepIdx].epochStartMs + EPOCH_MS
+        if (detectedWakeMs <= openSleepStartMs) return null
+        if (((detectedWakeMs - startEpoch) / EPOCH_MS).toInt() < MIN_STAGING_EPOCHS) return null
+        return detectedWakeMs
     }
 
     private fun activitiesFingerprint(activities: List<ActivityChange>, zone: ZoneId): String = buildString {
@@ -299,10 +403,20 @@ class SleepMlEvaluator internal constructor(
         const val MIN_STAGING_EPOCHS = 60
         const val MIN_HR_COVERAGE = 0.50
         const val MIN_MOT_COVERAGE = 0.25
+        const val EARLY_WAKE_CONFIRM_EPOCHS = 10
+        const val EARLY_WAKE_MIN_SLEEP_EPOCHS = 40
+        const val EARLY_WAKE_MIN_TRAILING_MOT_EPOCHS = 6
+        const val EARLY_WAKE_MIN_TRAILING_MOT_RATIO = 0.60
+        private const val WATCH_SUMMARY_MAX_AGE_MS = 48 * 3_600_000L
         private const val DAY_MS = 86_400_000L
         private const val TAG = "Heartline/Sleep"
 
-        fun fromAssets(context: Context, heart: HeartRepository, idleScope: CoroutineScope? = null): SleepMlEvaluator {
+        fun fromAssets(
+            context: Context,
+            heart: HeartRepository,
+            idleScope: CoroutineScope? = null,
+            onNightStaged: suspend (StagedSleepSummary) -> Unit = {},
+        ): SleepMlEvaluator {
             val stagerHolder = RetryableHolder(
                 idleTimeoutMs = MlModelRegistry.DEFAULT_IDLE_TIMEOUT_MS,
                 idleScope = idleScope,
@@ -340,6 +454,7 @@ class SleepMlEvaluator internal constructor(
                     freeLivingHolder.close()
                 },
                 signatureStore = sigStore,
+                onNightStaged = onNightStaged,
             )
         }
 

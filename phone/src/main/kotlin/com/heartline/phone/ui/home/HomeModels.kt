@@ -258,14 +258,15 @@ object HomeTileFormat {
         val day = SleepAnalyzer.groupByDay(bouts, zone)
             .lastOrNull { it.main != null && it.main!!.endMs >= nowMs - 48 * 3_600_000L }
         val main = day?.main ?: return null
-        val range = "${formatter.time(main.startMs)}–${formatter.time(main.endMs)}"
         val dayStages = stagesByDay[day.day]?.takeIf { it.isNotEmpty() }
         if (dayStages != null) {
             val summary = SleepFormat.buildStageSummary(dayStages, emptyList(), formatter)
+            val effectiveEnd = SleepAnalyzer.effectiveEndMs(main, activities, summary.endMs)
+            val range = "${formatter.time(main.startMs)}–${formatter.time(effectiveEnd)}"
             val tile = TileValue(
                 value = SleepFormat.durationMinutes(summary.asleepMinutes),
                 unit = null,
-                caption = formatter.date(main.endMs),
+                caption = formatter.date(effectiveEnd),
                 detail = range,
             )
             val meta = HomeSleepMeta(
@@ -276,6 +277,7 @@ object HomeTileFormat {
             )
             return tile to meta
         }
+        val range = "${formatter.time(main.startMs)}–${formatter.time(main.endMs)}"
         val tile = TileValue(
             value = SleepFormat.durationMs(main.asleepMs),
             unit = null,

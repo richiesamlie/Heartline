@@ -77,18 +77,28 @@ class LauncherViewModel(
         prefs?.pinned ?: MutableStateFlow(emptyList()),
     ) { profile, monitor, pinned -> Triple(profile.takeIf { monitor.showNameOnWatch }, pinned, monitor) }
 
-    private val sleepFlow = settings?.activityFlow ?: MutableStateFlow(com.heartline.shared.hr.ActivityTimeline())
+    private val sleepFlow = combine(
+        settings?.activityFlow ?: MutableStateFlow(com.heartline.shared.hr.ActivityTimeline()),
+        settings?.stagedSleepFlow ?: MutableStateFlow(null),
+    ) { activity, staged -> activity to staged }
 
-    val state: StateFlow<LauncherState> = combine(gateway.state, store.history, personal, sleepFlow) { gatewayState, recent, (profile, pinned, monitor), activity ->
+    val state: StateFlow<LauncherState> = combine(gateway.state, store.history, personal, sleepFlow) { gatewayState, recent, (profile, pinned, monitor), (activity, staged) ->
         when (gatewayState) {
             is GatewayState.Connected -> {
                 val nowMs = now()
                 val z = zone()
-                val sleepDuration = com.heartline.shared.sleep.SleepAnalyzer.groupByDay(
+                val latestSleep = com.heartline.shared.sleep.SleepAnalyzer.groupByDay(
                     com.heartline.shared.sleep.SleepAnalyzer.extractBouts(activity.changes, nowMs = nowMs),
                     z,
                 ).lastOrNull { it.main != null && it.main!!.endMs >= nowMs - 36 * 3_600_000L }
-                    ?.main?.let { com.heartline.wear.ui.sleep.WatchSleepViewModel.formatDuration(it.asleepMs) }
+                val recentStaged = staged?.takeIf { it.endMs >= nowMs - 36 * 3_600_000L }
+                val sleepDuration = when {
+                    recentStaged != null && (latestSleep == null || recentStaged.day >= latestSleep.day) ->
+                        com.heartline.wear.ui.sleep.WatchSleepViewModel.formatDuration(recentStaged.asleepMinutes * 60_000L)
+                    latestSleep?.main != null ->
+                        com.heartline.wear.ui.sleep.WatchSleepViewModel.formatDuration(latestSleep.main!!.asleepMs)
+                    else -> null
+                }
                 LauncherState.Ready(
                     order(MetricRequirements.supportedMetrics(gatewayState.trackers), recent, pinned, nowMs).map { metric ->
                         val last = recent.firstOrNull { it.kind.metric == metric }

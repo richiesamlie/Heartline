@@ -118,7 +118,15 @@ val phoneModule = module {
     single { ProfileRepository(androidContext(), get()) }
     single { get<HeartlineDatabase>().heart() }
     single { HeartRepository(get()) }
-    single { com.heartline.phone.sleep.SleepMlEvaluator.fromAssets(androidContext(), get(), idleScope = get(APP_SCOPE)) }
+    single {
+        val sender = get<PhoneSyncSender>()
+        com.heartline.phone.sleep.SleepMlEvaluator.fromAssets(
+            androidContext(),
+            get(),
+            idleScope = get(APP_SCOPE),
+            onNightStaged = { sender.sendSleepSummary(it) },
+        )
+    }
     single {
         val settings = get<SettingsRepository>()
         val profiles = get<ProfileRepository>()
@@ -260,6 +268,7 @@ val phoneModule = module {
         val remoteLogs = get<RemoteLogs>()
         val inbox = get<WatchLogInbox>()
         val measure = get<com.heartline.phone.measure.MeasureSessionManager>()
+        val sleepEvaluator = get<com.heartline.phone.sleep.SleepMlEvaluator>()
         PhoneSyncEngine(
             get(),
             get<RecordIngestionCoordinator>(),
@@ -275,6 +284,7 @@ val phoneModule = module {
                 sender.sendSettings(settings.current())
                 bp.resendCalibration(orNull = true)
                 profiles.resend()
+                sleepEvaluator.latestStagedSummary()?.let { sender.sendSleepSummary(it) }
             },
             onCaptureResult = bp::onCaptureResult,
             onSetupRequest = { notifier.setupRequest(it.target) },

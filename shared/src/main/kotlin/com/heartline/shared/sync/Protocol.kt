@@ -36,6 +36,9 @@ object Protocol {
 
     /** Phone → watch: stop the measurement the phone started ([MeasureCancel]). */
     const val MEASURE_CANCEL = "$ROOT/measure/cancel"
+
+    /** Phone → watch: ML-staged summary of the latest night ([com.heartline.shared.sleep.StagedSleepSummary]). */
+    const val SLEEP_SUMMARY = "$ROOT/sleep/summary"
     const val LOGS_REQUEST = "$ROOT/logs/request"
     const val LOGS_PREFIX = "$ROOT/logs/data/"
 

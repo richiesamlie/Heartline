@@ -190,4 +190,33 @@ class SleepModelsTest {
         assertEquals(0.75f, HypnogramAxis.xFraction(gapped[1].epochStartMs, startMs, endMs), 1e-5f)
         assertEquals(1, HypnogramAxis.nearestEpochIndex(gapped, startMs, endMs, 0.85f))
     }
+
+    @Test
+    fun buildUiUsesStagedEndMsWhenAsleepRemainsOpen() {
+        val bedMs = 1_790_204_400_000L
+        val earlyWakeMs = bedMs + 120 * epochMs
+        val nowMs = bedMs + 150 * epochMs
+        val day = SleepAnalyzer.dayOf(nowMs, zone)
+        val stages = stageEpochs(bedMs, listOf(120 to SleepStage.LIGHT))
+        val ui = SleepFormat.buildUi(
+            activities = listOf(ActivityChange(bedMs, WatchActivity.ASLEEP)),
+            hrMinutes = emptyList(),
+            spo2 = emptyList(),
+            temps = emptyList(),
+            stress = emptyList(),
+            goalMinutes = 480,
+            fahrenheit = false,
+            hrvUnreadable = false,
+            skinTempBaselineC = null,
+            selectedDay = day,
+            formatter = formatter,
+            nowMs = nowMs,
+            zone = zone,
+            stagesByDay = mapOf(day to stages),
+        )
+        assertEquals(formatter.time(earlyWakeMs), ui.selected!!.wakeTime)
+        assertTrue(ui.subtitle!!.endsWith("${formatter.time(bedMs)}–${formatter.time(earlyWakeMs)}"))
+        val expectedWakeRel = SleepAnalyzer.sleepMinutesRelativeToEvening(earlyWakeMs, zone)
+        assertEquals(expectedWakeRel, ui.weekBars.filterNotNull().last().wakeRelMin)
+    }
 }

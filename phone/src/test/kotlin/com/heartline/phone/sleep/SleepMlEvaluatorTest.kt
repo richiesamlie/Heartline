@@ -17,6 +17,8 @@ import com.heartline.shared.hr.WatchActivity
 import com.heartline.shared.sleep.SleepAnalyzer
 import com.heartline.shared.sleep.SleepEpoch
 import com.heartline.shared.sleep.SleepStage
+import com.heartline.shared.sleep.SleepWakeClassifier
+import com.heartline.shared.sleep.StagedSleepSummary
 import java.time.ZoneOffset
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -452,5 +454,180 @@ class SleepMlEvaluatorTest {
         // Subsequent restart skips again now that persisted signature reflects 45 motion epochs.
         assertEquals(0, SleepMlEvaluator(repo, { stager }, zone = { zone }, signatureStore = sigStore).evaluateRecentIfNeeded(afterGrace + 180_000L))
         assertEquals(2, calls)
+    }
+
+    private fun makeActiveEpochs(startMs: Long, count: Int): List<SleepEpoch> =
+        List(count) { i ->
+            SleepEpoch(
+                epochStartMs = startMs + i * 30_000L,
+                nMot = 600,
+                enmoMean = 0.085f,
+                enmoStd = 0.055f,
+                enmoP90 = 0.16f,
+                enmoMax = 0.25f,
+                vmStd = 0.07f,
+                madVm = 0.045f,
+                axisStdSum = 0.28f,
+                anglezMean = 18f,
+                anglezStd = 14f,
+                nHr = 30,
+                hrMean = 78f + (i % 4),
+                hrStd = 2.5f,
+                hrMin = 74f,
+                hrMax = 83f,
+                hrRmssdProxy = 1.1f,
+            )
+        }
+
+    @Test
+    fun openAsleepMidNightDoesNotPrematurelyStageEarlierRestOrNap() = runBlocking {
+        val zone = ZoneOffset.UTC
+        val napStart = java.time.LocalDateTime.of(2026, 12, 7, 19, 0).toInstant(zone).toEpochMilli()
+        val napEnd = napStart + 80 * 30_000L // 40m evening nap on same sleep day
+        val bedStart = java.time.LocalDateTime.of(2026, 12, 7, 23, 14).toInstant(zone).toEpochMilli()
+        val evalNow = java.time.LocalDateTime.of(2026, 12, 7, 23, 33).toInstant(zone).toEpochMilli()
+
+        repo.storeBatch(
+            HrBatch(
+                id = "mid-sleep-open",
+                minutes = listOf(
+                    HrMinute(bedStart + 60_000L, 58, 56, 60, activity = HrContext.REST),
+                    HrMinute(bedStart + 11 * 60_000L, 56, 54, 58, activity = HrContext.REST),
+                ),
+                activities = listOf(
+                    ActivityChange(napStart, WatchActivity.ASLEEP),
+                    ActivityChange(napEnd, WatchActivity.PASSIVE),
+                    ActivityChange(bedStart, WatchActivity.ASLEEP),
+                ),
+                sleepEpochs = makeEpochs(napStart, 80) + makeEpochs(bedStart, 38),
+            ),
+        )
+
+        var calls = 0
+        val eval = SleepMlEvaluator(
+            heart = repo,
+            stager = {
+                SleepStager { f ->
+                    calls++
+                    Array(f.size) { floatArrayOf(0.8f, 0.1f, 0.05f, 0.05f) }
+                }
+            },
+            zone = { zone },
+        )
+        assertEquals(0, eval.evaluateRecentIfNeeded(evalNow))
+        assertEquals(0, calls)
+        assertTrue(repo.sleepStagesForDay(SleepAnalyzer.dayOf(evalNow, zone)).isEmpty())
+    }
+
+    @Test
+    fun earlyWakeUsesFreeLivingGbdtPushesSummaryAndReStagesOnPassive() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val freeLiving = ctx.assets.open(SleepMlEvaluator.FREELIVING_MODEL_ASSET).use { stream ->
+            SleepWakeClassifier.parse(stream.readBytes().decodeToString(), includeHr = false)
+        }
+        assertNotNull(freeLiving)
+
+        val zone = ZoneOffset.UTC
+        val bed = java.time.LocalDateTime.of(2026, 12, 7, 23, 0).toInstant(zone).toEpochMilli()
+        val wakeEpochStart = bed + 240 * 30_000L // 2h of sleep
+        val activeCount = 16 // 8m sustained active wake
+        val openEvalNow = wakeEpochStart + activeCount * 30_000L
+
+        repo.storeBatch(
+            HrBatch(
+                id = "early-wake-open",
+                minutes = emptyList(),
+                activities = listOf(ActivityChange(bed, WatchActivity.ASLEEP)),
+                sleepEpochs = makeEpochs(bed, 240) + makeActiveEpochs(wakeEpochStart, activeCount),
+            ),
+        )
+
+        var calls = 0
+        val pushed = mutableListOf<StagedSleepSummary>()
+        val stager = SleepStager { f ->
+            calls++
+            Array(f.size) { i ->
+                when (i % 3) {
+                    0 -> floatArrayOf(0.05f, 0.80f, 0.10f, 0.05f)
+                    1 -> floatArrayOf(0.05f, 0.10f, 0.80f, 0.05f)
+                    else -> floatArrayOf(0.05f, 0.10f, 0.05f, 0.80f)
+                }
+            }
+        }
+        val eval = SleepMlEvaluator(
+            heart = repo,
+            stager = { stager },
+            freeLivingWake = { freeLiving },
+            zone = { zone },
+            onNightStaged = { pushed += it },
+        )
+
+        // Open ASLEEP with sustained waking motion triggers early-wake staging and summary push.
+        assertEquals(1, eval.evaluateRecentIfNeeded(openEvalNow))
+        assertEquals(1, calls)
+        assertEquals(1, pushed.size)
+        val earlySummary = pushed.single()
+        assertTrue(earlySummary.endMs in (bed + SleepMlEvaluator.MIN_STAGING_EPOCHS * 30_000L)..wakeEpochStart)
+        assertEquals(earlySummary, eval.latestStagedSummary(openEvalNow))
+
+        // Unchanged epochs on next pass do not re-stage.
+        assertEquals(0, eval.evaluateRecentIfNeeded(openEvalNow + 30_000L))
+        assertEquals(1, calls)
+
+        // Once Health Services later delivers PASSIVE and grace matures, finalized night re-stages and pushes.
+        val passiveEnd = openEvalNow + 20 * 30_000L
+        repo.storeBatch(
+            HrBatch(
+                id = "early-wake-closed",
+                minutes = emptyList(),
+                activities = listOf(
+                    ActivityChange(bed, WatchActivity.ASLEEP),
+                    ActivityChange(passiveEnd, WatchActivity.PASSIVE),
+                ),
+                sleepEpochs = makeActiveEpochs(openEvalNow, 20),
+            ),
+        )
+        assertEquals(1, eval.evaluateRecentIfNeeded(passiveEnd + 15 * 60_000L))
+        assertEquals(2, calls)
+        assertEquals(2, pushed.size)
+        assertEquals(passiveEnd, pushed.last().endMs)
+        assertEquals(pushed.last(), eval.latestStagedSummary(passiveEnd + 15 * 60_000L))
+    }
+
+    @Test
+    fun missingTrailingMotionDoesNotTriggerFalseEarlyWake() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val freeLiving = ctx.assets.open(SleepMlEvaluator.FREELIVING_MODEL_ASSET).use { stream ->
+            SleepWakeClassifier.parse(stream.readBytes().decodeToString(), includeHr = false)
+        }
+        assertNotNull(freeLiving)
+
+        val zone = ZoneOffset.UTC
+        val bed = java.time.LocalDateTime.of(2026, 12, 7, 23, 0).toInstant(zone).toEpochMilli()
+        // 2h sleep motion epochs followed by 20m where sensor/flush missed motion (nMot == 0).
+        val evalNow = bed + 280 * 30_000L
+        repo.storeBatch(
+            HrBatch(
+                id = "missing-mot-open",
+                minutes = emptyList(),
+                activities = listOf(ActivityChange(bed, WatchActivity.ASLEEP)),
+                sleepEpochs = makeEpochs(bed, 240, withMot = true, withHr = true),
+            ),
+        )
+
+        var calls = 0
+        val eval = SleepMlEvaluator(
+            heart = repo,
+            stager = {
+                SleepStager { f ->
+                    calls++
+                    Array(f.size) { floatArrayOf(0.05f, 0.8f, 0.1f, 0.05f) }
+                }
+            },
+            freeLivingWake = { freeLiving },
+            zone = { zone },
+        )
+        assertEquals(0, eval.evaluateRecentIfNeeded(evalNow))
+        assertEquals(0, calls)
     }
 }

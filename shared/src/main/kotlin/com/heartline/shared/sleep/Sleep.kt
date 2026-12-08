@@ -20,11 +20,14 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.serialization.Serializable
 
 /** Whether a segment inside a sleep bout was asleep or a brief nighttime wakeup. */
+@Serializable
 enum class SleepSegmentKind { ASLEEP, AWAKE }
 
 /** A contiguous asleep or awake segment inside a [SleepBout]. */
+@Serializable
 data class SleepSegment(val startMs: Long, val endMs: Long, val kind: SleepSegmentKind) {
     val durationMs: Long get() = (endMs - startMs).coerceAtLeast(0L)
 }
@@ -80,6 +83,87 @@ data class SleepDay(val day: Long, val main: SleepBout?, val naps: List<SleepBou
     val totalAsleepMs: Long get() = (main?.asleepMs ?: 0L) + naps.sumOf { it.asleepMs }
 }
 
+/**
+ * Compact phone-staged summary of one night's main sleep, synced phone -> watch so the watch
+ * sleep card and launcher match the phone's ML-staged duration, awake time, wakeups, and bar.
+ */
+@Serializable
+data class StagedSleepSummary(
+    val day: Long,
+    val startMs: Long,
+    val endMs: Long,
+    val asleepMinutes: Int,
+    val awakeMinutes: Int,
+    val wakeupCount: Int,
+    val deepMinutes: Int = 0,
+    val lightMinutes: Int = 0,
+    val remMinutes: Int = 0,
+    val segments: List<SleepSegment> = emptyList()
+) {
+    companion object {
+        private const val EPOCH_MS = 30_000L
+        private const val MIN_AWAKENING_EPOCHS = 4
+
+        fun fromStages(day: Long, startMs: Long, endMs: Long, epochs: List<SleepStageEpoch>): StagedSleepSummary? {
+            if (epochs.isEmpty()) return null
+            val sorted = epochs.sortedBy { it.epochStartMs }
+            val wakeCount = sorted.count { it.stage == SleepStage.WAKE }
+            val lightCount = sorted.count { it.stage == SleepStage.LIGHT }
+            val deepCount = sorted.count { it.stage == SleepStage.DEEP }
+            val remCount = sorted.count { it.stage == SleepStage.REM }
+            val asleepCount = sorted.size - wakeCount
+
+            val segments = ArrayList<SleepSegment>()
+            var i = 0
+            while (i < sorted.size) {
+                val kind = if (sorted[i].stage == SleepStage.WAKE) SleepSegmentKind.AWAKE else SleepSegmentKind.ASLEEP
+                var j = i + 1
+                while (j < sorted.size) {
+                    val nextKind = if (sorted[j].stage == SleepStage.WAKE) SleepSegmentKind.AWAKE else SleepSegmentKind.ASLEEP
+                    if (nextKind != kind) break
+                    j++
+                }
+                segments += SleepSegment(
+                    startMs = sorted[i].epochStartMs,
+                    endMs = sorted[j - 1].epochStartMs + EPOCH_MS,
+                    kind = kind
+                )
+                i = j
+            }
+
+            val firstSleep = sorted.indexOfFirst { it.stage != SleepStage.WAKE }
+            val lastSleep = sorted.indexOfLast { it.stage != SleepStage.WAKE }
+            var wakeups = 0
+            if (firstSleep >= 0 && lastSleep > firstSleep) {
+                var k = firstSleep + 1
+                while (k <= lastSleep) {
+                    if (sorted[k].stage == SleepStage.WAKE) {
+                        var end = k + 1
+                        while (end <= lastSleep && sorted[end].stage == SleepStage.WAKE) end++
+                        if (end <= lastSleep && end - k >= MIN_AWAKENING_EPOCHS) wakeups++
+                        k = end
+                    } else {
+                        k++
+                    }
+                }
+            }
+
+            return StagedSleepSummary(
+                day = day,
+                startMs = startMs,
+                endMs = endMs,
+                asleepMinutes = (asleepCount * 0.5).roundToInt(),
+                awakeMinutes = (wakeCount * 0.5).roundToInt(),
+                wakeupCount = wakeups,
+                deepMinutes = (deepCount * 0.5).roundToInt(),
+                lightMinutes = (lightCount * 0.5).roundToInt(),
+                remMinutes = (remCount * 0.5).roundToInt(),
+                segments = segments
+            )
+        }
+    }
+}
+
 /** Personal rolling sleep norms over recent nights, using circular clock statistics and Sleep Regularity Index. */
 data class SleepBaseline(
     val nightsCount: Int,
@@ -126,6 +210,9 @@ object SleepAnalyzer {
     /** Safety cap on an unclosed ASLEEP transition (e.g., watch taken off or powered off). */
     const val MAX_OPEN_SLEEP_MS = 16 * HOUR_MS
 
+    /** Window after sleep onset where Health Services backdating can leave earlier REST minutes. */
+    private const val BACKDATE_REST_GRACE_MS = 45 * MINUTE_MS
+
     /** Nights belong to the calendar day they end, with 18:00 as the day boundary. */
     const val NIGHT_CUTOFF_HOUR = 18
 
@@ -161,6 +248,21 @@ object SleepAnalyzer {
         } else {
             minOfDay + (24 - NIGHT_CUTOFF_HOUR) * 60
         }
+    }
+
+    /**
+     * Resolves the displayed wake timestamp for [main]: when [activities] still ends with an
+     * unclosed [WatchActivity.ASLEEP] inside [main] and ML early-wake staging already ended
+     * earlier within [main], returns [stagedEndMs] so phone and watch wake times match instead
+     * of drifting with `nowMs`.
+     */
+    fun effectiveEndMs(main: SleepBout, activities: List<ActivityChange>, stagedEndMs: Long?): Long {
+        if (stagedEndMs == null || stagedEndMs !in (main.startMs + 1L) until main.endMs) return main.endMs
+        val latest = activities.withIndex()
+            .maxWithOrNull(compareBy<IndexedValue<ActivityChange>> { it.value.atMs }.thenBy { it.index })
+            ?.value
+        val isOpen = latest?.activity == WatchActivity.ASLEEP && latest.atMs in main.startMs..main.endMs
+        return if (isOpen) stagedEndMs else main.endMs
     }
 
     /**
@@ -202,9 +304,7 @@ object SleepAnalyzer {
                     if (c.atMs - MAX_OPEN_SLEEP_MS <= sleepStart) {
                         rawIntervals += sleepStart to c.atMs
                     } else {
-                        val endByMinute = sortedMinutes.firstOrNull {
-                            it.minuteStartMs > sleepStart && it.minuteStartMs <= c.atMs && it.activity != HrContext.SLEEP
-                        }?.minuteStartMs
+                        val endByMinute = findOpenWakeMinute(sortedMinutes, sleepStart, nowMs, upperBoundMs = c.atMs)
                         if (endByMinute != null && endByMinute - MAX_OPEN_SLEEP_MS <= sleepStart) {
                             rawIntervals += sleepStart to endByMinute
                         }
@@ -214,13 +314,36 @@ object SleepAnalyzer {
             }
         }
         if (sleepStart != null) {
-            val endByMinute = sortedMinutes.firstOrNull { it.minuteStartMs > sleepStart && it.activity != HrContext.SLEEP }?.minuteStartMs
+            val endByMinute = findOpenWakeMinute(sortedMinutes, sleepStart, nowMs)
             val candidateEnd = endByMinute ?: nowMs
             if (candidateEnd > sleepStart && candidateEnd - sleepStart <= MAX_OPEN_SLEEP_MS) {
                 rawIntervals += sleepStart to candidateEnd
             }
         }
         return mergeIntervals(rawIntervals, SleepPrecision.EXACT)
+    }
+
+    private fun findOpenWakeMinute(
+        sortedMinutes: List<HrMinute>,
+        sleepStart: Long,
+        nowMs: Long,
+        upperBoundMs: Long = Long.MAX_VALUE
+    ): Long? {
+        val maxMs = minOf(upperBoundMs, sleepStart + MAX_OPEN_SLEEP_MS)
+        val lastSleepMin = sortedMinutes.lastOrNull {
+            it.minuteStartMs > sleepStart && it.minuteStartMs <= maxMs && it.activity == HrContext.SLEEP
+        }?.minuteStartMs
+        // Health Services backdates ASLEEP by ~15-30 min, so HrMinutes recorded right after
+        // sleepStart carry HrContext.REST until ASLEEP is delivered. Only treat a non-SLEEP
+        // minute as wake once it falls after the last observed SLEEP minute (or after
+        // MIN_BOUT_ASLEEP_MS once outside the initial backdate delivery window).
+        if (lastSleepMin == null && upperBoundMs == Long.MAX_VALUE && nowMs - sleepStart <= BACKDATE_REST_GRACE_MS) {
+            return null
+        }
+        val minWakeMs = maxOf(lastSleepMin ?: sleepStart, sleepStart + MIN_BOUT_ASLEEP_MS)
+        return sortedMinutes.firstOrNull {
+            it.minuteStartMs > minWakeMs && it.minuteStartMs <= upperBoundMs && it.activity != HrContext.SLEEP
+        }?.minuteStartMs
     }
 
     private fun extractApproximateBouts(changes: List<ActivityChange>, sortedMinutes: List<HrMinute>): List<SleepBout> {

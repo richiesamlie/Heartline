@@ -37,6 +37,7 @@ import androidx.wear.compose.material3.Text
 import com.heartline.shared.sleep.SleepAnalyzer
 import com.heartline.shared.sleep.SleepSegment
 import com.heartline.shared.sleep.SleepSegmentKind
+import com.heartline.shared.sleep.StagedSleepSummary
 import com.heartline.wear.R
 import com.heartline.wear.monitor.WatchSettingsStore
 import com.heartline.wear.ui.theme.WearColors
@@ -75,8 +76,14 @@ class WatchSleepViewModel(
 ) : ViewModel() {
     private val permissionTick = MutableStateFlow(0)
 
-    val state: StateFlow<WatchSleepUi> = combine(store.activityFlow, permissionTick) { timeline, _ ->
-        format(timeline.changes, now(), zone(), needsActivityPermission = !hasActivityPermission())
+    val state: StateFlow<WatchSleepUi> = combine(store.activityFlow, store.stagedSleepFlow, permissionTick) { timeline, staged, _ ->
+        format(
+            timeline.changes,
+            now(),
+            zone(),
+            needsActivityPermission = !hasActivityPermission(),
+            stagedSleep = staged,
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WatchSleepUi())
 
     fun refreshPermission() {
@@ -103,23 +110,40 @@ class WatchSleepViewModel(
             zone: ZoneId,
             locale: Locale = Locale.getDefault(),
             needsActivityPermission: Boolean = false,
+            stagedSleep: StagedSleepSummary? = null,
         ): WatchSleepUi {
             val bouts = SleepAnalyzer.extractBouts(changes, nowMs = nowMs)
             val days = SleepAnalyzer.groupByDay(bouts, zone)
             val latest = days.lastOrNull { it.main != null && it.main!!.endMs >= nowMs - RECENT_WINDOW_MS }
-                ?: return WatchSleepUi(needsActivityPermission = needsActivityPermission)
-            val main = latest.main ?: return WatchSleepUi(needsActivityPermission = needsActivityPermission)
+            val recentStaged = stagedSleep?.takeIf { it.endMs >= nowMs - RECENT_WINDOW_MS }
+            val activeStaged = recentStaged?.takeIf { latest == null || it.day >= latest.day }
+            val main = latest?.main
+            if (activeStaged == null && main == null) {
+                return WatchSleepUi(needsActivityPermission = needsActivityPermission)
+            }
             val timeFmt = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)
             fun t(ms: Long) = timeFmt.format(Instant.ofEpochMilli(ms).atZone(zone))
+            val naps = latest?.naps.orEmpty().map { nap ->
+                WatchSleepNapUi("${t(nap.startMs)}–${t(nap.endMs)}", formatDuration(nap.asleepMs))
+            }
+            if (activeStaged != null) {
+                return WatchSleepUi(
+                    duration = formatDuration(activeStaged.asleepMinutes * 60_000L),
+                    range = "${t(activeStaged.startMs)}–${t(activeStaged.endMs)}",
+                    awakeMinutes = activeStaged.awakeMinutes,
+                    wakeups = activeStaged.wakeupCount,
+                    segments = activeStaged.segments.ifEmpty { main?.segments.orEmpty() },
+                    naps = naps,
+                    needsActivityPermission = needsActivityPermission,
+                )
+            }
             return WatchSleepUi(
-                duration = formatDuration(main.asleepMs),
+                duration = formatDuration(main!!.asleepMs),
                 range = "${t(main.startMs)}–${t(main.endMs)}",
                 awakeMinutes = (main.awakeMs / 60_000L).toInt(),
                 wakeups = main.wakeupCount,
                 segments = main.segments,
-                naps = latest.naps.map { nap ->
-                    WatchSleepNapUi("${t(nap.startMs)}–${t(nap.endMs)}", formatDuration(nap.asleepMs))
-                },
+                naps = naps,
                 needsActivityPermission = needsActivityPermission,
             )
         }

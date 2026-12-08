@@ -9,6 +9,7 @@ import com.heartline.shared.hr.HrBatch
 import com.heartline.shared.hr.MonitorSettings
 import com.heartline.shared.model.RecordMeta
 import com.heartline.shared.profile.UserProfile
+import com.heartline.shared.sleep.StagedSleepSummary
 import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.sync.Mutex
@@ -103,6 +104,8 @@ class WatchSyncEngine(
     private val onArchiveAck: suspend (ArchiveAck) -> Unit = {},
     /** The phone stopped a measurement it started. */
     private val onMeasureCancel: suspend (MeasureCancel) -> Unit = {},
+    /** Phone → watch: ML-staged summary of the latest night. */
+    private val onSleepSummary: suspend (StagedSleepSummary) -> Unit = {},
     /** A message that could not be handled (it stays unacknowledged, so the phone sends it again). */
     private val onError: (path: String, error: Throwable) -> Unit = { _, _ -> },
     private val clockMs: () -> Long = System::currentTimeMillis
@@ -123,6 +126,10 @@ class WatchSyncEngine(
     /** Watch → phone: settings changed on the watch (the phone keeps the newer copy). */
     suspend fun sendSettings(settings: MonitorSettings): Boolean =
         transport.send(Protocol.SETTINGS, Protocol.json.encodeToString(settings).encodeToByteArray())
+
+    /** Phone → watch: ML-staged summary of the latest night so watch and phone sleep match. */
+    suspend fun sendSleepSummary(summary: StagedSleepSummary): Boolean =
+        transport.send(Protocol.SLEEP_SUMMARY, Protocol.json.encodeToString(summary).encodeToByteArray())
 
     /** Watch → phone: progress of a measurement the phone started (not retried; the next one supersedes it). */
     suspend fun sendMeasureState(state: MeasureState): Boolean =
@@ -202,6 +209,7 @@ class WatchSyncEngine(
             Protocol.LOGS_REQUEST -> onLogRequest(Protocol.json.decodeFromString<LogRequest>(envelope.data.decodeToString()))
             Protocol.LOGS_ARCHIVE_ACK -> onArchiveAck(Protocol.json.decodeFromString<ArchiveAck>(envelope.data.decodeToString()))
             Protocol.MEASURE_CANCEL -> onMeasureCancel(Protocol.json.decodeFromString<MeasureCancel>(envelope.data.decodeToString()))
+            Protocol.SLEEP_SUMMARY -> onSleepSummary(Protocol.json.decodeFromString<StagedSleepSummary>(envelope.data.decodeToString()))
         }
     }
 
@@ -245,6 +253,10 @@ class PhoneSyncSender(private val transport: SyncTransport, private val sink: Re
 
     suspend fun sendSettings(settings: MonitorSettings): Boolean =
         transport.send(Protocol.SETTINGS, Protocol.json.encodeToString(settings).encodeToByteArray())
+
+    /** Phone → watch: ML-staged summary of the latest night so watch and phone sleep match. */
+    suspend fun sendSleepSummary(summary: StagedSleepSummary): Boolean =
+        transport.send(Protocol.SLEEP_SUMMARY, Protocol.json.encodeToString(summary).encodeToByteArray())
 
     suspend fun requestDelete(id: String) {
         sink.delete(id)

@@ -9,6 +9,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.heartline.shared.hr.ActivityChange
 import com.heartline.shared.hr.HrBatch
 import com.heartline.shared.hr.WatchActivity
+import com.heartline.shared.sleep.SleepAnalyzer
+import com.heartline.shared.sleep.SleepSegment
+import com.heartline.shared.sleep.SleepSegmentKind
+import com.heartline.shared.sleep.StagedSleepSummary
 import com.heartline.shared.sync.Protocol
 import com.heartline.wear.data.WatchDatabase
 import com.heartline.wear.data.WatchRecordStore
@@ -156,5 +160,75 @@ class WatchSleepTest {
         } finally {
             Dispatchers.resetMain()
         }
+    }
+
+    @Test
+    fun watchSleepViewModelPrefersMatchingStagedSummaryAndIgnoresStaleDay() {
+        val zone = ZoneOffset.UTC
+        val bed = LocalDateTime.of(2026, 9, 25, 23, 0).toInstant(zone).toEpochMilli()
+        val wake = LocalDateTime.of(2026, 9, 26, 6, 30).toInstant(zone).toEpochMilli()
+        val now = LocalDateTime.of(2026, 9, 26, 9, 0).toInstant(zone).toEpochMilli()
+        val day = SleepAnalyzer.dayOf(wake, zone)
+        val changes = listOf(
+            ActivityChange(bed, WatchActivity.ASLEEP),
+            ActivityChange(wake, WatchActivity.PASSIVE),
+            // Afternoon nap on same sleep day preserved alongside staged main sleep.
+            ActivityChange(LocalDateTime.of(2026, 9, 26, 13, 0).toInstant(zone).toEpochMilli(), WatchActivity.ASLEEP),
+            ActivityChange(LocalDateTime.of(2026, 9, 26, 13, 40).toInstant(zone).toEpochMilli(), WatchActivity.PASSIVE),
+        )
+        val stagedSegments = listOf(
+            SleepSegment(bed, bed + 3 * 3_600_000L, SleepSegmentKind.ASLEEP),
+            SleepSegment(bed + 3 * 3_600_000L, bed + 3 * 3_600_000L + 45 * 60_000L, SleepSegmentKind.AWAKE),
+            SleepSegment(bed + 3 * 3_600_000L + 45 * 60_000L, wake - 15 * 60_000L, SleepSegmentKind.ASLEEP),
+        )
+        val staged = StagedSleepSummary(
+            day = day,
+            startMs = bed,
+            endMs = wake - 15 * 60_000L,
+            asleepMinutes = 352,
+            awakeMinutes = 83,
+            wakeupCount = 2,
+            segments = stagedSegments,
+        )
+        val uiWithStaged = WatchSleepViewModel.format(
+            changes = changes,
+            nowMs = now,
+            zone = zone,
+            locale = Locale.US,
+            stagedSleep = staged,
+        )
+        assertEquals("5h 52m", uiWithStaged.duration)
+        assertEquals(83, uiWithStaged.awakeMinutes)
+        assertEquals(2, uiWithStaged.wakeups)
+        assertEquals(stagedSegments, uiWithStaged.segments)
+        assertEquals(1, uiWithStaged.naps.size)
+
+        // Older day summary is ignored once a newer night is present on the watch.
+        val staleUi = WatchSleepViewModel.format(
+            changes = changes,
+            nowMs = now,
+            zone = zone,
+            locale = Locale.US,
+            stagedSleep = staged.copy(day = day - 1),
+        )
+        assertEquals("7h 30m", staleUi.duration)
+        assertEquals(0, staleUi.awakeMinutes)
+    }
+
+    @Test
+    fun watchSettingsStorePersistsStagedSleepAndRejectsOlderDay() = runBlocking {
+        context.getSharedPreferences("monitor", Context.MODE_PRIVATE).edit().clear().commit()
+        val settings = WatchSettingsStore(context, now = { 1_800_000_000_000L })
+        val summary = StagedSleepSummary(day = 20_720L, startMs = 1_790_204_400_000L, endMs = 1_790_229_600_000L, asleepMinutes = 360, awakeMinutes = 60, wakeupCount = 1)
+        settings.updateStagedSleep(summary)
+        assertEquals(summary, settings.stagedSleepFlow.first())
+
+        // Stale older summary is ignored.
+        settings.updateStagedSleep(summary.copy(day = 20_719L, asleepMinutes = 120))
+        assertEquals(summary, settings.stagedSleepFlow.first())
+
+        // Persisted across fresh store instance.
+        val reloaded = WatchSettingsStore(context, now = { 1_800_000_000_000L })
+        assertEquals(summary, reloaded.stagedSleep)
     }
 }

@@ -204,6 +204,7 @@ val wearModule = module {
                     get<WatchNotifier>().cancelOpenRequest()
                 }
             },
+            onSleepSummary = { get<WatchSettingsStore>().updateStagedSleep(it) },
             onError = { path, error -> HLog.w("Heartline/Sync", "could not handle $path", error) },
         )
     }
