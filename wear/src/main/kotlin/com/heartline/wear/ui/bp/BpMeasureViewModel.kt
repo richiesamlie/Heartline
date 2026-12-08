@@ -240,7 +240,7 @@ class BpMeasureViewModel(
 
     /** The screen is gone for good: nothing may keep listening to the sensors. */
     override fun onCleared() {
-        if (job?.isActive == true) cancel()
+        if (job?.isActive == true || activeRelease != null) cancel()
         runner.stopImu()
         super.onCleared()
     }

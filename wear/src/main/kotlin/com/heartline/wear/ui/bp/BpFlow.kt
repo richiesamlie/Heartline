@@ -56,7 +56,7 @@ fun BpFlow(
     calibrationSession: Boolean = false,
     onStartCalibration: () -> Unit = {},
     remote: RemoteMeasureReporter? = null,
-    vm: BpMeasureViewModel = koinViewModel(key = remote?.link?.sessionId),
+    vm: BpMeasureViewModel = koinViewModel(key = remote?.link?.sessionId?.let { "bp:$it" }),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val prefs by vm.settings.collectAsStateWithLifecycle()
@@ -107,6 +107,10 @@ fun BpFlow(
                 return@LaunchedEffect
             }
             if (vm.state.value is BpState.Idle) {
+                if (remote.finished) {
+                    onExit()
+                    return@LaunchedEffect
+                }
                 if (!remote.hasReported) remote.report(MeasureStage.ACCEPTED)
                 if (!calibrationSession || remoteCapture != null) start(captureRequest = remoteCapture)
             }

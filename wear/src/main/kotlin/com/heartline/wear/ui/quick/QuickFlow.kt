@@ -49,7 +49,7 @@ fun QuickFlow(
     metric: Metric,
     onExit: () -> Unit,
     remote: RemoteMeasureReporter? = null,
-    vm: QuickMeasureViewModel = koinViewModel(key = remote?.link?.sessionId ?: metric.name) { parametersOf(metric) },
+    vm: QuickMeasureViewModel = koinViewModel(key = "quick:${metric.name}:${remote?.link?.sessionId ?: "local"}") { parametersOf(metric) },
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -90,6 +90,10 @@ fun QuickFlow(
                 return@LaunchedEffect
             }
             if (vm.state.value is QuickState.Idle) {
+                if (remote.finished) {
+                    onExit()
+                    return@LaunchedEffect
+                }
                 if (!remote.hasReported) remote.report(MeasureStage.ACCEPTED)
                 start()
             }

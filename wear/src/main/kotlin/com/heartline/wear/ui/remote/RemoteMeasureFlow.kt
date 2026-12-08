@@ -41,7 +41,7 @@ import org.koin.androidx.compose.koinViewModel
 fun RemoteMeasureFlow(
     link: RemoteMeasureLink,
     onExit: () -> Unit,
-    remoteVm: RemoteMeasureViewModel = koinViewModel(key = link.sessionId),
+    remoteVm: RemoteMeasureViewModel = koinViewModel(key = "remote:${link.sessionId}"),
 ) {
     val alreadyEnded = remember(link) {
         !remoteVm.hasActiveReporter && (remoteVm.isCancelled(link.sessionId) || remoteVm.isFinished(link.sessionId))
@@ -71,7 +71,7 @@ private fun HeartRateCheckFlow(
     remote: RemoteMeasureReporter,
     onExit: () -> Unit,
     remoteVm: RemoteMeasureViewModel,
-    vm: HeartRateCheckViewModel = koinViewModel(key = remote.link.sessionId),
+    vm: HeartRateCheckViewModel = koinViewModel(key = "hr:${remote.link.sessionId}"),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val prefs by remoteVm.settings.collectAsStateWithLifecycle()
@@ -90,6 +90,10 @@ private fun HeartRateCheckFlow(
             return@LaunchedEffect
         }
         if (vm.state.value is HeartRateCheckState.Idle) {
+            if (remote.finished) {
+                onExit()
+                return@LaunchedEffect
+            }
             if (!remote.hasReported) remote.report(MeasureStage.ACCEPTED)
             vm.start(remote.link.sessionId)
             vibrate(Buzz.STARTED)
