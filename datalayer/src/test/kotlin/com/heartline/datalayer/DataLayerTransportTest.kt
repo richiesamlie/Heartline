@@ -199,34 +199,37 @@ class DataLayerTransportTest {
 
     @Test
     fun idleTimeoutOutputStreamClosesStalledUnderlyingStream() {
-        var monoMs = 0L
+        val monoMs = java.util.concurrent.atomic.AtomicLong(0L)
+        val enteredWrite = java.util.concurrent.CountDownLatch(1)
         val closed = java.util.concurrent.CountDownLatch(1)
         val raw = object : java.io.OutputStream() {
             override fun write(b: Int) {
+                enteredWrite.countDown()
                 closed.await()
                 throw java.io.IOException("closed")
             }
 
             override fun write(b: ByteArray, off: Int, len: Int) {
+                enteredWrite.countDown()
                 closed.await()
                 throw java.io.IOException("closed")
             }
 
             override fun close() = closed.countDown()
         }
-        val out = DataLayerTransport.IdleTimeoutOutputStream(raw, idleMs = 500L, clockMs = { monoMs })
-        var failure: Throwable? = null
+        val out = DataLayerTransport.IdleTimeoutOutputStream(raw, idleMs = 500L, clockMs = { monoMs.get() })
+        val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
         val writer = Thread {
-            failure = runCatching { out.write(byteArrayOf(1, 2, 3)) }.exceptionOrNull()
+            failure.set(runCatching { out.write(byteArrayOf(1, 2, 3)) }.exceptionOrNull())
         }
         writer.start()
-        Thread.sleep(50)
-        monoMs = 600L
+        assertTrue(enteredWrite.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        monoMs.set(600L)
         out.checkIdle()
         writer.join(5_000)
         assertFalse(writer.isAlive)
         assertTrue(out.timedOut)
-        assertTrue(failure is java.io.IOException)
+        assertTrue(failure.get() is java.io.IOException)
         out.close()
     }
 }

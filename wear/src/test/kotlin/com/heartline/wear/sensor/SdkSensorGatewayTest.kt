@@ -21,9 +21,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -180,43 +182,44 @@ class SdkSensorGatewayTest {
     }
 
     @Test
-    fun idleDisconnectRunsOnlyInBackgroundAfterLastLease() = runBlocking {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            var foreground = false
-            val gateway = SdkSensorGateway(
-                context = context,
-                heartRateInUse = { false },
-                measurementsBusy = { false },
-                backgroundBusy = { false },
-                isForeground = { foreground },
-                connectTimeoutMs = 200L,
-                idleDisconnectDelayMs = 40L,
-                scope = scope,
-            ) { listener, _ ->
-                FakeHandle(listener) { h ->
-                    h.trackers = setOf(TrackerKind.HEART_RATE_CONTINUOUS)
-                    h.listener.onConnectionSuccess()
-                }
+    fun idleDisconnectRunsOnlyInBackgroundAfterLastLease() = runTest {
+        var foreground = false
+        val gateway = SdkSensorGateway(
+            context = context,
+            heartRateInUse = { false },
+            measurementsBusy = { false },
+            backgroundBusy = { false },
+            isForeground = { foreground },
+            connectTimeoutMs = 200L,
+            idleDisconnectDelayMs = 40L,
+            scope = backgroundScope,
+        ) { listener, _ ->
+            FakeHandle(listener) { h ->
+                h.trackers = setOf(TrackerKind.HEART_RATE_CONTINUOUS)
+                h.listener.onConnectionSuccess()
             }
-
-            foreground = true
-            assertTrue(gateway.awaitConnected() is GatewayState.Connected)
-            gateway.acquireLease()
-            gateway.releaseLease()
-            delay(100)
-            assertTrue(gateway.state.value is GatewayState.Connected)
-
-            foreground = false
-            gateway.acquireLease()
-            delay(100)
-            assertTrue(gateway.state.value is GatewayState.Connected)
-            gateway.releaseLease()
-            delay(150)
-            assertEquals(GatewayState.Disconnected, gateway.state.value)
-        } finally {
-            scope.cancel()
         }
+
+        foreground = true
+        assertTrue(gateway.awaitConnected() is GatewayState.Connected)
+        gateway.acquireLease()
+        gateway.releaseLease()
+        advanceTimeBy(100)
+        runCurrent()
+        assertTrue(gateway.state.value is GatewayState.Connected)
+
+        foreground = false
+        gateway.acquireLease()
+        advanceTimeBy(100)
+        runCurrent()
+        assertTrue(gateway.state.value is GatewayState.Connected)
+        gateway.releaseLease()
+        advanceTimeBy(39)
+        runCurrent()
+        assertTrue(gateway.state.value is GatewayState.Connected)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(GatewayState.Disconnected, gateway.state.value)
     }
 
     @Test
@@ -282,45 +285,43 @@ class SdkSensorGatewayTest {
     }
 
     @Test
-    fun onForegroundChangedSchedulesAndCancelsIdleDisconnect() = runBlocking {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            var foreground = true
-            val gateway = SdkSensorGateway(
-                context = context,
-                heartRateInUse = { false },
-                measurementsBusy = { false },
-                backgroundBusy = { false },
-                isForeground = { foreground },
-                connectTimeoutMs = 200L,
-                idleDisconnectDelayMs = 40L,
-                scope = scope,
-            ) { listener, _ ->
-                FakeHandle(listener) { h ->
-                    h.trackers = setOf(TrackerKind.HEART_RATE_CONTINUOUS)
-                    h.listener.onConnectionSuccess()
-                }
+    fun onForegroundChangedSchedulesAndCancelsIdleDisconnect() = runTest {
+        var foreground = true
+        val gateway = SdkSensorGateway(
+            context = context,
+            heartRateInUse = { false },
+            measurementsBusy = { false },
+            backgroundBusy = { false },
+            isForeground = { foreground },
+            connectTimeoutMs = 200L,
+            idleDisconnectDelayMs = 40L,
+            scope = backgroundScope,
+        ) { listener, _ ->
+            FakeHandle(listener) { h ->
+                h.trackers = setOf(TrackerKind.HEART_RATE_CONTINUOUS)
+                h.listener.onConnectionSuccess()
             }
-
-            assertTrue(gateway.awaitConnected() is GatewayState.Connected)
-            // Leaving foreground without ever acquiring a lease triggers idle disconnect.
-            foreground = false
-            gateway.onForegroundChanged(false)
-            delay(20)
-            // Returning before timeout cancels the scheduled disconnect.
-            foreground = true
-            gateway.onForegroundChanged(true)
-            delay(80)
-            assertTrue(gateway.state.value is GatewayState.Connected)
-
-            // Leaving foreground again disconnects cleanly.
-            foreground = false
-            gateway.onForegroundChanged(false)
-            delay(150)
-            assertEquals(GatewayState.Disconnected, gateway.state.value)
-        } finally {
-            scope.cancel()
         }
+
+        assertTrue(gateway.awaitConnected() is GatewayState.Connected)
+        // Leaving foreground without ever acquiring a lease triggers idle disconnect.
+        foreground = false
+        gateway.onForegroundChanged(false)
+        advanceTimeBy(20)
+        runCurrent()
+        // Returning before timeout cancels the scheduled disconnect.
+        foreground = true
+        gateway.onForegroundChanged(true)
+        advanceTimeBy(80)
+        runCurrent()
+        assertTrue(gateway.state.value is GatewayState.Connected)
+
+        // Leaving foreground again disconnects cleanly.
+        foreground = false
+        gateway.onForegroundChanged(false)
+        advanceTimeBy(40)
+        runCurrent()
+        assertEquals(GatewayState.Disconnected, gateway.state.value)
     }
 
     @Test

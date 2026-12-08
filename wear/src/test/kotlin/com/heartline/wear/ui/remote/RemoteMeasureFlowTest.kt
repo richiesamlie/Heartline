@@ -5,6 +5,7 @@ package com.heartline.wear.ui.remote
 
 import android.app.Application
 import android.os.Build
+import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +43,8 @@ import com.heartline.wear.ui.quick.QuickMeasureViewModel
 import com.heartline.wear.ui.theme.HeartlineWearTheme
 import java.io.File
 import java.util.Collections
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
@@ -80,6 +83,7 @@ class RemoteMeasureFlowTest {
     private lateinit var bpStore: WatchBpStore
     private val states: MutableList<MeasureState> = Collections.synchronizedList(mutableListOf())
     private val results: MutableList<MeasureResult> = Collections.synchronizedList(mutableListOf())
+    private val bpSyncCount = AtomicInteger(0)
 
     private val silentHr = object : HrSource {
         override fun stream() = flow<HrSample> { awaitCancellation() }
@@ -109,6 +113,7 @@ class RemoteMeasureFlowTest {
 
         states.clear()
         results.clear()
+        bpSyncCount.set(0)
         coordScope = TestScope(UnconfinedTestDispatcher())
         coordinator = RemoteMeasureCoordinator(
             sendState = {
@@ -133,10 +138,24 @@ class RemoteMeasureFlowTest {
                 module {
                     viewModel { RemoteMeasureViewModel(coordinator, settingsStore) }
                     viewModel { HeartRateCheckViewModel(silentHr, recordStore, sync = {}, coordinator = coordinator) }
-                    viewModel { QuickMeasureViewModel(silentSpo2, profileStore, recordStore, sync = {}, settingsStore = settingsStore, coordinator = coordinator) }
+                    viewModel {
+                        QuickMeasureViewModel(
+                            silentSpo2,
+                            profileStore,
+                            recordStore,
+                            sync = {},
+                            settingsStore = settingsStore,
+                            coordinator = coordinator,
+                        )
+                    }
                     viewModel {
                         BpMeasureViewModel(
-                            runner = BpSessionRunner(source = silentPpg, bpStore = bpStore, records = recordStore, sync = {}),
+                            runner = BpSessionRunner(
+                                source = silentPpg,
+                                bpStore = bpStore,
+                                records = recordStore,
+                                sync = { bpSyncCount.incrementAndGet() },
+                            ),
                             settingsStore = settingsStore,
                             coordinator = coordinator,
                         )
@@ -261,6 +280,13 @@ class RemoteMeasureFlowTest {
         assertEquals(MeasureOutcome.CANCELLED, ended.outcome)
         assertEquals(MeasureProblem.WATCH_LEFT, ended.problem)
         assertFalse(coordinator.busy)
+
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (bpSyncCount.get() == 0 && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+        assertTrue("BP cancellation cleanup did not finish", bpSyncCount.get() > 0)
     }
 
     @Test
@@ -272,19 +298,23 @@ class RemoteMeasureFlowTest {
         val spo2Reporter = coordinator.reporter(RemoteMeasureLink(Metric.SPO2, "finished-spo2")).apply {
             finish(MeasureOutcome.CANCELLED, MeasureProblem.WATCH_LEFT)
         }
-        val bpReporter = coordinator.reporter(RemoteMeasureLink(Metric.BLOOD_PRESSURE, "finished-bp", round = 1, captureId = "cap-2")).apply {
+        val bpLink = RemoteMeasureLink(Metric.BLOOD_PRESSURE, "finished-bp", round = 1, captureId = "cap-2")
+        val bpReporter = coordinator.reporter(bpLink).apply {
             finish(MeasureOutcome.CANCELLED, MeasureProblem.WATCH_LEFT)
         }
         states.clear()
+        var show by mutableStateOf(true)
         var hrExited = false
         var spo2Exited = false
         var bpExited = false
 
         compose.setContent {
             HeartlineWearTheme {
-                RemoteMeasureFlow(hrLink, onExit = { hrExited = true }, remoteVm = remoteVm)
-                QuickFlow(Metric.SPO2, onExit = { spo2Exited = true }, remote = spo2Reporter)
-                BpFlow(onExit = { bpExited = true }, calibrationSession = true, remote = bpReporter)
+                if (show) {
+                    RemoteMeasureFlow(hrLink, onExit = { hrExited = true }, remoteVm = remoteVm)
+                    QuickFlow(Metric.SPO2, onExit = { spo2Exited = true }, remote = spo2Reporter)
+                    BpFlow(onExit = { bpExited = true }, calibrationSession = true, remote = bpReporter)
+                }
             }
         }
         advance()
@@ -294,5 +324,8 @@ class RemoteMeasureFlowTest {
         assertTrue(bpExited)
         assertFalse(coordinator.busy)
         assertTrue(states.none { it.stage == MeasureStage.ACCEPTED })
+
+        show = false
+        advance()
     }
 }

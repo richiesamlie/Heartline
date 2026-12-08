@@ -290,7 +290,7 @@ class SdkQuickSourcesTest {
 
             val edaTracker = FakeTracker()
             val job = launch {
-                delay(40)
+                withTimeout(5_000) { while (edaTracker.listener == null) delay(5) }
                 val listener = edaTracker.listener!!
                 listener.onDataReceived(
                     listOf(
@@ -315,7 +315,7 @@ class SdkQuickSourcesTest {
                 seconds = 1,
                 openTracker = { edaTracker },
                 flushWaitMs = 50L,
-                sampleDurationMs = 80L,
+                sampleDurationMs = 250L,
             )
             job.join()
             assertNotNull(avg)
