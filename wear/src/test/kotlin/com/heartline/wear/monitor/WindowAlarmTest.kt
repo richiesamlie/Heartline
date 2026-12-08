@@ -18,6 +18,7 @@ import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
+import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.heartline.wear.monitor.WindowAlarm
 import com.heartline.wear.monitor.WindowAlarmReceiver
@@ -140,9 +141,14 @@ class WindowAlarmTest {
                 }
             }
         }
+        val sync = SynchronousExecutor()
         WorkManagerTestInitHelper.initializeTestWorkManager(
             context,
-            Configuration.Builder().setWorkerFactory(factory).build(),
+            Configuration.Builder()
+                .setExecutor(sync)
+                .setTaskExecutor(sync)
+                .setWorkerFactory(factory)
+                .build(),
         )
         try {
             val wm = WorkManager.getInstance(context)
