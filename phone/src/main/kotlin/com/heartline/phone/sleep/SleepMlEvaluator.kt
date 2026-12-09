@@ -433,7 +433,7 @@ class SleepMlEvaluator internal constructor(
         const val EARLY_WAKE_CONFIRM_EPOCHS = 10
         const val EARLY_WAKE_MIN_SLEEP_EPOCHS = 40
         const val EARLY_WAKE_MIN_TRAILING_MOT_EPOCHS = 6
-        const val EARLY_WAKE_MIN_TRAILING_MOT_RATIO = 0.60
+        const val EARLY_WAKE_MIN_TRAILING_MOT_RATIO = 0.30
         private const val WATCH_SUMMARY_MAX_AGE_MS = 48 * 3_600_000L
         private const val DAY_MS = 86_400_000L
         private const val TAG = "Heartline/Sleep"

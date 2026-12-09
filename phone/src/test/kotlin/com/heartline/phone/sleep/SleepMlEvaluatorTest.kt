@@ -638,6 +638,89 @@ class SleepMlEvaluatorTest {
     }
 
     @Test
+    fun sparseWatch4TrailingMotionTriggersEarlyWakeAndVerySparseDoesNot() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val freeLiving = ctx.assets.open(SleepMlEvaluator.FREELIVING_MODEL_ASSET).use { stream ->
+            SleepWakeClassifier.parse(stream.readBytes().decodeToString(), includeHr = false)
+        }
+        assertNotNull(freeLiving)
+
+        val zone = ZoneOffset.UTC
+        val bed = java.time.LocalDateTime.of(2026, 12, 8, 21, 33).toInstant(zone).toEpochMilli()
+        val wakeEpochStart = bed + 240 * 30_000L
+
+        // Case A: ~45-50% valid trailing motion (alternating nMot == 0/1 spikes, matching Watch4 AP-suspend bursts) triggers early wake.
+        val sparseSleepTail = makeEpochs(bed, 240).mapIndexed { i, ep ->
+            if (i >= 200 && i % 2 == 1) ep.copy(nMot = 1, enmoMean = 0f, anglezMean = 0f, anglezStd = 0f) else ep
+        }
+        val sparseActiveTail = makeActiveEpochs(wakeEpochStart, 24).mapIndexed { i, ep ->
+            if (i < 22 && i % 2 == 1) ep.copy(nMot = 0, enmoMean = null, anglezMean = null, anglezStd = null) else ep
+        }
+        repo.storeBatch(
+            HrBatch(
+                id = "watch4-sparse-early-wake",
+                minutes = emptyList(),
+                activities = listOf(ActivityChange(bed, WatchActivity.ASLEEP)),
+                sleepEpochs = sparseSleepTail + sparseActiveTail,
+            ),
+        )
+        val pushed = mutableListOf<StagedSleepSummary>()
+        val eval = SleepMlEvaluator(
+            heart = repo,
+            stager = {
+                SleepStager { f -> Array(f.size) { floatArrayOf(0.05f, 0.8f, 0.1f, 0.05f) } }
+            },
+            freeLivingWake = { freeLiving },
+            zone = { zone },
+            onNightStaged = { pushed += it },
+        )
+        assertEquals(1, eval.evaluateRecentIfNeeded(wakeEpochStart + 24 * 30_000L))
+        assertEquals(1, pushed.size)
+
+        // Case B: too-sparse trailing motion (< 30% trailing valid motion despite latestMotIdx at the end) stays blocked.
+        val dbTooSparse = HeartlineDatabase.inMemory(ctx)
+        try {
+            val repoTooSparse = HeartRepository(dbTooSparse.heart())
+            val denseSleep = makeEpochs(bed, 240)
+            val mostlyEmptyTail = List(36) { i ->
+                val t = wakeEpochStart + i * 30_000L
+                val active = makeActiveEpochs(t, 1).single()
+                if (i in listOf(0, 1, 2, 3, 4, 35)) {
+                    active
+                } else {
+                    SleepEpoch(
+                        epochStartMs = t,
+                        nMot = 0,
+                        nHr = 30,
+                        hrMean = 78f,
+                        hrStd = 2f,
+                        hrMin = 75f,
+                        hrMax = 81f,
+                        hrRmssdProxy = 1f,
+                    )
+                }
+            }
+            repoTooSparse.storeBatch(
+                HrBatch(
+                    id = "too-sparse-tail",
+                    minutes = emptyList(),
+                    activities = listOf(ActivityChange(bed, WatchActivity.ASLEEP)),
+                    sleepEpochs = denseSleep + mostlyEmptyTail,
+                ),
+            )
+            val evalTooSparse = SleepMlEvaluator(
+                heart = repoTooSparse,
+                stager = { SleepStager { f -> Array(f.size) { floatArrayOf(0.05f, 0.8f, 0.1f, 0.05f) } } },
+                freeLivingWake = { freeLiving },
+                zone = { zone },
+            )
+            assertEquals(0, evalTooSparse.evaluateRecentIfNeeded(wakeEpochStart + 36 * 30_000L))
+        } finally {
+            dbTooSparse.close()
+        }
+    }
+
+    @Test
     fun ignoresOneSampleMotionFragmentsAndUsesWithinNightHrNorm() = runBlocking {
         val zone = ZoneOffset.UTC
         val day1Start = java.time.LocalDateTime.of(2026, 12, 6, 23, 0).toInstant(zone).toEpochMilli()
