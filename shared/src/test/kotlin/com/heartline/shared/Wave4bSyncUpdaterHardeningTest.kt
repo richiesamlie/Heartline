@@ -23,7 +23,9 @@ import com.heartline.shared.sync.PhoneSyncEngine
 import com.heartline.shared.sync.Protocol
 import com.heartline.shared.sync.RecordSink
 import com.heartline.shared.sync.WaveCodec
+import com.heartline.shared.update.AppVersion
 import com.heartline.shared.update.GitHubReleaseClient
+import com.heartline.shared.update.Releases
 import com.sun.net.httpserver.HttpServer
 import java.io.File
 import java.io.IOException
@@ -273,6 +275,151 @@ class Wave4bSyncUpdaterHardeningTest {
             val sha = client.download(url, target)
             val expectedSha = MessageDigest.getInstance("SHA-256").digest(payload).joinToString("") { "%02x".format(it) }
             assertEquals(expectedSha, sha)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun gitHubReleaseClientUsesEtagCacheAndFallsBackToAtomOnRateLimit() = runBlocking {
+        val phoneBytes = "fake-phone-apk".encodeToByteArray()
+        val watchBytes = "fake-watch-apk".encodeToByteArray()
+        val phoneSha = MessageDigest.getInstance("SHA-256").digest(phoneBytes).joinToString("") { "%02x".format(it) }
+        val watchSha = MessageDigest.getInstance("SHA-256").digest(watchBytes).joinToString("") { "%02x".format(it) }
+
+        var apiMode = "etag"
+        val ifNoneMatchHeaders = mutableListOf<String?>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val base = { "http://127.0.0.1:${server.address.port}" }
+
+        server.createContext("/api/releases") { ex ->
+            val inm = ex.requestHeaders.getFirst("If-None-Match")
+            ifNoneMatchHeaders += inm
+            when (apiMode) {
+                "etag" -> {
+                    if (inm == "\"abc\"") {
+                        ex.sendResponseHeaders(304, -1)
+                        ex.close()
+                    } else {
+                        val body = """
+                            [
+                              {
+                                "tag_name": "v0.0.2.301-dev.1",
+                                "published_at": "2026-12-09T04:44:56Z",
+                                "html_url": "https://github.com/richiesamlie/Heartline/releases/tag/v0.0.2.301-dev.1",
+                                "assets": [{"name": "Heartline-phone-0.0.2.301-dev.1.apk", "size": 100, "browser_download_url": "${base()}/dl/old.apk"}]
+                              }
+                            ]
+                        """.trimIndent().encodeToByteArray()
+                        ex.responseHeaders.add("ETag", "\"abc\"")
+                        ex.sendResponseHeaders(200, body.size.toLong())
+                        ex.responseBody.use { it.write(body) }
+                    }
+                }
+                "403" -> {
+                    ex.responseHeaders.add("X-RateLimit-Remaining", "0")
+                    val err = """{"message":"API rate limit exceeded"}""".encodeToByteArray()
+                    ex.sendResponseHeaders(403, err.size.toLong())
+                    ex.responseBody.use { it.write(err) }
+                }
+                else -> {
+                    val err = """{"message":"rate limit"}""".encodeToByteArray()
+                    ex.sendResponseHeaders(429, err.size.toLong())
+                    ex.responseBody.use { it.write(err) }
+                }
+            }
+        }
+        server.createContext("/releases.atom") { ex ->
+            val entriesXml = if (apiMode == "403") {
+                """
+                  <entry>
+                    <id>tag:github.com,2008:Repository/1/v0.0.2.302-dev.1</id>
+                    <updated>2026-12-10T00:35:16Z</updated>
+                    <link rel="alternate" type="text/html" href="https://github.com/richiesamlie/Heartline/releases/tag/v0.0.2.302-dev.1"/>
+                    <content type="html">&lt;p&gt;Battery fixes&lt;/p&gt;</content>
+                  </entry>
+                  <entry>
+                    <id>tag:github.com,2008:Repository/1/v0.0.2.301-dev.1</id>
+                    <updated>2026-12-09T04:44:56Z</updated>
+                    <link rel="alternate" type="text/html" href="https://github.com/richiesamlie/Heartline/releases/tag/v0.0.2.301-dev.1"/>
+                    <content type="html">&lt;p&gt;Previous build&lt;/p&gt;</content>
+                  </entry>
+                """.trimIndent()
+            } else {
+                """
+                  <entry>
+                    <id>tag:github.com,2008:Repository/1/v0.0.2.303-dev.1</id>
+                    <updated>2026-12-10T02:00:00Z</updated>
+                    <link rel="alternate" type="text/html" href="https://github.com/richiesamlie/Heartline/releases/tag/v0.0.2.303-dev.1"/>
+                    <content type="html">&lt;p&gt;Broken sums&lt;/p&gt;</content>
+                  </entry>
+                  <entry>
+                    <id>tag:github.com,2008:Repository/1/v0.0.2.302-dev.1</id>
+                    <updated>2026-12-10T00:35:16Z</updated>
+                    <link rel="alternate" type="text/html" href="https://github.com/richiesamlie/Heartline/releases/tag/v0.0.2.302-dev.1"/>
+                    <content type="html">&lt;p&gt;Good fallback&lt;/p&gt;</content>
+                  </entry>
+                """.trimIndent()
+            }
+            val xml = """<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom">$entriesXml</feed>""".encodeToByteArray()
+            ex.sendResponseHeaders(200, xml.size.toLong())
+            ex.responseBody.use { it.write(xml) }
+        }
+        server.createContext("/download/v0.0.2.303-dev.1/SHA256SUMS") { ex ->
+            ex.sendResponseHeaders(404, -1)
+            ex.close()
+        }
+        server.createContext("/download/v0.0.2.302-dev.1/SHA256SUMS") { ex ->
+            val sums = "$phoneSha  Heartline-phone-0.0.2.302-dev.1.apk\n$watchSha  Heartline-watch-0.0.2.302-dev.1.apk\n".encodeToByteArray()
+            ex.sendResponseHeaders(200, sums.size.toLong())
+            ex.responseBody.use { it.write(sums) }
+        }
+        server.createContext("/download/v0.0.2.302-dev.1/Heartline-phone-0.0.2.302-dev.1.apk") { ex ->
+            ex.sendResponseHeaders(200, phoneBytes.size.toLong())
+            ex.responseBody.use { it.write(phoneBytes) }
+        }
+        server.createContext("/download/v0.0.2.302-dev.1/Heartline-watch-0.0.2.302-dev.1.apk") { ex ->
+            ex.sendResponseHeaders(200, watchBytes.size.toLong())
+            ex.responseBody.use { it.write(watchBytes) }
+        }
+        server.start()
+        try {
+            val client = GitHubReleaseClient(
+                userAgent = "test",
+                allowLocalhostForTesting = true,
+                releasesApiUrl = "${base()}/api/releases",
+                releasesAtomUrl = "${base()}/releases.atom",
+                releaseDownloadBaseUrl = "${base()}/download",
+            )
+
+            // 1. ETag caching: first 200 caches ETag, second sends If-None-Match and reuses cached list on 304.
+            val first = client.releases()
+            val second = client.releases()
+            assertEquals(listOf(null, "\"abc\""), ifNoneMatchHeaders)
+            assertEquals(first, second)
+            assertEquals("0.0.2.301-dev.1", second.single().version.toString())
+
+            // 2. HTTP 403 rate-limit falls back to Atom + SHA256SUMS, preserves timestamps, and downloads verified assets.
+            apiMode = "403"
+            val fallback403 = client.releases()
+            assertEquals(2, fallback403.size)
+            val update403 = Releases.update(fallback403, "0.0.2.301-dev.1", AppVersion.Channel.DEV)!!
+            assertEquals("0.0.2.302-dev.1", update403.version.toString())
+            assertEquals("Battery fixes", update403.notes)
+            val downloadedPhone = File(tempDir(), "phone.apk")
+            assertEquals(phoneSha, client.download(update403.phoneApk!!.url, downloadedPhone))
+            val downloadedWatch = File(tempDir(), "watch.apk")
+            assertEquals(watchSha, client.download(update403.watchApk!!.url, downloadedWatch))
+
+            // 3. HTTP 429 rate-limit skips newest tag with missing 404 SHA256SUMS and resolves second tag in channel.
+            apiMode = "429"
+            val fallback429 = client.releases()
+            assertEquals(2, fallback429.size)
+            assertEquals("0.0.2.303-dev.1", fallback429.first().version.toString())
+            assertNull(fallback429.first().phoneApk)
+            val update429 = Releases.update(fallback429, "0.0.2.301-dev.1", AppVersion.Channel.DEV)!!
+            assertEquals("0.0.2.302-dev.1", update429.version.toString())
+            assertEquals("Good fallback", update429.notes)
         } finally {
             server.stop(0)
         }

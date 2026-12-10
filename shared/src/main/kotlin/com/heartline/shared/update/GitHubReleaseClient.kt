@@ -14,6 +14,7 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
 import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -24,12 +25,96 @@ open class GitHubReleaseClient(
     private val allowLocalhostForTesting: Boolean = false,
     private val progressThrottleMs: Long = 0L,
     private val log: (String) -> Unit = {},
-    private val maxDownloadBytes: Long = MAX_DOWNLOAD_BYTES
+    private val maxDownloadBytes: Long = MAX_DOWNLOAD_BYTES,
+    private val releasesApiUrl: String = RELEASES_API,
+    private val releasesAtomUrl: String = RELEASES_ATOM,
+    private val releaseDownloadBaseUrl: String = RELEASE_DOWNLOAD_BASE
 ) {
-    open suspend fun releases(): List<Release> = Releases.parse(text(RELEASES_API))
+    class HttpStatusException(val code: Int, val url: String, val rateLimited: Boolean = false) : IOException("HTTP $code for $url")
 
-    open suspend fun text(url: String): String = withContext(Dispatchers.IO) {
-        open(url).run {
+    private val cacheLock = Any()
+    private var cachedEtag: String? = null
+    private var cachedReleases: List<Release>? = null
+
+    open suspend fun releases(): List<Release> = try {
+        fetchApiReleases()
+    } catch (e: HttpStatusException) {
+        if (e.code == HttpURLConnection.HTTP_FORBIDDEN || e.code == TOO_MANY_REQUESTS) {
+            log("GitHub releases API returned HTTP ${e.code}; falling back to Atom feed")
+            fetchAtomReleases(e)
+        } else {
+            throw e
+        }
+    }
+
+    private suspend fun fetchApiReleases(): List<Release> {
+        val (etag, cached) = synchronized(cacheLock) { cachedEtag to cachedReleases }
+        val (notModified, body, newEtag) = withContext(Dispatchers.IO) {
+            val connection = open(releasesApiUrl, ifNoneMatch = if (cached != null) etag else null)
+            try {
+                if (connection.responseCode == HttpURLConnection.HTTP_NOT_MODIFIED) {
+                    Triple(true, "", null)
+                } else {
+                    val text = connection.inputStream.bufferedReader().use { it.readText() }
+                    val nextTag = connection.getHeaderField("ETag")?.trim()?.takeIf { it.isNotEmpty() }
+                    Triple(false, text, nextTag)
+                }
+            } finally {
+                connection.disconnect()
+            }
+        }
+        if (notModified && cached != null) return cached
+        val parsed = Releases.parse(body)
+        synchronized(cacheLock) {
+            cachedEtag = newEtag
+            cachedReleases = parsed
+        }
+        return parsed
+    }
+
+    private suspend fun fetchAtomReleases(apiError: HttpStatusException): List<Release> {
+        val xml = try {
+            fetchText(releasesAtomUrl, accept = "application/atom+xml, application/xml;q=0.9")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            throw IOException("GitHub API rate limit (HTTP ${apiError.code}); fallback failed: ${e.message}", e)
+        }
+        val entries = Releases.parseAtom(xml)
+        if (entries.isEmpty()) {
+            throw IOException("GitHub API rate limit (HTTP ${apiError.code}); release feed was empty", apiError)
+        }
+        val attemptsByChannel = mutableMapOf<AppVersion.Channel, Int>()
+        val satisfiedChannels = mutableSetOf<AppVersion.Channel>()
+        val base = releaseDownloadBaseUrl.trimEnd('/')
+        return entries.mapNotNull { entry ->
+            val channel = AppVersion.parse(entry.tag)?.channel
+            val attempts = if (channel != null) attemptsByChannel[channel] ?: 0 else 0
+            val shouldFetchSums = channel != null &&
+                channel !in satisfiedChannels &&
+                attempts < MAX_FALLBACK_SUMS_PER_CHANNEL
+            val sumsText = if (shouldFetchSums) {
+                attemptsByChannel[channel] = attempts + 1
+                runCatching {
+                    fetchText("$base/${entry.tag}/${Releases.CHECKSUMS}", accept = "text/plain, */*")
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                }.getOrNull()
+            } else {
+                null
+            }
+            val release = Releases.fromAtomEntry(entry, sumsText, releaseDownloadBaseUrl)
+            if (channel != null && release != null && release.phoneApk != null && release.watchApk != null) {
+                satisfiedChannels += channel
+            }
+            release
+        }
+    }
+
+    open suspend fun text(url: String): String = fetchText(url, accept = "application/vnd.github+json")
+
+    private suspend fun fetchText(url: String, accept: String): String = withContext(Dispatchers.IO) {
+        open(url, accept = accept).run {
             try {
                 inputStream.bufferedReader().use { it.readText() }
             } finally {
@@ -130,8 +215,14 @@ open class GitHubReleaseClient(
         throw IOException("Invalid URL: $raw", e)
     }
 
-    private fun open(url: String, accept: String = "application/vnd.github+json", from: Long = 0): HttpURLConnection {
+    private fun open(
+        url: String,
+        accept: String = "application/vnd.github+json",
+        from: Long = 0,
+        ifNoneMatch: String? = null
+    ): HttpURLConnection {
         var current = url
+        var etagHeader = ifNoneMatch
         repeat(MAX_REDIRECTS + 1) {
             val parsed = parseUrl(current)
             if (!isAllowedUpdateUrl(parsed)) throw IOException("Refusing non-GitHub or non-HTTPS URL: $current")
@@ -141,6 +232,7 @@ open class GitHubReleaseClient(
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("Accept", accept)
             connection.setRequestProperty("User-Agent", userAgent)
+            if (etagHeader != null) connection.setRequestProperty("If-None-Match", etagHeader)
             if (from > 0) connection.setRequestProperty("Range", "bytes=$from-")
             val code = connection.responseCode
             if (code in REDIRECT_CODES) {
@@ -148,11 +240,17 @@ open class GitHubReleaseClient(
                 connection.disconnect()
                 if (location.isNullOrBlank()) throw IOException("Redirect without Location header for $current")
                 current = parseUrl(location, parsed).toString()
+                etagHeader = null
                 return@repeat
             }
-            if (code !in 200..299 && !(from > 0 && code == RANGE_NOT_SATISFIABLE)) {
+            if (code !in 200..299 &&
+                !(from > 0 && code == RANGE_NOT_SATISFIABLE) &&
+                !(etagHeader != null && code == HttpURLConnection.HTTP_NOT_MODIFIED)
+            ) {
+                val rateLimited = code == TOO_MANY_REQUESTS ||
+                    (code == HttpURLConnection.HTTP_FORBIDDEN && connection.getHeaderField("X-RateLimit-Remaining") == "0")
                 connection.disconnect()
-                throw IOException("HTTP $code for $current")
+                throw HttpStatusException(code, current, rateLimited)
             }
             return connection
         }
@@ -169,6 +267,8 @@ open class GitHubReleaseClient(
     companion object {
         const val MAX_DOWNLOAD_BYTES = 256L * 1024 * 1024
         private const val RANGE_NOT_SATISFIABLE = 416
+        private const val TOO_MANY_REQUESTS = 429
+        private const val MAX_FALLBACK_SUMS_PER_CHANNEL = 2
         private const val MAX_REDIRECTS = 5
         private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
         private val ALLOWED_HOSTS = setOf(
@@ -215,5 +315,9 @@ open class GitHubReleaseClient(
 
         const val RELEASES_API =
             "https://api.github.com/repos/${AppInfo.REPO_OWNER}/${AppInfo.REPO_NAME}/releases?per_page=30"
+        const val RELEASES_ATOM =
+            "https://github.com/${AppInfo.REPO_OWNER}/${AppInfo.REPO_NAME}/releases.atom"
+        const val RELEASE_DOWNLOAD_BASE =
+            "https://github.com/${AppInfo.REPO_OWNER}/${AppInfo.REPO_NAME}/releases/download"
     }
 }

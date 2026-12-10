@@ -247,4 +247,74 @@ class UpdateTest {
         assertTrue(localClient.isAllowedUpdateUrl(URI.create("http://127.0.0.1:8080/app.apk").toURL()))
         assertTrue(localClient.isAllowedUpdateUrl(URI.create("http://localhost:8080/app.apk").toURL()))
     }
+
+    @Test
+    fun parsesGitHubAtomFeedAndRejectsDoctypeOrEntityXml() {
+        val atom = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <id>tag:github.com,2008:Repository/1/v0.0.2.302-dev.1</id>
+                <updated>2026-12-10T00:35:16Z</updated>
+                <link rel="alternate" type="text/html" href="https://github.com/richiesamlie/Heartline/releases/tag/v0.0.2.302-dev.1"/>
+                <title>Heartline 0.0.2.302-dev.1 (dev)</title>
+                <content type="html">&lt;h3&gt;Changes&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;Fix &lt;strong&gt;rate limit&lt;/strong&gt; &amp;amp; &lt;code&gt;ETag&lt;/code&gt; via &lt;a href=&quot;https://github.com/richiesamlie/Heartline&quot;&gt;repo&lt;/a&gt;&lt;/li&gt;&lt;/ul&gt;</content>
+              </entry>
+              <entry>
+                <id>tag:github.com,2008:Repository/1/not-a-version</id>
+                <link rel="alternate" href="https://github.com/richiesamlie/Heartline/releases/tag/not-a-version"/>
+              </entry>
+            </feed>
+        """.trimIndent()
+
+        val parsed = Releases.parseAtom(atom)
+        assertEquals(1, parsed.size)
+        val entry = parsed.single()
+        assertEquals("v0.0.2.302-dev.1", entry.tag)
+        assertEquals("2026-12-10T00:35:16Z", entry.publishedAt)
+        assertEquals("https://github.com/richiesamlie/Heartline/releases/tag/v0.0.2.302-dev.1", entry.pageUrl)
+        assertTrue(entry.notes.contains("### Changes"))
+        assertTrue(entry.notes.contains("- Fix **rate limit** & `ETag` via [repo](https://github.com/richiesamlie/Heartline)"))
+        assertFalse(entry.notes.contains("<h3>"))
+        assertFalse(entry.notes.contains("<strong>"))
+
+        assertTrue(runCatching { Releases.parseAtom("<!DOCTYPE foo><feed/>") }.exceptionOrNull() is IOException)
+        assertTrue(runCatching { Releases.parseAtom("<?xml version=\"1.0\"?><!ENTITY xxe \"a\"><feed/>") }.exceptionOrNull() is IOException)
+    }
+
+    @Test
+    fun buildsReleaseFromAtomEntryAndFiltersUnsafeChecksumFilenames() {
+        val entry = AtomReleaseEntry(
+            tag = "v0.0.2.302-dev.1",
+            notes = "Fix rate limit",
+            pageUrl = "https://github.com/richiesamlie/Heartline/releases/tag/v0.0.2.302-dev.1",
+            publishedAt = "2026-12-10T00:35:16Z",
+        )
+        val h1 = "1".repeat(64)
+        val h2 = "2".repeat(64)
+        val h3 = "3".repeat(64)
+        val sums = """
+            $h1  ../evil-Heartline-phone-0.0.2.302-dev.1.apk
+            $h2  Heartline-phone-0.0.2.302-dev.1.apk
+            $h3 *Heartline-watch-0.0.2.302-dev.1.apk
+        """.trimIndent()
+
+        val release = Releases.fromAtomEntry(entry, sums, "https://github.com/richiesamlie/Heartline/releases/download")!!
+        assertEquals("0.0.2.302-dev.1", release.version.toString())
+        assertEquals("Heartline-phone-0.0.2.302-dev.1.apk", release.phoneApk?.name)
+        assertEquals(
+            "https://github.com/richiesamlie/Heartline/releases/download/v0.0.2.302-dev.1/Heartline-phone-0.0.2.302-dev.1.apk",
+            release.phoneApk?.url,
+        )
+        assertEquals("Heartline-watch-0.0.2.302-dev.1.apk", release.watchApk?.name)
+        assertEquals(
+            "https://github.com/richiesamlie/Heartline/releases/download/v0.0.2.302-dev.1/Heartline-watch-0.0.2.302-dev.1.apk",
+            release.watchApk?.url,
+        )
+        assertEquals("SHA256SUMS", release.checksums?.name)
+        assertEquals(
+            "https://github.com/richiesamlie/Heartline/releases/download/v0.0.2.302-dev.1/SHA256SUMS",
+            release.checksums?.url,
+        )
+    }
 }
