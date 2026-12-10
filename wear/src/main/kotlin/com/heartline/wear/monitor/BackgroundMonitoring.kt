@@ -51,6 +51,7 @@ import java.time.ZoneId
 import com.heartline.shared.model.Metric
 import com.heartline.shared.sensor.PermissionPolicy
 import com.heartline.wear.sensor.HrSource
+import com.heartline.wear.sync.SyncWorker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -287,6 +288,10 @@ object BackgroundMonitoring {
                 throttledOverride = throttledOverride,
             )
         }.onFailure { HLog.w(TAG, "power state sleep collector update failed", it) }
+        if (action == Intent.ACTION_POWER_CONNECTED && (HLog.segmentFiles().isNotEmpty() || RawCapture.files().isNotEmpty())) {
+            runCatching { SyncWorker.enqueue(context, replace = false) }
+                .onFailure { HLog.w(TAG, "charging log offload enqueue failed", it) }
+        }
     }
 
     internal fun syncSleepCollector(

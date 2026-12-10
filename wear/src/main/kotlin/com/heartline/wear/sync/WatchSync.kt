@@ -10,6 +10,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.google.android.gms.wearable.CapabilityInfo
 import com.google.android.gms.wearable.ChannelClient
 import com.google.android.gms.wearable.MessageEvent
@@ -49,21 +50,28 @@ class SyncWorker(context: Context, params: WorkerParameters) :
 
     override suspend fun doWork(): Result {
         val runId = synchronized(stateLock) {
+            if (activeRunId != 0L) {
+                rerun = true
+                return Result.success()
+            }
             val id = ++nextRunId
             activeRunId = id
             id
         }
+        val isDeferred = inputData.getBoolean(KEY_DEFERRED, false)
+        var waiting = false
+        var stalled = false
         try {
-            var waiting: Boolean
-            var stalled: Boolean
             while (true) {
                 val sent = engine.flush()
                 if (sent > 0) awaitAcks()
-                // Log segments and raw sensor sessions wait on Power Saver / low battery while off the charger.
-                val offloadAllowed = !PowerGuard.shouldThrottleActiveMonitoring(applicationContext) || Charging.isCharging(applicationContext)
+                // Log segments and raw sensor sessions piggyback on charging or wait for the local buffer threshold.
+                val throttledOffCharger = PowerGuard.shouldThrottleActiveMonitoring(applicationContext) &&
+                    !Charging.isCharging(applicationContext)
+                val offloadAllowed = shouldOffloadLogs(applicationContext)
                 if (offloadAllowed) {
                     logs.run()
-                } else {
+                } else if (throttledOffCharger) {
                     HLog.i("Heartline/Sync", "log offload deferred: power saver or low battery")
                 }
                 // Heart-rate batches and alerts wait in the outbox too: retried like records, not left for the next delivery.
@@ -82,12 +90,20 @@ class SyncWorker(context: Context, params: WorkerParameters) :
                 }
                 if (!loop) break
             }
-            return if (!waiting && !stalled) Result.success() else Result.retry()
         } finally {
             synchronized(stateLock) {
                 if (activeRunId == runId) activeRunId = 0L
             }
         }
+        val needsRetry = waiting || stalled
+        if (isDeferred && needsRetry) {
+            enqueue(applicationContext, replace = false, initialDelayMs = RETRY_HANDOFF_DELAY_MS)
+            return Result.success()
+        }
+        if (!needsRetry && !isDeferred) {
+            runCatching { WorkManager.getInstance(applicationContext).cancelUniqueWork(DEFERRED_NAME) }
+        }
+        return if (!needsRetry) Result.success() else Result.retry()
     }
 
     private suspend fun awaitAcks() {
@@ -100,7 +116,14 @@ class SyncWorker(context: Context, params: WorkerParameters) :
     }
 
     companion object {
-        private const val NAME = "heartline-sync"
+        internal const val NAME = "heartline-sync"
+        internal const val DEFERRED_NAME = "heartline-sync-deferred"
+        internal const val KEY_DEFERRED = "deferred"
+        const val DEFAULT_DEFERRED_DELAY_MS = 10 * 60_000L
+        private const val RETRY_HANDOFF_DELAY_MS = 30_000L
+        const val RAW_OFFLOAD_THRESHOLD_BYTES = 10L * 1024 * 1024
+        const val LOG_OFFLOAD_THRESHOLD_BYTES = 5L * 1024 * 1024
+        const val MAX_DEFERRED_LOG_FILES = 50
         private const val DEFAULT_ACK_WAIT_MS = 2_000L
 
         internal var ackWaitMs: Long = DEFAULT_ACK_WAIT_MS
@@ -112,10 +135,35 @@ class SyncWorker(context: Context, params: WorkerParameters) :
 
         internal suspend fun hasPendingOutbox(store: WatchRecordStore): Boolean = store.hasPending()
 
+        internal fun logOffloadAllowed(
+            charging: Boolean,
+            throttled: Boolean,
+            logBytes: Long,
+            rawBytes: Long,
+            pendingFiles: Int,
+        ): Boolean = when {
+            charging -> true
+            throttled -> false
+            else -> rawBytes >= RAW_OFFLOAD_THRESHOLD_BYTES ||
+                logBytes >= LOG_OFFLOAD_THRESHOLD_BYTES ||
+                pendingFiles >= MAX_DEFERRED_LOG_FILES
+        }
+
+        internal fun shouldOffloadLogs(
+            context: Context,
+            pendingFiles: Int = HLog.segmentFiles().size + RawCapture.files().size,
+        ): Boolean = logOffloadAllowed(
+            charging = Charging.isCharging(context),
+            throttled = PowerGuard.shouldThrottleActiveMonitoring(context),
+            logBytes = HLog.sizeBytes(),
+            rawBytes = RawCapture.sizeBytes(),
+            pendingFiles = pendingFiles,
+        )
+
         suspend fun hasPendingWork(context: Context, store: WatchRecordStore): Boolean {
             if (hasPendingOutbox(store)) return true
-            val offloadAllowed = !PowerGuard.shouldThrottleActiveMonitoring(context) || Charging.isCharging(context)
-            return offloadAllowed && (HLog.segmentFiles().isNotEmpty() || RawCapture.files().isNotEmpty())
+            val pendingFiles = HLog.segmentFiles().size + RawCapture.files().size
+            return pendingFiles > 0 && shouldOffloadLogs(context, pendingFiles = pendingFiles)
         }
 
         internal suspend fun enqueueAfterInbound(context: Context, store: WatchRecordStore) {
@@ -126,7 +174,7 @@ class SyncWorker(context: Context, params: WorkerParameters) :
             }
         }
 
-        fun enqueue(context: Context, replace: Boolean = true) {
+        fun enqueue(context: Context, replace: Boolean = true, initialDelayMs: Long = 0L) {
             val shouldEnqueue = synchronized(stateLock) {
                 if (activeRunId != 0L) {
                     // Never cancel an active worker mid-flight (doing so cancels CapabilityClient /
@@ -138,11 +186,36 @@ class SyncWorker(context: Context, params: WorkerParameters) :
                 }
             }
             if (!shouldEnqueue) return
+            val work = WorkManager.getInstance(context)
+            if (initialDelayMs <= 0L) {
+                work.cancelUniqueWork(DEFERRED_NAME)
+            }
             val request = OneTimeWorkRequestBuilder<SyncWorker>()
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .apply {
+                    if (initialDelayMs > 0L) setInitialDelay(initialDelayMs, TimeUnit.MILLISECONDS)
+                }
                 .build()
             val policy = if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
-            WorkManager.getInstance(context).enqueueUniqueWork(NAME, policy, request)
+            work.enqueueUniqueWork(NAME, policy, request)
+        }
+
+        fun enqueueDeferred(context: Context, delayMs: Long = DEFAULT_DEFERRED_DELAY_MS) {
+            val shouldEnqueue = synchronized(stateLock) {
+                if (activeRunId != 0L) {
+                    rerun = true
+                    false
+                } else {
+                    true
+                }
+            }
+            if (!shouldEnqueue) return
+            val request = OneTimeWorkRequestBuilder<SyncWorker>()
+                .setInitialDelay(delayMs.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+                .setInputData(workDataOf(KEY_DEFERRED to true))
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(DEFERRED_NAME, ExistingWorkPolicy.KEEP, request)
         }
     }
 }

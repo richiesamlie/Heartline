@@ -8,8 +8,6 @@ import android.app.Application
 import com.heartline.wear.di.wearModule
 import com.heartline.wear.di.APP_SCOPE
 import com.heartline.wear.monitor.BackgroundMonitoring
-import com.heartline.wear.monitor.Charging
-import com.heartline.wear.monitor.PowerGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import com.heartline.wear.monitor.WatchSettingsStore
@@ -70,7 +68,7 @@ class WearApplication : Application() {
     }
 
     private fun offloadSoon() {
-        if (PowerGuard.shouldThrottleActiveMonitoring(this) && !Charging.isCharging(this)) return
+        if (!SyncWorker.shouldOffloadLogs(this)) return
         runCatching { get<CoroutineScope>(APP_SCOPE).launch(Dispatchers.IO) { get<LogOffload>().run() } }
     }
 }

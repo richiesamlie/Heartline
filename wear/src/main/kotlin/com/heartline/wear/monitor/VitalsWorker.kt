@@ -300,16 +300,33 @@ class VitalsWorker(context: Context, params: WorkerParameters) :
         }
 
         if (needSensors) BackgroundSensors.lock.withLock {
+            val lockNow = clock()
+            val lockTempCanRun = tempCanRun && (lockNow - store.lastTempMs >= if (asleep) 25 * MINUTE else 55 * MINUTE)
+            val currentPending = store.pendingSpo2Recheck
+            val lockDuePending = duePending?.let { expected ->
+                currentPending?.takeIf { cur ->
+                    cur.scheduledAtMs == expected.scheduledAtMs &&
+                        cur.dueAtMs == expected.dueAtMs &&
+                        lockNow >= cur.dueAtMs - RECHECK_EARLY_GRACE_MS
+                }
+            }
+            val lockSpo2AlreadyHandled = currentPending != null ||
+                isSpo2RetryCoolingDown(lockNow) ||
+                lockNow - store.lastSpo2Ms < (every - 5) * MINUTE
+            val lockSpo2WillMeasure = spo2WillMeasure && !lockSpo2AlreadyHandled
+            if (!lockTempCanRun && !lockSpo2WillMeasure && lockDuePending == null) {
+                HLog.i(TAG, "vitals skipped: already handled while waiting for sensor lock")
+                return@withLock
+            }
             val wakeLock = acquireSensorWakeLock()
             try {
-                val lockNow = clock()
                 val reason = blockReason()
                 if (reason != null) {
-                    if (duePending != null) {
+                    if (lockDuePending != null) {
                         HLog.i(TAG, "SpO2 re-check skipped before sensor start: $reason")
-                        finalizePendingRecheck(duePending, monitor, settings, spo2Samples, attempts, alerts)
+                        finalizePendingRecheck(lockDuePending, monitor, settings, spo2Samples, attempts, alerts)
                     }
-                    if (spo2WillMeasure) {
+                    if (lockSpo2WillMeasure) {
                         if (reason == Spo2Outcome.APP_OPEN) BackgroundMonitoring.scheduleVitalsRetry(applicationContext)
                         attempts += Spo2Attempt(
                             lockNow, reason,
@@ -324,10 +341,10 @@ class VitalsWorker(context: Context, params: WorkerParameters) :
                     delay(1_500)
                     if (wrist.offBody) {
                         HLog.i(TAG, "vitals skipped: off the wrist")
-                        if (duePending != null) {
-                            handleMissedRecheck(duePending, monitor, settings, spo2Samples, attempts, alerts)
+                        if (lockDuePending != null) {
+                            handleMissedRecheck(lockDuePending, monitor, settings, spo2Samples, attempts, alerts)
                         }
-                        if (spo2WillMeasure) attempts += Spo2Attempt(clock(), Spo2Outcome.OFF_WRIST)
+                        if (lockSpo2WillMeasure) attempts += Spo2Attempt(clock(), Spo2Outcome.OFF_WRIST)
                         return@withLock
                     }
                     // Without the background sensor permission Android needs a (silent) foreground service.
@@ -335,7 +352,7 @@ class VitalsWorker(context: Context, params: WorkerParameters) :
                         runCatching { setForeground(foregroundInfo()) }.onFailure { HLog.w(TAG, "foreground refused", it) }
                     }
                     // Skin temperature: every 30 minutes asleep, hourly by day (skipped by day under low battery).
-                    if (tempCanRun && !blockedForSensors()) {
+                    if (lockTempCanRun && !blockedForSensors()) {
                         sources[Metric.SKIN_TEMPERATURE]?.let { source ->
                             val reading = BackgroundSensors.runPreemptible { measureWithAlarm(source) }
                             val sampleAt = clock()
@@ -361,30 +378,30 @@ class VitalsWorker(context: Context, params: WorkerParameters) :
                     }
 
                     // Persisted 2-minute low-SpO2 confirmation step (survives worker exit and CPU deep sleep).
-                    if (duePending != null) {
+                    if (lockDuePending != null) {
                         val source = sources[Metric.SPO2]
                         val blocked = blockReason()
                         if (source == null || blocked != null) {
                             HLog.i(TAG, "SpO2 re-check skipped: ${blocked ?: "no sensor"}")
-                            finalizePendingRecheck(duePending, monitor, settings, spo2Samples, attempts, alerts)
+                            finalizePendingRecheck(lockDuePending, monitor, settings, spo2Samples, attempts, alerts)
                         } else {
                             val attempt = BackgroundSensors.runPreemptible {
-                                Spo2AttemptBox(spo2(source, duePending.first.context, confirmation = true))
+                                Spo2AttemptBox(spo2(source, lockDuePending.first.context, confirmation = true))
                             }
                             if (attempt == null) {
                                 HLog.i(TAG, "SpO2 re-check preempted by active measurement")
-                                finalizePendingRecheck(duePending, monitor, settings, spo2Samples, attempts, alerts)
+                                finalizePendingRecheck(lockDuePending, monitor, settings, spo2Samples, attempts, alerts)
                             } else {
                                 val nextSample = attempt.sample
                                 if (nextSample == null) {
-                                    handleMissedRecheck(duePending, monitor, settings, spo2Samples, attempts, alerts)
+                                    handleMissedRecheck(lockDuePending, monitor, settings, spo2Samples, attempts, alerts)
                                 } else {
-                                    val updated = duePending.copy(rechecks = duePending.rechecks + nextSample, missed = 0)
+                                    val updated = lockDuePending.copy(rechecks = lockDuePending.rechecks + nextSample, missed = 0)
                                     val currentVitals = store.vitals
                                     val needsMore = updated.rechecks.size < VitalsMonitor.RECHECKS &&
                                         monitor.needsRecheck(nextSample.percent, settings, currentVitals, nextSample.tsMs)
                                     val stepNow = clock()
-                                    if (needsMore && stepNow + RECHECK_DELAY_MS <= duePending.first.tsMs + MAX_RECHECK_CHAIN_MS) {
+                                    if (needsMore && stepNow + RECHECK_DELAY_MS <= lockDuePending.first.tsMs + MAX_RECHECK_CHAIN_MS) {
                                         scheduleNextRecheck(
                                             updated.copy(
                                                 scheduledAtMs = stepNow,
@@ -405,7 +422,7 @@ class VitalsWorker(context: Context, params: WorkerParameters) :
                     // Blood oxygen: once per interval, awake and asleep, by the rules of Spo2Schedule.
                     // Awake: wait for a still arm (within 2 minutes in all) rather than giving up at the first movement.
                     var waitedS: Int? = null
-                    if (spo2WillMeasure && !asleep && !blockedForSensors()) {
+                    if (lockSpo2WillMeasure && !asleep && !blockedForSensors()) {
                         val still = BackgroundSensors.runPreemptible { waitForStillArm { waitedS = it } }
                         if (still == null) {
                             val preemptNow = clock()
@@ -417,7 +434,7 @@ class VitalsWorker(context: Context, params: WorkerParameters) :
                         if (!still) decision = decide(clock(), armMoved = true)
                         HLog.i(TAG, if (still) "SpO2 start 1/${Spo2Schedule.MAX_STARTS} after ${waitedS}s still" else "SpO2: no still moment in ${waitedS}s")
                     }
-                    if (spo2WillMeasure) when (val d = decision) {
+                    if (lockSpo2WillMeasure) when (val d = decision) {
                         is Spo2Schedule.Decision.Skip, is Spo2Schedule.Decision.PutOff -> {
                             handleNonMeasureSpo2Decision(d, clock(), every, waitedS, attempts)
                         }

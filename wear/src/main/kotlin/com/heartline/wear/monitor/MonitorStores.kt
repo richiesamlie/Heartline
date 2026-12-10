@@ -659,6 +659,7 @@ class WatchMonitorOutput(
     private val sync: SyncScheduler,
     private val backgroundSync: () -> Unit = { sync.schedule() },
     private val drainSleepEpochs: suspend () -> List<SleepEpoch> = { emptyList() },
+    private val deferredSync: () -> Unit = backgroundSync,
 ) : MonitorOutput {
     override suspend fun loadIrnState() = settings.irnState
 
@@ -694,8 +695,19 @@ class WatchMonitorOutput(
                 )
             }
         }
-        backgroundSync()
+        if (isImmediateBatch(payload)) backgroundSync() else deferredSync()
     }
+
+    internal fun isImmediateBatch(payload: HrBatch): Boolean =
+        payload.activities.isNotEmpty() ||
+            payload.spo2.isNotEmpty() ||
+            payload.skinTemp.isNotEmpty() ||
+            payload.vitals != null ||
+            payload.stress.isNotEmpty() ||
+            payload.stressLimits != null ||
+            payload.spo2Attempts.isNotEmpty() ||
+            payload.stands.isNotEmpty() ||
+            payload.minutes.any { it.rmssdMs != null }
 
     /** Enqueues a sleep-boundary activity update immediately so phone Sleep UI updates promptly. */
     suspend fun enqueueActivities(changes: List<ActivityChange>) {

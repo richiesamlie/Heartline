@@ -104,6 +104,7 @@ val wearModule = module {
             get(),
             backgroundSync = { SyncWorker.enqueue(androidContext(), replace = false) },
             drainSleepEpochs = { get<com.heartline.wear.monitor.SleepEpochCollector>().flushAndDrain(context = androidContext()) },
+            deferredSync = { SyncWorker.enqueueDeferred(androidContext()) },
         )
     } bind com.heartline.wear.monitor.MonitorOutput::class
     single {

@@ -6,9 +6,11 @@ package com.heartline.wear.sync
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
+import androidx.work.workDataOf
 import com.heartline.shared.diag.LogOffload
 import com.heartline.shared.model.RecordKind
 import com.heartline.shared.model.RecordMeta
@@ -36,6 +38,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -204,5 +207,64 @@ class WatchSyncTest {
         assertEquals(ListenableWorker.Result.success(), runningJob.await())
         assertEquals(listOf("hr-a", "hr-b"), flushedIds)
         assertTrue(store.pending().isEmpty())
+    }
+
+    @Test
+    fun deferredSyncSchedulesSeparateWorkAndUrgentEnqueueCancelsDeferredWork() {
+        val wm = WorkManager.getInstance(context)
+        SyncWorker.enqueueDeferred(context, delayMs = 600_000L)
+        val firstDeferred = wm.getWorkInfosForUniqueWork(SyncWorker.DEFERRED_NAME).get()
+        assertEquals(1, firstDeferred.size)
+        assertEquals(WorkInfo.State.ENQUEUED, firstDeferred.single().state)
+        val deferredId = firstDeferred.single().id
+
+        // Repeated enqueueDeferred uses KEEP and preserves the pending coalesced window.
+        SyncWorker.enqueueDeferred(context, delayMs = 600_000L)
+        assertEquals(deferredId, wm.getWorkInfosForUniqueWork(SyncWorker.DEFERRED_NAME).get().single().id)
+
+        // Urgent enqueue cancels the deferred worker and schedules the immediate chain.
+        SyncWorker.enqueue(context, replace = false)
+        val deferredAfterUrgent = wm.getWorkInfosForUniqueWork(SyncWorker.DEFERRED_NAME).get()
+        assertTrue(deferredAfterUrgent.isEmpty() || deferredAfterUrgent.single().state == WorkInfo.State.CANCELLED)
+        val urgent = wm.getWorkInfosForUniqueWork(SyncWorker.NAME).get()
+        assertEquals(1, urgent.size)
+        assertTrue(urgent.single().state in setOf(WorkInfo.State.ENQUEUED, WorkInfo.State.RUNNING, WorkInfo.State.SUCCEEDED))
+        val deadline = System.currentTimeMillis() + 5_000L
+        while (wm.getWorkInfosForUniqueWork(SyncWorker.NAME).get().any { !it.state.isFinished } && System.currentTimeMillis() < deadline) {
+            Thread.sleep(20)
+        }
+    }
+
+    @Test
+    fun deferredSyncWorkerHandsFailedRetryOverToPrimarySyncQueue() = runBlocking {
+        SyncWorker.ackWaitMs = 100L
+        store.add(hrMeta("hr-deferred-offline"), null)
+        phoneSide.connected = false
+
+        val deferredWorker = TestListenableWorkerBuilder<SyncWorker>(context)
+            .setInputData(workDataOf(SyncWorker.KEY_DEFERRED to true))
+            .build()
+        assertEquals(ListenableWorker.Result.success(), deferredWorker.doWork())
+
+        val queued = WorkManager.getInstance(context).getWorkInfosForUniqueWork(SyncWorker.NAME).get()
+        assertEquals(1, queued.size)
+        assertEquals(WorkInfo.State.ENQUEUED, queued.single().state)
+    }
+
+    @Test
+    fun logOffloadAllowedDefersOffChargerUntilChargingOrSafeThresholds() {
+        // Charging always allows offload, even under power-save / low-battery throttling.
+        assertTrue(SyncWorker.logOffloadAllowed(charging = true, throttled = true, logBytes = 0L, rawBytes = 0L, pendingFiles = 1))
+
+        // Throttled off charger always defers, even above thresholds.
+        assertFalse(SyncWorker.logOffloadAllowed(charging = false, throttled = true, logBytes = 20_000_000L, rawBytes = 30_000_000L, pendingFiles = 100))
+
+        // Normal battery stays deferred below size and file-count thresholds.
+        assertFalse(SyncWorker.logOffloadAllowed(charging = false, throttled = false, logBytes = 100_000L, rawBytes = 750_000L, pendingFiles = 12))
+
+        // Crossing any single threshold triggers offload on battery.
+        assertTrue(SyncWorker.logOffloadAllowed(charging = false, throttled = false, logBytes = 0L, rawBytes = SyncWorker.RAW_OFFLOAD_THRESHOLD_BYTES, pendingFiles = 1))
+        assertTrue(SyncWorker.logOffloadAllowed(charging = false, throttled = false, logBytes = SyncWorker.LOG_OFFLOAD_THRESHOLD_BYTES, rawBytes = 0L, pendingFiles = 1))
+        assertTrue(SyncWorker.logOffloadAllowed(charging = false, throttled = false, logBytes = 0L, rawBytes = 0L, pendingFiles = SyncWorker.MAX_DEFERRED_LOG_FILES))
     }
 }

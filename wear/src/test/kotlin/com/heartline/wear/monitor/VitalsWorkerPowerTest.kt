@@ -42,11 +42,16 @@ import com.heartline.wear.sensor.QuickHint
 import com.heartline.wear.sensor.QuickSource
 import com.heartline.wear.sensor.SyncScheduler
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -80,11 +85,16 @@ class VitalsWorkerPowerTest {
 
         override fun measure(profile: UserProfile?): Flow<QuickEvent> = flow {
             quickStreams += 1
+            onQuickStreamStart?.invoke(metric)
+            measureGate?.await()
             val script = if (metric == Metric.SPO2) spo2Script else tempScript
             val next = if (script.isEmpty()) QuickEvent.Failed(null, QuickHint.LOW_SIGNAL) else script.removeFirst()
             emit(next)
         }
     }
+
+    private var onQuickStreamStart: ((Metric) -> Unit)? = null
+    private var measureGate: CompletableDeferred<Unit>? = null
 
     @Before
     fun setUp() {
@@ -94,6 +104,8 @@ class VitalsWorkerPowerTest {
         quickStreams = 0
         spo2Script.clear()
         tempScript.clear()
+        onQuickStreamStart = null
+        measureGate = null
 
         val perms = (
             PermissionPolicy.permissionsFor(Metric.HEART_RATE, Build.VERSION.SDK_INT) +
@@ -346,5 +358,97 @@ class VitalsWorkerPowerTest {
         assertEquals(1, infos.size)
         assertEquals(WorkInfo.State.ENQUEUED, infos.single().state)
         assertTrue(infos.single().id != firstId)
+    }
+
+    @Test
+    fun overlappingVitalsWorkersSkipInsideSensorLockAfterFirstSucceeds() = runBlocking {
+        enableSleepSpo2()
+        spo2Script += QuickEvent.Result(RecordSummary.Spo2(95, 64, false))
+        spo2Script += QuickEvent.Result(RecordSummary.Spo2(94, 65, false))
+
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        onQuickStreamStart = { metric ->
+            if (metric == Metric.SPO2 && !started.isCompleted) started.complete(Unit)
+        }
+        measureGate = gate
+
+        coroutineScope {
+            val first = async(Dispatchers.Default) { TestListenableWorkerBuilder<VitalsWorker>(context).build().doWork() }
+            withTimeout(5_000) { started.await() }
+            val second = async(Dispatchers.Default) { TestListenableWorkerBuilder<VitalsWorker>(context).build().doWork() }
+            delay(150)
+            measureGate = null
+            gate.complete(Unit)
+            assertEquals(ListenableWorker.Result.success(), withTimeout(5_000) { first.await() })
+            assertEquals(ListenableWorker.Result.success(), withTimeout(5_000) { second.await() })
+        }
+
+        assertEquals(1, quickStreams)
+        val batches = pendingBatches()
+        assertEquals(1, batches.size)
+        assertEquals(listOf(95), batches.single().spo2.map { it.percent })
+    }
+
+    @Test
+    fun overlappingVitalsWorkersSkipInsideSensorLockAfterFirstFailsAndSchedulesRetry() = runBlocking {
+        enableSleepSpo2()
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        onQuickStreamStart = { metric ->
+            if (metric == Metric.SPO2 && !started.isCompleted) started.complete(Unit)
+        }
+        measureGate = gate
+
+        coroutineScope {
+            val first = async(Dispatchers.Default) { TestListenableWorkerBuilder<VitalsWorker>(context).build().doWork() }
+            withTimeout(5_000) { started.await() }
+            val second = async(Dispatchers.Default) { TestListenableWorkerBuilder<VitalsWorker>(context).build().doWork() }
+            delay(150)
+            measureGate = null
+            gate.complete(Unit)
+            assertEquals(ListenableWorker.Result.success(), withTimeout(5_000) { first.await() })
+            assertEquals(ListenableWorker.Result.success(), withTimeout(5_000) { second.await() })
+        }
+
+        assertEquals(1, quickStreams)
+        assertEquals(1, store.spo2Retries)
+        assertTrue(store.spo2NextRetryAtMs > fakeNowMs)
+        assertEquals(1, pendingBatches().single().spo2Attempts.size)
+    }
+
+    @Test
+    fun overlappingVitalsWorkersSkipInsideSensorLockForSameDuePendingRecheck() = runBlocking {
+        enableSleepSpo2()
+        spo2Script += QuickEvent.Result(RecordSummary.Spo2(87, 65, false))
+        spo2Script += QuickEvent.Result(RecordSummary.Spo2(96, 66, false))
+        assertEquals(ListenableWorker.Result.success(), runWorker())
+        assertEquals(1, quickStreams)
+        assertNotNull(store.pendingSpo2Recheck)
+
+        fakeNowMs += VitalsWorker.RECHECK_DELAY_MS
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        onQuickStreamStart = { metric ->
+            if (metric == Metric.SPO2 && !started.isCompleted) started.complete(Unit)
+        }
+        measureGate = gate
+
+        coroutineScope {
+            val first = async(Dispatchers.Default) { TestListenableWorkerBuilder<VitalsWorker>(context).build().doWork() }
+            withTimeout(5_000) { started.await() }
+            val second = async(Dispatchers.Default) { TestListenableWorkerBuilder<VitalsWorker>(context).build().doWork() }
+            delay(150)
+            measureGate = null
+            gate.complete(Unit)
+            assertEquals(ListenableWorker.Result.success(), withTimeout(5_000) { first.await() })
+            assertEquals(ListenableWorker.Result.success(), withTimeout(5_000) { second.await() })
+        }
+
+        assertEquals(2, quickStreams)
+        assertNull(store.pendingSpo2Recheck)
+        val batches = pendingBatches()
+        assertEquals(1, batches.size)
+        assertEquals(listOf(96), batches.single().spo2.map { it.percent })
     }
 }

@@ -7,12 +7,24 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.heartline.shared.hr.ActivityChange
+import com.heartline.shared.hr.HeartLimits
 import com.heartline.shared.hr.HrBatch
+import com.heartline.shared.hr.HrContext
+import com.heartline.shared.hr.HrMinute
 import com.heartline.shared.hr.WatchActivity
+import com.heartline.shared.pots.StandProbe
 import com.heartline.shared.sleep.SleepAnalyzer
+import com.heartline.shared.sleep.SleepEpoch
 import com.heartline.shared.sleep.SleepSegment
 import com.heartline.shared.sleep.SleepSegmentKind
 import com.heartline.shared.sleep.StagedSleepSummary
+import com.heartline.shared.stress.StressLimits
+import com.heartline.shared.stress.StressSample
+import com.heartline.shared.vitals.Spo2Attempt
+import com.heartline.shared.vitals.Spo2Outcome
+import com.heartline.shared.vitals.Spo2Sample
+import com.heartline.shared.vitals.TempSample
+import com.heartline.shared.vitals.VitalsLimits
 import com.heartline.shared.sync.Protocol
 import com.heartline.wear.data.WatchDatabase
 import com.heartline.wear.data.WatchRecordStore
@@ -230,5 +242,65 @@ class WatchSleepTest {
         // Persisted across fresh store instance.
         val reloaded = WatchSettingsStore(context, now = { 1_800_000_000_000L })
         assertEquals(summary, reloaded.stagedSleep)
+    }
+
+    @Test
+    fun watchMonitorOutputDefersRoutinePassiveBatchesAndImmediatelySyncsHighPriorityBatches() = runBlocking {
+        val db = WatchDatabase.inMemory(context)
+        try {
+            val store = WatchRecordStore(db.records(), context.filesDir, db.messages())
+            val settings = WatchSettingsStore(context, now = { 1_800_000_000_000L })
+            var immediateCalls = 0
+            var deferredCalls = 0
+            var pendingEpochs: List<SleepEpoch> = emptyList()
+            val output = WatchMonitorOutput(
+                store = store,
+                settings = settings,
+                notifier = WatchNotifier(context),
+                sync = SyncScheduler { immediateCalls++ },
+                backgroundSync = { immediateCalls++ },
+                drainSleepEpochs = { pendingEpochs.also { pendingEpochs = emptyList() } },
+                deferredSync = { deferredCalls++ },
+            )
+
+            // Warm up activity dedupe state so subsequent passive batch carries no new activities.
+            settings.recordActivity(ActivityChange(1_799_970_000_000L, WatchActivity.PASSIVE))
+            output.enqueueBatch(HrBatch("warmup", emptyList()))
+            assertEquals(1, immediateCalls)
+            assertEquals(0, deferredCalls)
+
+            // Routine passive HR minute + limits + drained sleep epochs uses deferred sync while persisting to Room.
+            pendingEpochs = listOf(SleepEpoch(epochStartMs = 1_800_000_000_000L, nHr = 1, hrMean = 60f))
+            output.enqueueBatch(
+                HrBatch(
+                    id = "routine-1",
+                    minutes = listOf(HrMinute(1_800_000_000_000L, 62, 60, 65, activity = HrContext.REST, steps = 5)),
+                    limits = HeartLimits(restNormal = 62, sleepNormal = 55, high = 120, low = 45, sleepLow = 40, exerciseMax = 180),
+                ),
+            )
+            assertEquals(1, immediateCalls)
+            assertEquals(1, deferredCalls)
+            assertTrue(store.pendingMessages().any { it.id == "routine-1" })
+
+            // Immediate triggers: activities, spo2, skinTemp, vitals, stress, stressLimits, spo2Attempts, stands, HRV rmssdMs.
+            val urgentBatches = listOf(
+                HrBatch("u-act", emptyList(), activities = listOf(ActivityChange(1_800_000_060_000L, WatchActivity.ASLEEP))),
+                HrBatch("u-spo2", emptyList(), spo2 = listOf(Spo2Sample(1_800_000_120_000L, 97, HrContext.REST))),
+                HrBatch("u-temp", emptyList(), skinTemp = listOf(TempSample(1_800_000_180_000L, 33.4f, null, HrContext.SLEEP, true))),
+                HrBatch("u-vitals", emptyList(), vitals = VitalsLimits(spo2Low = 90, spo2DayNormal = 97, spo2NightNormal = 96, spo2NightDrop = 4, tempBaseline = 33.5f, tempRise = 0.8f)),
+                HrBatch("u-stress", emptyList(), stress = listOf(StressSample(1_800_000_240_000L, rmssdMs = 40.0, bpm = 65, score = 42, context = HrContext.REST))),
+                HrBatch("u-slim", emptyList(), stressLimits = StressLimits(usualRmssd = 40.0, usualBpm = 62)),
+                HrBatch("u-att", emptyList(), spo2Attempts = listOf(Spo2Attempt(1_800_000_300_000L, Spo2Outcome.MOVING))),
+                HrBatch("u-stand", emptyList(), stands = listOf(StandProbe(1_800_000_360_000L, emptyList()))),
+                HrBatch("u-hrv", listOf(HrMinute(1_800_000_420_000L, 64, 60, 68, rmssdMs = 42.0, activity = HrContext.REST, steps = 30))),
+            )
+            urgentBatches.forEachIndexed { idx, batch ->
+                output.enqueueBatch(batch)
+                assertEquals("Expected immediate sync for ${batch.id}", 2 + idx, immediateCalls)
+                assertEquals(1, deferredCalls)
+            }
+        } finally {
+            db.close()
+        }
     }
 }
