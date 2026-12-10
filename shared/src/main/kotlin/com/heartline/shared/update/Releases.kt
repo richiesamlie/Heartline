@@ -49,12 +49,7 @@ data class Release(
 }
 
 /** A release parsed from GitHub's Atom feed (`/releases.atom`), before resolving assets from `SHA256SUMS`. */
-data class AtomReleaseEntry(
-    val tag: String,
-    val notes: String,
-    val pageUrl: String,
-    val publishedAt: String?
-)
+data class AtomReleaseEntry(val tag: String, val notes: String, val pageUrl: String, val publishedAt: String?)
 
 /**
  * Chooses updates from the project's GitHub releases. Release assets are named by the Build
@@ -217,7 +212,7 @@ object Releases {
                 tag = rawTag,
                 notes = htmlToMarkdown(rawContent),
                 pageUrl = pageUrl,
-                publishedAt = publishedAt,
+                publishedAt = publishedAt
             )
         }
         return parsed
@@ -245,7 +240,7 @@ object Releases {
             publishedAt = entry.publishedAt,
             phoneApk = phoneApk,
             watchApk = watchApk,
-            checksums = checksums,
+            checksums = checksums
         )
     }
 
@@ -286,12 +281,13 @@ object Releases {
             .trim()
     }
 
-    private val HEADING_REGEX = Regex("<h[1-6]\\b[^>]*>(.*?)</h[1-6]>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-    private val LINK_REGEX = Regex("<a\\b[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-    private val STRONG_REGEX = Regex("<(strong|b)\\b[^>]*>(.*?)</\\1>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-    private val EM_REGEX = Regex("<(em|i)\\b[^>]*>(.*?)</\\1>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-    private val CODE_REGEX = Regex("<code\\b[^>]*>(.*?)</code>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-    private val LI_REGEX = Regex("<li\\b[^>]*>(.*?)</li>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val HTML_REGEX_OPTIONS = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    private val HEADING_REGEX = Regex("<h[1-6]\\b[^>]*>(.*?)</h[1-6]>", HTML_REGEX_OPTIONS)
+    private val LINK_REGEX = Regex("<a\\b[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>", HTML_REGEX_OPTIONS)
+    private val STRONG_REGEX = Regex("<(strong|b)\\b[^>]*>(.*?)</\\1>", HTML_REGEX_OPTIONS)
+    private val EM_REGEX = Regex("<(em|i)\\b[^>]*>(.*?)</\\1>", HTML_REGEX_OPTIONS)
+    private val CODE_REGEX = Regex("<code\\b[^>]*>(.*?)</code>", HTML_REGEX_OPTIONS)
+    private val LI_REGEX = Regex("<li\\b[^>]*>(.*?)</li>", HTML_REGEX_OPTIONS)
     private val BREAK_REGEX = Regex("</p>|</blockquote>|<br\\s*/?>", setOf(RegexOption.IGNORE_CASE))
     private val TAG_REGEX = Regex("<[^>]+>")
     private val MULTI_NEWLINE_REGEX = Regex("\\n{3,}")

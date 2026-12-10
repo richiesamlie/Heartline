@@ -288,7 +288,7 @@ class UpdateTest {
             tag = "v0.0.2.302-dev.1",
             notes = "Fix rate limit",
             pageUrl = "https://github.com/richiesamlie/Heartline/releases/tag/v0.0.2.302-dev.1",
-            publishedAt = "2026-12-10T00:35:16Z",
+            publishedAt = "2026-12-10T00:35:16Z"
         )
         val h1 = "1".repeat(64)
         val h2 = "2".repeat(64)
@@ -304,17 +304,17 @@ class UpdateTest {
         assertEquals("Heartline-phone-0.0.2.302-dev.1.apk", release.phoneApk?.name)
         assertEquals(
             "https://github.com/richiesamlie/Heartline/releases/download/v0.0.2.302-dev.1/Heartline-phone-0.0.2.302-dev.1.apk",
-            release.phoneApk?.url,
+            release.phoneApk?.url
         )
         assertEquals("Heartline-watch-0.0.2.302-dev.1.apk", release.watchApk?.name)
         assertEquals(
             "https://github.com/richiesamlie/Heartline/releases/download/v0.0.2.302-dev.1/Heartline-watch-0.0.2.302-dev.1.apk",
-            release.watchApk?.url,
+            release.watchApk?.url
         )
         assertEquals("SHA256SUMS", release.checksums?.name)
         assertEquals(
             "https://github.com/richiesamlie/Heartline/releases/download/v0.0.2.302-dev.1/SHA256SUMS",
-            release.checksums?.url,
+            release.checksums?.url
         )
     }
 }

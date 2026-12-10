@@ -361,7 +361,10 @@ class Wave4bSyncUpdaterHardeningTest {
                   </entry>
                 """.trimIndent()
             }
-            val xml = """<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom">$entriesXml</feed>""".encodeToByteArray()
+            val xml = (
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
+                    "<feed xmlns=\"http://www.w3.org/2005/Atom\">$entriesXml</feed>"
+                ).encodeToByteArray()
             ex.sendResponseHeaders(200, xml.size.toLong())
             ex.responseBody.use { it.write(xml) }
         }
@@ -370,7 +373,10 @@ class Wave4bSyncUpdaterHardeningTest {
             ex.close()
         }
         server.createContext("/download/v0.0.2.302-dev.1/SHA256SUMS") { ex ->
-            val sums = "$phoneSha  Heartline-phone-0.0.2.302-dev.1.apk\n$watchSha  Heartline-watch-0.0.2.302-dev.1.apk\n".encodeToByteArray()
+            val sums = (
+                "$phoneSha  Heartline-phone-0.0.2.302-dev.1.apk\n" +
+                    "$watchSha  Heartline-watch-0.0.2.302-dev.1.apk\n"
+                ).encodeToByteArray()
             ex.sendResponseHeaders(200, sums.size.toLong())
             ex.responseBody.use { it.write(sums) }
         }
@@ -389,7 +395,7 @@ class Wave4bSyncUpdaterHardeningTest {
                 allowLocalhostForTesting = true,
                 releasesApiUrl = "${base()}/api/releases",
                 releasesAtomUrl = "${base()}/releases.atom",
-                releaseDownloadBaseUrl = "${base()}/download",
+                releaseDownloadBaseUrl = "${base()}/download"
             )
 
             // 1. ETag caching: first 200 caches ETag, second sends If-None-Match and reuses cached list on 304.
