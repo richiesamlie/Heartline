@@ -23,6 +23,7 @@ import com.heartline.shared.sync.Protocol
 import kotlinx.serialization.encodeToString
 import com.heartline.shared.profile.ReportName
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -88,9 +89,9 @@ class SettingsRepository internal constructor(
             it[Keys.AI_CONSENT] ?: false,
             it[Keys.AI_PROMPT],
             it[Keys.AI_ATTACH_PDF] ?: true,
-            ReportName.entries.firstOrNull { name -> name.name == it[Keys.REPORT_NAME] } ?: ReportName.PREFERRED_NAME,
+            ReportName.entries.firstOrNull { name -> name.name == it[Keys.REPORT_NAME] } ?: ReportName.PREFERRED_NAME
         )
-    }
+    }.distinctUntilChanged()
 
     suspend fun setReportName(choice: ReportName) {
         store.edit { it[Keys.REPORT_NAME] = choice.name }
@@ -108,17 +109,17 @@ class SettingsRepository internal constructor(
         store.edit { it[Keys.AI_ATTACH_PDF] = on }
     }
 
-    val onboarded: Flow<Boolean> = store.data.map { it[Keys.ONBOARDED] ?: false }
+    val onboarded: Flow<Boolean> = store.data.map { it[Keys.ONBOARDED] ?: false }.distinctUntilChanged()
 
     suspend fun setOnboarded() {
         store.edit { it[Keys.ONBOARDED] = true }
     }
 
     /** Version of the Terms of Use / Privacy Policy the user accepted; 0 = never. */
-    val acceptedTermsVersion: Flow<Int> = store.data.map { it[Keys.TERMS_VERSION] ?: 0 }
+    val acceptedTermsVersion: Flow<Int> = store.data.map { it[Keys.TERMS_VERSION] ?: 0 }.distinctUntilChanged()
 
     /** The current terms ([AppInfo.TERMS_VERSION]) are accepted. */
-    val termsAccepted: Flow<Boolean> = acceptedTermsVersion.map { it >= AppInfo.TERMS_VERSION }
+    val termsAccepted: Flow<Boolean> = acceptedTermsVersion.map { it >= AppInfo.TERMS_VERSION }.distinctUntilChanged()
 
     suspend fun acceptTerms(version: Int = AppInfo.TERMS_VERSION) {
         store.edit { it[Keys.TERMS_VERSION] = version }
@@ -128,7 +129,16 @@ class SettingsRepository internal constructor(
      * All app and watch settings, stored as one JSON document. Installs from before the full
      * settings model still have the four legacy keys; they seed the first value.
      */
-    val monitor: Flow<MonitorSettings> = store.data.map(::decodeMonitor)
+    val monitor: Flow<MonitorSettings> = store.data
+        .distinctUntilChanged { a, b ->
+            a[Keys.MONITOR_JSON] == b[Keys.MONITOR_JSON] &&
+                a[Keys.IRN] == b[Keys.IRN] &&
+                a[Keys.HR_ALERTS] == b[Keys.HR_ALERTS] &&
+                a[Keys.HIGH] == b[Keys.HIGH] &&
+                a[Keys.LOW] == b[Keys.LOW]
+        }
+        .map(::decodeMonitor)
+        .distinctUntilChanged()
 
     private fun decodeMonitor(p: Preferences): MonitorSettings =
         p[Keys.MONITOR_JSON]?.let { runCatching { Protocol.json.decodeFromString<MonitorSettings>(it) }.getOrNull() }
@@ -144,40 +154,49 @@ class SettingsRepository internal constructor(
     suspend fun current() = monitor.first()
 
     /** The personal heart-rate limits the watch uses now (sent with its heart-rate batches). */
-    val heartLimits: Flow<HeartLimits?> = store.data.map { p ->
-        p[Keys.HEART_LIMITS]?.let { runCatching { Protocol.json.decodeFromString<HeartLimits>(it) }.getOrNull() }
-    }
+    val heartLimits: Flow<HeartLimits?> = store.data
+        .map { it[Keys.HEART_LIMITS] }
+        .distinctUntilChanged()
+        .map { raw -> raw?.let { runCatching { Protocol.json.decodeFromString<HeartLimits>(it) }.getOrNull() } }
+        .distinctUntilChanged()
 
     /** Blood-oxygen and temperature normals and limits from the watch. */
-    val vitalsLimits: Flow<VitalsLimits?> = store.data.map { p ->
-        p[Keys.VITALS_LIMITS]?.let { runCatching { Protocol.json.decodeFromString<VitalsLimits>(it) }.getOrNull() }
-    }
+    val vitalsLimits: Flow<VitalsLimits?> = store.data
+        .map { it[Keys.VITALS_LIMITS] }
+        .distinctUntilChanged()
+        .map { raw -> raw?.let { runCatching { Protocol.json.decodeFromString<VitalsLimits>(it) }.getOrNull() } }
+        .distinctUntilChanged()
 
     /** The stress normal and today's summary from the watch. */
-    val stressLimits: Flow<StressLimits?> = store.data.map { p ->
-        p[Keys.STRESS_LIMITS]?.let { runCatching { Protocol.json.decodeFromString<StressLimits>(it) }.getOrNull() }
-    }
+    val stressLimits: Flow<StressLimits?> = store.data
+        .map { it[Keys.STRESS_LIMITS] }
+        .distinctUntilChanged()
+        .map { raw -> raw?.let { runCatching { Protocol.json.decodeFromString<StressLimits>(it) }.getOrNull() } }
+        .distinctUntilChanged()
 
     suspend fun saveStressLimits(limits: StressLimits) {
-        store.edit { it[Keys.STRESS_LIMITS] = Protocol.json.encodeToString(limits) }
+        val encoded = Protocol.json.encodeToString(limits)
+        store.edit { if (it[Keys.STRESS_LIMITS] != encoded) it[Keys.STRESS_LIMITS] = encoded }
     }
 
     /**
      * Version of the monitoring setup the user went through (0 = never). Below
      * [MonitorSettings.SETUP_VERSION] the setup is shown once, after onboarding or an update.
      */
-    val monitoringSetupVersion: Flow<Int> = store.data.map { it[Keys.MONITORING_SETUP] ?: 0 }
+    val monitoringSetupVersion: Flow<Int> = store.data.map { it[Keys.MONITORING_SETUP] ?: 0 }.distinctUntilChanged()
 
     suspend fun setMonitoringSetupDone(version: Int = MonitorSettings.SETUP_VERSION) {
         store.edit { it[Keys.MONITORING_SETUP] = version }
     }
 
     suspend fun saveVitalsLimits(limits: VitalsLimits) {
-        store.edit { it[Keys.VITALS_LIMITS] = Protocol.json.encodeToString(limits) }
+        val encoded = Protocol.json.encodeToString(limits)
+        store.edit { if (it[Keys.VITALS_LIMITS] != encoded) it[Keys.VITALS_LIMITS] = encoded }
     }
 
     suspend fun saveHeartLimits(limits: HeartLimits) {
-        store.edit { it[Keys.HEART_LIMITS] = Protocol.json.encodeToString(limits) }
+        val encoded = Protocol.json.encodeToString(limits)
+        store.edit { if (it[Keys.HEART_LIMITS] != encoded) it[Keys.HEART_LIMITS] = encoded }
     }
 
     /** A change made on this phone: stamped now, so it wins over older copies on the watch. */

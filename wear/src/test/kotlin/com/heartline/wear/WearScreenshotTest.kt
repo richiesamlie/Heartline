@@ -31,7 +31,7 @@ import com.heartline.wear.ui.setup.PhoneProblemScreen
 import com.heartline.wear.ui.setup.SetupIncompleteScreen
 import com.heartline.shared.sync.LinkStage
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.PhoneAndroid
+import com.heartline.bubbles.icons.PhoneAndroid
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState
 import com.heartline.wear.ui.settings.DiagnosticsScreen
 import com.heartline.wear.ui.heart.HeartRateScreen

@@ -273,6 +273,7 @@ private fun TileValue(info: MetricInfo, colors: WidgetColors) {
  */
 class MeasureButtonWidget : HeartlineWidget() {
     override val sizes = setOf(Cells.ONE, Cells.TWO_BY_ONE)
+    override val needsSnapshot: Boolean = false
 
     @Composable
     override fun Content(model: WidgetModel) {
@@ -447,6 +448,7 @@ class StressWidget : HeartlineWidget() {
 /** Measurement shortcuts on the watch: round buttons when narrow, labelled chips when there is room. */
 class QuickMeasureWidget : HeartlineWidget() {
     override val sizes = setOf(Cells.TWO_BY_ONE, Cells.FOUR_BY_ONE, Cells.WIDE)
+    override val needsSnapshot: Boolean = false
 
     private val all = listOf(Metric.ECG, Metric.BLOOD_PRESSURE, Metric.SPO2, Metric.STRESS, Metric.SKIN_TEMPERATURE, Metric.BODY_COMPOSITION)
 

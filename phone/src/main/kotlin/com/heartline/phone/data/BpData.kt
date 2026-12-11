@@ -128,6 +128,8 @@ class BpRepository internal constructor(
 
     val readings: Flow<List<HealthRecord>> = records.observe(RecordKind.BLOOD_PRESSURE)
 
+    val latestReading: Flow<HealthRecord?> = records.observeLatest(RecordKind.BLOOD_PRESSURE, 1).map { it.firstOrNull() }
+
     suspend fun onCaptureResult(result: CaptureResult) = captures.emit(result)
 
     suspend fun requestCapture(request: CaptureRequest) = sender.requestCapture(request)
@@ -254,6 +256,8 @@ class BpRepository internal constructor(
                 .onFailure { err -> HLog.w(TAG, "skipping corrupt BP calibration ${it.id} in export", err) }
                 .getOrNull()
         }
+
+    internal fun sessionFile(id: String): File? = sessionsDir?.let { sessionFile(it, id) }
 
     internal fun sessionFiles(): List<File> =
         sessionsDir?.listFiles { f -> f.extension == "hlbp" }?.sortedBy { it.name }.orEmpty()

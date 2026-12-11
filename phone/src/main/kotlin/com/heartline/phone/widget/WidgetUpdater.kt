@@ -75,10 +75,8 @@ class WidgetUpdater(
             EcgWidget().updateAll(context)
             BpWidget().updateAll(context)
             StressWidget().updateAll(context)
-            QuickMeasureWidget().updateAll(context)
             HeartDayWidget().updateAll(context)
             MetricTileWidget().updateAll(context)
-            MeasureButtonWidget().updateAll(context)
             onRefreshQuickTiles()
         }.onFailure { HLog.w(HeartlineWidget.TAG, "widget update failed", it) }
     }

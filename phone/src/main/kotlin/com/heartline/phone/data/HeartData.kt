@@ -268,13 +268,16 @@ internal interface HeartDao {
     @Query("SELECT * FROM alerts ORDER BY atMs DESC")
     fun alerts(): Flow<List<AlertEntity>>
 
+    @Query("SELECT COUNT(*) FROM alerts WHERE read = 0")
+    fun unreadAlertCount(): Flow<Int>
+
     @Query("SELECT MAX(atMs) FROM alerts WHERE trend = :trend")
     suspend fun lastTrendAlert(trend: String): Long?
 
     @Query("SELECT * FROM hr_minutes WHERE minuteStartMs >= :fromMs AND minuteStartMs < :toMs ORDER BY minuteStartMs")
     suspend fun minutesBetween(fromMs: Long, toMs: Long): List<HrMinuteEntity>
 
-    @Query("UPDATE alerts SET read = 1")
+    @Query("UPDATE alerts SET read = 1 WHERE read = 0")
     suspend fun markAlertsRead()
 
     @Query("DELETE FROM hr_minutes")

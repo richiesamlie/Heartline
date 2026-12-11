@@ -50,8 +50,11 @@ abstract class HeartlineWidget : GlanceAppWidget() {
     /** The metric a single-metric widget shows in the picker preview. */
     protected open val previewMetric: Metric? = null
 
+    /** Whether this widget displays health data loaded from Room on each refresh. */
+    protected open val needsSnapshot: Boolean = true
+
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val source = runCatching { KoinPlatform.getKoin().get<WidgetDataSource>() }.getOrNull()
+        val source = if (needsSnapshot) runCatching { KoinPlatform.getKoin().get<WidgetDataSource>() }.getOrNull() else null
         val snapshot = source?.let { runCatching { it.load() }.onFailure { e -> HLog.w(TAG, "widget data failed", e) }.getOrNull() } ?: WidgetSnapshot()
         val appWidgetId = runCatching { GlanceAppWidgetManager(context).getAppWidgetId(id) }.getOrNull()
         val style = appWidgetId?.let { WidgetPrefs.load(context, it) } ?: WidgetStyle()

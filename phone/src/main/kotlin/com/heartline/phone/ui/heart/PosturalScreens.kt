@@ -17,8 +17,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.NorthEast
-import androidx.compose.material.icons.rounded.SouthEast
+import com.heartline.bubbles.icons.NorthEast
+import com.heartline.bubbles.icons.SouthEast
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text

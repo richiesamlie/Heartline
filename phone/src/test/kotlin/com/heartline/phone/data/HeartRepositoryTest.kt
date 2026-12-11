@@ -585,4 +585,24 @@ class HeartRepositoryTest {
         coord.saveBatch(batch.copy(id = "next-1", minutes = listOf(HrMinute(120_000L, 91, 80, 95, activity = HrContext.REST, sampleCount = 1)), limits = null))
         assertEquals(83, repo.minutes(0L, Long.MAX_VALUE).first().single().avgBpm)
     }
+
+    @Test
+    fun unreadAlertCountTracksReadTransitionsOnlyWhenUnreadRowsExist() = runBlocking {
+        assertEquals(0, repo.unreadAlertCount.first())
+
+        val alert1 = HealthAlert("a1", AlertKind.HIGH_HEART_RATE, 1_000_000L, 140, threshold = 130, context = HrContext.REST)
+        val alert2 = HealthAlert("a2", AlertKind.LOW_HEART_RATE, 2_000_000L, 38, threshold = 40, context = HrContext.REST)
+        assertTrue(repo.storeAlert(alert1))
+        assertEquals(1, repo.unreadAlertCount.first())
+        assertTrue(repo.storeAlert(alert2))
+        assertEquals(2, repo.unreadAlertCount.first())
+
+        repo.markAlertsRead()
+        assertEquals(0, repo.unreadAlertCount.first())
+        assertTrue(repo.alerts.first().all { it.read })
+
+        // Repeated markAlertsRead when all alerts are already read leaves count at 0 without reopening unread state.
+        repo.markAlertsRead()
+        assertEquals(0, repo.unreadAlertCount.first())
+    }
 }

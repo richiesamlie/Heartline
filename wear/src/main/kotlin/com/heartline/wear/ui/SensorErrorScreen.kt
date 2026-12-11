@@ -9,11 +9,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.DeveloperMode
+import com.heartline.bubbles.icons.Block
+import com.heartline.bubbles.icons.DeveloperMode
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.Watch
+import com.heartline.bubbles.icons.SystemUpdate
+import com.heartline.bubbles.icons.Watch
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier

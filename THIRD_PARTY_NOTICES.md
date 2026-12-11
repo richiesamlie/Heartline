@@ -14,6 +14,7 @@ components, each under its own license. Those licenses keep applying to those co
 | [PaPaGei-S](https://github.com/Nokia-Bell-Labs/papagei-foundation-model) PPG encoder, exported to ONNX and quantized (`phone/src/main/assets/papagei_s_int8.onnx`) | Pulse-shape features for the personal blood-pressure model | BSD-3-Clause-Clear (code); weights from [Zenodo record 13983110](https://zenodo.org/records/13983110) under the terms stated there |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) | Running the models above | MIT |
 | AndroidX: Jetpack Compose, Wear Compose, Glance, Room, WorkManager, DataStore, Wear Tiles, ProtoLayout, Remote Compose and Health Services | App framework | Apache License 2.0 |
+| [Material Symbols / Icons (Rounded)](https://github.com/google/material-design-icons) | Selected UI vector icons bundled in `bubbles/src/main/kotlin/com/heartline/bubbles/icons/` | Apache License 2.0 |
 | [Google Play services Wearable](https://developers.google.com/android/guides/overview) | Phone ↔ watch Data Layer | Android Software Development Kit License (proprietary) |
 | [Kotlin](https://kotlinlang.org), kotlinx.coroutines, kotlinx.serialization | Language and libraries | Apache License 2.0 |
 | [Koin](https://insert-koin.io) | Dependency injection | Apache License 2.0 |

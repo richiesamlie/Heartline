@@ -52,7 +52,7 @@ import com.heartline.bubbles.rememberShownProgress
 import com.heartline.wear.ui.components.percent
 import com.heartline.wear.ui.components.MeasureGlobe
 import com.heartline.wear.ui.components.onBubble
-import androidx.compose.material.icons.rounded.PhoneAndroid
+import com.heartline.bubbles.icons.PhoneAndroid
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics

@@ -73,7 +73,7 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.wear.compose.material3)
     implementation(libs.wear.compose.foundation)
-    implementation(libs.compose.material.icons.extended)
+    implementation(libs.compose.material.icons.core)
     implementation(libs.wear.compose.navigation)
     // Wear widgets (Wear OS 7 tile stack; shown as full-screen tiles on older watches).
     implementation(libs.glance.wear)

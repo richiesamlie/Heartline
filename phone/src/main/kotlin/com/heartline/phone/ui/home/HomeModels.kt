@@ -327,11 +327,11 @@ class HomeViewModel(
 
     private val others = combine(
         combine(
-            repository.observe(RecordKind.SPO2),
-            repository.observe(RecordKind.SKIN_TEMPERATURE),
-            repository.observe(RecordKind.BODY_COMPOSITION),
-            repository.observe(RecordKind.STRESS),
-            heart.backgroundLatest,
+            repository.observeLatest(RecordKind.SPO2, 8),
+            repository.observeLatest(RecordKind.SKIN_TEMPERATURE, 8),
+            repository.observeLatest(RecordKind.BODY_COMPOSITION, 1),
+            repository.observeLatest(RecordKind.STRESS, 1),
+            heart.backgroundLatest
         ) { spo2, temp, body, stress, background ->
             Triple(spo2 to temp, body to stress, background)
         },
@@ -371,7 +371,7 @@ class HomeViewModel(
         )
     }
 
-    private val latestEcg = repository.observe(RecordKind.ECG)
+    private val latestEcg = repository.observeLatest(RecordKind.ECG, 1)
         .map { it.firstOrNull() }
         .distinctUntilChangedBy { r -> r?.let { Triple(it.id, it.hasWave, it.summary) } }
         .map { r -> r?.let { formatter.ecg(it, repository.displayWave(it)) } }
@@ -389,19 +389,19 @@ class HomeViewModel(
     private val hrFlow = combine(
         heart.latestMinute,
         recentMinutes,
-        heart.alerts,
-    ) { minute, minutes, alerts ->
+        heart.unreadAlertCount
+    ) { minute, minutes, unreadAlerts ->
         val nowMs = now()
         val dayStartMs = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
         val todaysMinutes = minutes.filter { it.minuteStartMs >= dayStartMs }
-        HomeTileFormat.heartRate(minute, todaysMinutes, alerts.count { !it.read }, formatter)
+        HomeTileFormat.heartRate(minute, todaysMinutes, unreadAlerts, formatter)
     }
 
     val state: StateFlow<HomeState> = combine(
         latestEcg,
         hrFlow,
         sleepTile,
-        combine(bp.readings, bp.calibration) { r, c -> HomeTileFormat.bp(r.firstOrNull(), c, formatter, now()) },
+        combine(bp.latestReading, bp.calibration) { r, c -> HomeTileFormat.bp(r, c, formatter, now()) },
         others,
     ) { ecg, hrRes, sleepRes, bpRes, otherRes ->
         val tiles = buildMap {

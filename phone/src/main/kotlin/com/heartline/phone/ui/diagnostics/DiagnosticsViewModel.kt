@@ -10,10 +10,12 @@ import com.heartline.logging.HLog
 import com.heartline.phone.data.SettingsRepository
 import com.heartline.phone.diag.DiagnosticsRepository
 import com.heartline.phone.diag.PhoneLogExporter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -43,9 +45,9 @@ class DiagnosticsViewModel(
             enabled = r.enabled,
             shouldAsk = r.shouldAsk,
             keptBytes = HLog.sizeBytes(),
-            folder = r.folder,
+            folder = r.folder
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DiagnosticsUi())
+    }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DiagnosticsUi())
 
     fun setEnabled(on: Boolean) = viewModelScope.launch { repository.setChoice(on) }
 

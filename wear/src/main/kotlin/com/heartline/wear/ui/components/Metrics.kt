@@ -4,13 +4,13 @@
 package com.heartline.wear.ui.components
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Accessibility
+import com.heartline.bubbles.icons.Accessibility
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.MonitorHeart
-import androidx.compose.material.icons.rounded.SelfImprovement
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Thermostat
-import androidx.compose.material.icons.rounded.WaterDrop
+import com.heartline.bubbles.icons.MonitorHeart
+import com.heartline.bubbles.icons.SelfImprovement
+import com.heartline.bubbles.icons.Speed
+import com.heartline.bubbles.icons.Thermostat
+import com.heartline.bubbles.icons.WaterDrop
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.heartline.shared.model.Metric
 

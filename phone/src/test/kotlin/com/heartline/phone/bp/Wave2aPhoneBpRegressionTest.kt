@@ -11,6 +11,7 @@ import com.heartline.phone.data.BpValidation
 import com.heartline.phone.data.HeartlineDatabase
 import com.heartline.phone.data.RecordRepository
 import com.heartline.phone.data.WaveStore
+import com.heartline.phone.sync.RecordIngestionCoordinator
 import com.heartline.shared.bp.BpCalibration
 import com.heartline.shared.bp.BpPipeline
 import com.heartline.shared.bp.BpSessionHeader
@@ -25,9 +26,12 @@ import com.heartline.shared.model.RecordSummary
 import com.heartline.shared.sample.SyntheticPpg
 import com.heartline.shared.sync.InMemoryTransport
 import com.heartline.shared.sync.PhoneSyncSender
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -152,5 +156,63 @@ class Wave2aPhoneBpRegressionTest {
         assertEquals(1, delegateCalls)
         assertEquals(-1.0, cached.embed(wave, 100, base.copy(inverted = true))!!.single(), 1e-9)
         assertEquals(2, delegateCalls)
+    }
+
+    @Test
+    fun refinerDatasetKeyIgnoresUnreferencedSessionsAndCoordinatorSkipsNonEnrichedKinds() = runBlocking {
+        val rTime = calCreatedAt + 2 * BpCalibration.DAY_MS
+        saveCalibration()
+        saveReading("r1", rTime, RecordSummary.BloodPressure(121, 79, 70, 6, algorithm = 3, sessionId = "sess-ref"))
+        saveHlbpSession("sess-ref", rTime)
+        bp.addValidation(BpValidation("v1", "r1", rTime + 1_000, 121, 79, 122, 80))
+
+        val initial = refiner.trainingSamples()
+        assertEquals(1, initial.size)
+
+        // Saving an ordinary unreferenced BP .hlbp session must not bust sampleCache.
+        saveHlbpSession("unrelated-bp-session", rTime + 60_000)
+        val afterUnrelated = refiner.trainingSamples()
+        assertEquals(1, afterUnrelated.size)
+        assertTrue(afterUnrelated.single() === initial.single())
+
+        val enqueued = mutableListOf<String>()
+        val coordinator = RecordIngestionCoordinator(
+            records = records,
+            bpRefiner = refiner,
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            enqueueEnrichment = { id, _ -> enqueued += id }
+        )
+        coordinator.save(
+            RecordMeta("spo2-1", RecordKind.SPO2, rTime, 20_000, 0, 0, RecordSummary.Spo2(97, 68, false)),
+            wave = null
+        )
+        coordinator.save(
+            RecordMeta("temp-1", RecordKind.SKIN_TEMPERATURE, rTime, 10_000, 0, 0, RecordSummary.SkinTemperature(33.4f, 24f)),
+            wave = null
+        )
+        coordinator.save(
+            RecordMeta("stress-1", RecordKind.STRESS, rTime, 30_000, 0, 0, RecordSummary.Stress(40, 42.0)),
+            wave = null
+        )
+        coordinator.save(
+            RecordMeta("hr-1", RecordKind.HEART_RATE, rTime, 30_000, 0, 0, RecordSummary.HeartRate(68, 65, 72, 30)),
+            wave = null
+        )
+        assertTrue(enqueued.isEmpty())
+
+        coordinator.save(
+            RecordMeta("ecg-1", RecordKind.ECG, rTime, 30_000, 500, 0, RecordSummary.Ecg(68, com.heartline.shared.model.EcgResult.SINUS_RHYTHM, 0f)),
+            wave = null
+        )
+        coordinator.save(
+            RecordMeta("bp-2", RecordKind.BLOOD_PRESSURE, rTime, 20_000, 100, 0, RecordSummary.BloodPressure(120, 80, 68)),
+            wave = null
+        )
+        coordinator.save(
+            RecordMeta("body-1", RecordKind.BODY_COMPOSITION, rTime, 20_000, 0, 0, RecordSummary.BodyComposition(20f, 32f, 40f, 1600)),
+            wave = null
+        )
+        assertEquals(listOf("ecg-1", "bp-2", "body-1"), enqueued)
+        assertFalse(coordinator.needsEnrichment(RecordMeta("hr-1", RecordKind.HEART_RATE, rTime, 30_000, 0, 0, RecordSummary.HeartRate(68, 65, 72, 30))))
     }
 }

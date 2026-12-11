@@ -19,6 +19,7 @@ dependencies {
     api(project(":shared"))
     implementation(platform(libs.compose.bom))
     api(libs.compose.ui)
+    api(libs.compose.material.icons.core)
     implementation(libs.compose.foundation)
 
     testImplementation(libs.junit)

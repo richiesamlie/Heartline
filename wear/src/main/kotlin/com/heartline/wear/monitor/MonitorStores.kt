@@ -125,6 +125,7 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
     var irnState: IrnState
         @Synchronized get() = cachedIrnState ?: (decodePref<IrnState>(KEY_IRN) ?: IrnState()).also { cachedIrnState = it }
         @Synchronized set(value) {
+            if (cachedIrnState != null && cachedIrnState == value) return
             cachedIrnState = value
             prefs.edit().putString(KEY_IRN, Protocol.json.encodeToString(value)).apply()
         }
@@ -135,6 +136,7 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
     var monitorState: MonitorState
         @Synchronized get() = cachedMonitorState ?: (decodePref<MonitorState>(KEY_MONITOR) ?: MonitorState()).also { cachedMonitorState = it }
         @Synchronized set(value) {
+            if (cachedMonitorState != null && cachedMonitorState == value) return
             cachedMonitorState = value
             prefs.edit().putString(KEY_MONITOR, Protocol.json.encodeToString(value)).apply()
         }
@@ -152,6 +154,7 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
             return cachedLimits
         }
         @Synchronized set(value) {
+            if (limitsLoaded && cachedLimits == value) return
             cachedLimits = value
             limitsLoaded = true
             prefs.edit().putString(KEY_LIMITS, value?.let { Protocol.json.encodeToString(it) }).apply()
@@ -316,14 +319,16 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
     var vitals: VitalsHistory
         @Synchronized get() = cachedVitals ?: (decodePref<VitalsHistory>(KEY_VITALS) ?: VitalsHistory()).also { cachedVitals = it }
         @Synchronized set(value) {
+            if (cachedVitals != null && cachedVitals == value) return
             cachedVitals = value
             prefs.edit().putString(KEY_VITALS, Protocol.json.encodeToString(value)).apply()
         }
 
     @Synchronized
     fun updateVitals(transform: (VitalsHistory) -> VitalsHistory): VitalsHistory {
-        val next = transform(vitals)
-        vitals = next
+        val current = vitals
+        val next = transform(current)
+        if (next != current) vitals = next
         return next
     }
 
@@ -333,14 +338,16 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
     var stress: StressHistory
         @Synchronized get() = cachedStress ?: (decodePref<StressHistory>(KEY_STRESS) ?: StressHistory()).also { cachedStress = it }
         @Synchronized set(value) {
+            if (cachedStress != null && cachedStress == value) return
             cachedStress = value
             prefs.edit().putString(KEY_STRESS, Protocol.json.encodeToString(value)).apply()
         }
 
     @Synchronized
     fun updateStress(transform: (StressHistory) -> StressHistory): StressHistory {
-        val next = transform(stress)
-        stress = next
+        val current = stress
+        val next = transform(current)
+        if (next != current) stress = next
         return next
     }
 
@@ -369,8 +376,9 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
     /** Safely transforms and persists the watch heart monitor state. */
     @Synchronized
     fun updateMonitorState(transform: (MonitorState) -> MonitorState): MonitorState {
-        val next = transform(monitorState)
-        monitorState = next
+        val current = monitorState
+        val next = transform(current)
+        if (next != current) monitorState = next
         return next
     }
 

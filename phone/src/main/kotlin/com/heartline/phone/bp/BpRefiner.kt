@@ -132,9 +132,17 @@ class BpRefiner(
             "${it.id}:${it.createdAtMs}:${it.points.size}:${it.extraPoints.size}:$extras"
         } ?: "none"
         val valHash = validations.joinToString("|") { "${it.id}:${it.readingId}:${it.cuffSystolic}:${it.cuffDiastolic}" }.hashCode()
-        val sessHash = withContext(Dispatchers.IO) { bp.sessionFiles() }
-            .joinToString(",") { "${it.name}:${it.length()}:${it.lastModified()}" }
-            .hashCode()
+        val referencedIds = buildSet {
+            cal?.extraPoints?.forEach { it.sessionId?.let(::add) }
+            validations.forEach { v ->
+                (records.get(v.readingId)?.summary as? RecordSummary.BloodPressure)?.sessionId?.let(::add)
+            }
+        }.sorted()
+        val sessHash = withContext(Dispatchers.IO) {
+            referencedIds.joinToString(",") { id ->
+                bp.sessionFile(id)?.takeIf { it.exists() }?.let { "${it.name}:${it.length()}:${it.lastModified()}" } ?: "$id:missing"
+            }
+        }.hashCode()
         return "$calPart:${validations.size}:$valHash:$sessHash"
     }
 

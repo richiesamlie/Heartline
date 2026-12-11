@@ -642,6 +642,12 @@ class VitalsWorker(context: Context, params: WorkerParameters) :
     }
 
     private suspend fun runAfterNight(monitor: VitalsMonitor, settings: MonitorSettings, nowMs: Long): Pair<VitalsHistory, List<HealthAlert>> {
+        val local = java.time.Instant.ofEpochMilli(nowMs).atZone(java.time.ZoneId.systemDefault())
+        val today = local.toLocalDate().toEpochDay()
+        val current = store.vitals
+        if (local.hour < VitalsMonitor.CHECK_HOUR || current.lastNightCheck == today) {
+            return current to emptyList()
+        }
         var nightAlerts: List<HealthAlert> = emptyList()
         val history = store.updateVitals { latest ->
             val res = monitor.afterNight(
@@ -649,7 +655,7 @@ class VitalsWorker(context: Context, params: WorkerParameters) :
                 store.monitorState.history,
                 settings,
                 nowMs,
-                profile.profile.value?.age(),
+                profile.profile.value?.age()
             )
             nightAlerts = res.second
             res.first

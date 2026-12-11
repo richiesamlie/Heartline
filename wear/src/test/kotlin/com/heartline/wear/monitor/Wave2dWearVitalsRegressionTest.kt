@@ -279,4 +279,37 @@ class Wave2dWearVitalsRegressionTest {
         assertEquals(2, quickStreams)
         assertEquals(2, store.spo2Retries)
     }
+
+    @Test
+    fun monitorStoresNoOpSettersAndVitalsAfterNightShortCircuitSkipRedundantWrites() = runBlocking {
+        val prefs = context.getSharedPreferences("monitor", Context.MODE_PRIVATE)
+        var changes = 0
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> changes++ }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        try {
+            val today = LocalDate.now().toEpochDay()
+            val history = VitalsHistory(lastNightCheck = today)
+            store.vitals = history
+            val afterFirstVitalsWrite = changes
+            assertEquals(history, store.updateVitals { it })
+            store.vitals = history
+            assertEquals(afterFirstVitalsWrite, changes)
+
+            val limits = com.heartline.shared.hr.HeartLimits(60, 52, high = 100, low = 45, sleepLow = 38, exerciseMax = 180)
+            store.limits = limits
+            val afterFirstLimitsWrite = changes
+            store.limits = limits
+            assertEquals(afterFirstLimitsWrite, changes)
+
+            // Worker exit when afterNight has already checked today performs zero SharedPreferences writes.
+            store.update(MonitorSettings(heartMonitoring = true, spo2Monitoring = false, skinTempMonitoring = true, updatedAtMs = 10L))
+            store.lastTempMs = System.currentTimeMillis()
+            val beforeWorker = changes
+            val worker = TestListenableWorkerBuilder<VitalsWorker>(context).build()
+            assertEquals(ListenableWorker.Result.success(), worker.doWork())
+            assertEquals(beforeWorker, changes)
+        } finally {
+            prefs.unregisterOnSharedPreferenceChangeListener(listener)
+        }
+    }
 }

@@ -42,6 +42,7 @@ class RecordIngestionCoordinator(
             onBpSafety(it)
             it.safety
         }
+        if (!needsEnrichment(meta)) return
         val enqueue = enqueueEnrichment
         if (enqueue != null) {
             enqueue(meta.id, immediateSafety)
@@ -49,6 +50,11 @@ class RecordIngestionCoordinator(
             scope.launch { onRecordSaved(meta, wave, alreadyNotifiedBpSafety = immediateSafety) }
         }
     }
+
+    internal fun needsEnrichment(meta: RecordMeta): Boolean =
+        meta.summary is RecordSummary.BloodPressure ||
+            meta.summary is RecordSummary.Ecg ||
+            meta.summary is RecordSummary.BodyComposition
 
     override suspend fun delete(id: String) = records.delete(id)
 

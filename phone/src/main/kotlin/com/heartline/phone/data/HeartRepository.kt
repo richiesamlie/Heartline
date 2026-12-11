@@ -227,6 +227,8 @@ class HeartRepository internal constructor(
         return row != -1L
     }
 
+    val unreadAlertCount: Flow<Int> = dao.unreadAlertCount()
+
     suspend fun markAlertsRead() = dao.markAlertsRead()
 
     companion object {

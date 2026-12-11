@@ -34,6 +34,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -521,6 +522,43 @@ class DiagnosticsTest {
         } finally {
             db.close()
             root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun settingsRepositoryDistinctKeysSuppressUnrelatedLimitReemissions() = runTest {
+        val dir = java.nio.file.Files.createTempDirectory("settings-distinct-test").toFile()
+        val dsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val collectScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val store = PreferenceDataStoreFactory.create(scope = dsScope) { File(dir, "settings.preferences_pb") }
+            val repo = SettingsRepository(store)
+            var monitorEmissions = 0
+            var sharingEmissions = 0
+            val monitorJob = collectScope.launch {
+                repo.monitor.collect { monitorEmissions++ }
+            }
+            val sharingJob = collectScope.launch {
+                repo.sharing.collect { sharingEmissions++ }
+            }
+            repo.monitor.first()
+            repo.sharing.first()
+            val baseMonitor = monitorEmissions
+            val baseSharing = sharingEmissions
+
+            val limits = com.heartline.shared.hr.HeartLimits(60, 52, high = 100, low = 45, sleepLow = 38, exerciseMax = 180)
+            repo.saveHeartLimits(limits)
+            repo.saveHeartLimits(limits)
+            assertEquals(limits, repo.heartLimits.first())
+            assertEquals(baseMonitor, monitorEmissions)
+            assertEquals(baseSharing, sharingEmissions)
+
+            monitorJob.cancel()
+            sharingJob.cancel()
+        } finally {
+            collectScope.coroutineContext[Job]?.cancelAndJoin()
+            dsScope.coroutineContext[Job]?.cancelAndJoin()
+            dir.deleteRecursively()
         }
     }
 }

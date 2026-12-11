@@ -5,7 +5,7 @@ package com.heartline.phone.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -40,7 +40,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,13 +77,13 @@ fun ReachabilityScaffold(
     content: LazyListScope.() -> Unit,
 ) {
     val colors = HeartlineTheme.colors
-    BoxWithConstraints(modifier.fillMaxSize().background(colors.background)) {
+    Box(modifier.fillMaxSize().background(colors.background)) {
         val appBarBottom = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + AppBarHeight
         // The large title (and subtitle) never meets the app bar or the back button.
         val titleRoom = if (subtitle != null) 92.dp else 64.dp
         val headerHeight = appBarBottom + titleRoom
         val headerPx = with(LocalDensity.current) { headerHeight.toPx() }
-        val collapse by remember(listState, headerPx) {
+        val collapseState = remember(listState, headerPx) {
             derivedStateOf {
                 if (listState.firstVisibleItemIndex > 0) {
                     1f
@@ -96,7 +97,7 @@ fun ReachabilityScaffold(
             state = listState,
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxSize().imePadding(),
+            modifier = Modifier.fillMaxSize().imePadding()
         ) {
             item(key = "reachability-header") {
                 Column(
@@ -106,7 +107,7 @@ fun ReachabilityScaffold(
                         // Grows rather than running under the app bar when the title wraps or the font is large.
                         .heightIn(min = headerHeight)
                         .padding(start = 28.dp, end = 28.dp, top = appBarBottom, bottom = 20.dp)
-                        .alpha(1f - collapse),
+                        .graphicsLayer { alpha = 1f - collapseState.value }
                 ) {
                     Text(
                         title,
@@ -128,17 +129,17 @@ fun ReachabilityScaffold(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .background(colors.background.copy(alpha = collapse))
+                .drawBehind { drawRect(colors.background, alpha = collapseState.value) }
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .height(AppBarHeight)
-                .padding(horizontal = 4.dp),
+                .padding(horizontal = 4.dp)
         ) {
             if (onBack != null) {
                 IconButton(onClick = onBack) {
                     Icon(
                         Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = stringResource(R.string.action_back),
-                        tint = colors.onBackground,
+                        tint = colors.onBackground
                     )
                 }
             } else {
@@ -150,7 +151,7 @@ fun ReachabilityScaffold(
                 color = colors.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(start = 8.dp).alpha(collapse),
+                modifier = Modifier.weight(1f).padding(start = 8.dp).graphicsLayer { alpha = collapseState.value }
             )
             actions()
             LocalOpenAppHome.current?.let { openHome ->
