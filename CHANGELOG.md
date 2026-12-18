@@ -43,6 +43,24 @@ release is made, and the app shows them under *What's new* after an update.
 - **Watch sensors & monitoring reliability:** Hardened `SdkSensorGateway` lifecycle teardown, thread-safe sensor adapters, background monitoring preemption and alarm/retry handling, accurate remote measurement recording state, and resilient tiles and complications.
 - **Sync, persistence & logging durability:** Streamed outbox waveforms and logs without unbounded buffering, added Room migrations (`WatchDatabase` v3 and `HeartlineDatabase` v14 with indices and `deleted_records` tombstones), preserved FIFO sync queue ordering, handled clock jumps in peer backoff, and made settings, session writes, and segmented logging thread-safe.
 
+## 0.0.2.305-beta.1 — 2026-12-18
+
+### New
+- **Automatic sleep tracking & sleep stages:** Tracks sleep duration, naps, awakenings, efficiency, overnight vitals, and regularity automatically, with on-device sleep stage estimates (Wake, Light, Deep, and REM), a phone hypnogram and stage breakdown, early morning wake detection, and a synced sleep summary on the watch.
+- **Standalone watch updates:** Check for, download, and install Heartline updates directly from *Settings → Version* on Wear OS GitHub builds, with Stable, Beta, and Development update channels.
+
+### Improved
+- **Blood pressure, ECG, and monitoring accuracy:** Upgraded blood pressure estimation (Algorithm 7 with stabilized priors and stricter optical perfusion validation), retrained watch ECG rhythm/beat/long-PR models and the phone ECGFounder second-opinion model, added a pacemaker/ICD guard for phone ECG second opinions, and upgraded irregular-rhythm, postural rise, stress, and vitals monitoring.
+- **Watch battery life & phone responsiveness:** Coalesced routine background heart-rate Bluetooth syncs, deferred diagnostic log offloads until charging or buffer limits, prevented duplicate concurrent SpO2 checks and redundant flash writes, bounded Home screen database queries, and reduced scroll and widget overhead on the phone.
+- **Update reliability:** Added ETag caching and an automatic GitHub release-feed fallback so in-app update checks continue working smoothly even when GitHub's API rate-limits requests.
+- **Stricter signal & safety checks:** Tightened wrist-contact, signal-quality, and numeric validity checks across ECG, PPG, SpO2, and blood pressure so unreliable readings fail safely instead of guessing, and removed the unused standing blood-pressure calibration step.
+- **Documentation, terms, and policy updates.**
+
+### Fixed
+- **Watch–phone sync & remote measurements:** Fixed remote measurements stalling at 99%, prevented duplicate blood-pressure calibration races, routed larger transfers reliably over Data Layer channels, and improved reconnection recovery after Bluetooth drops.
+- **No synthetic fallback data:** Removed test/demo fallbacks from app builds, stopped clock-schedule guesses when activity permission is denied, and added clean prompts when permissions are missing.
+- **Sensor contact, SpO2, and stress reliability:** Fixed quick blood-pressure off-wrist hangs, improved ECG/PPG gap handling, fixed cold-start stress baseline learning, and improved updater download resume and installer session cleanup.
+
 ## 0.0.2.282-beta.1 — 2026-10-25
 
 ### Fixed
