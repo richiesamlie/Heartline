@@ -21,6 +21,11 @@ on:
         required: false
         default: false
         type: boolean
+      allow_debug_signing:
+        description: "Fall back to keystore/debug.keystore when release keystore secrets are missing"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -52,3 +57,4 @@ jobs:
       run_tests: true
       release: ${{ inputs.release }}
       telegram: ${{ inputs.telegram }}
+      allow_debug_signing: ${{ inputs.allow_debug_signing }}

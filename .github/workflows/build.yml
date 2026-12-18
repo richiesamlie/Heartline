@@ -50,6 +50,11 @@ on:
         required: false
         default: false
         type: boolean
+      allow_debug_signing:
+        description: "Fall back to keystore/debug.keystore when release keystore secrets are missing"
+        required: false
+        default: true
+        type: boolean
   workflow_call:
     inputs:
       version:
