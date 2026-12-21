@@ -97,6 +97,26 @@ object SampleData {
         )
     }
 
+    val fastEcg: EcgRecordUi by lazy {
+        val wave = ecg(104.0)
+        val analysis = metrics(wave).copy(
+            algorithm = 3,
+            averageBpm = 104,
+            minBpm = 101,
+            maxBpm = 107,
+            qualityScore = 99,
+            beats = 52,
+            meanRrMs = 574,
+            prMs = 128,
+            sdnnMs = 14,
+            rmssdMs = 23,
+            note = com.heartline.shared.model.EcgNote.SINUS_FAST,
+            poorReason = com.heartline.shared.model.EcgPoorReason.NONE,
+            secondOpinion = EcgResult.INCONCLUSIVE,
+        )
+        ecgRecords.first().copy(result = EcgResult.INCONCLUSIVE, averageBpm = 104, samples = wave, metrics = analysis)
+    }
+
     val ecgList get() = EcgListState(ecgRecords, loading = false)
 
     val heartLimits = com.heartline.shared.hr.HeartLimits(

@@ -5,10 +5,11 @@ package com.heartline.phone.share
 
 import android.content.res.Resources
 import com.heartline.phone.R
-import com.heartline.phone.format.bpChannelNames
-import com.heartline.phone.format.explanation
 import com.heartline.phone.format.label
 import com.heartline.phone.report.EcgDetailRows
+import com.heartline.phone.report.analysis
+import com.heartline.phone.report.detailMetrics
+import com.heartline.phone.report.interpretation
 import com.heartline.phone.summary.EcgSummary
 import com.heartline.phone.summary.PosturalReportSummary
 import com.heartline.phone.summary.PosturalSummaries
@@ -17,7 +18,10 @@ import com.heartline.shared.bp.BpCategory
 import com.heartline.shared.bp.BpSafety
 import com.heartline.shared.hr.RangeBucket
 import com.heartline.shared.pots.PosturalStatus
-import kotlin.math.roundToInt
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 /** Shareable representation of a blood-pressure reading for [ResultSummary.bp]. */
 data class BpShareReading(
@@ -37,6 +41,7 @@ data class BpShareReading(
     val category: BpCategory,
     val wideRange: Boolean,
     val safety: BpSafety,
+    val atMs: Long = 0L,
 )
 
 /** Shareable representation of blood-pressure history for [ResultSummary.bp]. */
@@ -83,6 +88,11 @@ data class SleepShareSummary(
     val nights: List<SleepShareNight>,
 )
 
+internal fun reportTime(ms: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+    val time = Instant.ofEpochMilli(ms).atZone(zone)
+    return DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).format(time) + " " + time.offset.id
+}
+
 /**
  * Plain-text summaries sent to an AI assistant: the user's prompt first, then the measured values
  * in a compact, unambiguous form, and a reminder that this is wellness data, not a diagnosis.
@@ -96,16 +106,12 @@ object ResultSummary {
         appendLine(res.getString(R.string.ai_ecg_header))
         person?.let { appendLine(res.getString(R.string.ai_person, it)) }
         appendLine("${res.getString(R.string.ai_result)}: ${res.getString(record.result.label)}")
-        appendLine("${res.getString(R.string.ai_recorded)}: ${record.date} ${record.time}")
-        record.averageBpm?.let { appendLine("${res.getString(R.string.ecg_avg_hr)}: ${res.getString(R.string.ecg_bpm_value, it)}") }
-        record.metrics?.let { m ->
-            EcgDetailRows.rows(res, m).forEach { (k, v) -> appendLine("$k: $v") }
-            m.secondOpinionAfProbability?.let { prob ->
-                appendLine(res.getString(R.string.ai_ecg_af_prob, (prob * 100.0).roundToInt()))
-            }
-        }
+        appendLine("${res.getString(R.string.ai_recorded)}: ${record.reportTime}")
+        record.summaryBpm?.let { appendLine("${res.getString(R.string.ecg_avg_hr)}: $it bpm") }
+        record.waveNote?.let { appendLine(res.getString(it)) }
+        record.detailMetrics?.let { m -> EcgDetailRows.rows(res, m.copy(secondOpinion = null)).forEach { (k, v) -> appendLine("$k: $v") } }
         if (record.symptoms.isNotEmpty()) appendLine("${res.getString(R.string.ecg_symptoms)}: ${record.symptoms.joinToString { res.getString(it.label) }}")
-        appendLine("${res.getString(R.string.ai_about_result)}: ${res.getString(record.result.explanation)}")
+        appendLine("${res.getString(R.string.ai_about_result)}: ${record.interpretation.analysis(res, record.metrics).joinToString(". ")}")
         appendLine()
         append(res.getString(R.string.ai_disclaimer))
     }
@@ -115,31 +121,25 @@ object ResultSummary {
         appendLine()
         appendLine(res.getString(R.string.ai_bp_header))
         person?.let { appendLine(res.getString(R.string.ai_person, it)) }
-        state.readings.take(14).forEach { r ->
-            val unit = r.uncertainty?.let { res.getString(R.string.bp_unit_uncertainty, it) } ?: res.getString(R.string.unit_mmhg)
-            val tags = listOfNotNull(
-                res.getString(if (r.wideRange) R.string.bp_tag_wide else r.category.label),
-                r.pulse?.let { res.getString(R.string.ai_bp_pulse, it) },
-                res.getString(R.string.bp_tag_beyond).takeIf { r.beyondCalibration && !r.confirmed },
-                res.getString(R.string.bp_tag_confirmed).takeIf { r.confirmed },
-                if (r.refined) res.getString(R.string.ai_bp_refined_from, r.watchSystolic ?: 0, r.watchDiastolic ?: 0) else null,
-                when (r.bodyState) {
-                    "TRANSIENT" -> res.getString(R.string.bp_tag_transient)
-                    "COMPENSATORY" -> res.getString(R.string.bp_tag_compensatory)
-                    "IRREGULAR" -> res.getString(R.string.bp_tag_irregular)
-                    else -> null
-                },
-                when (r.safety) {
-                    BpSafety.VERY_HIGH -> res.getString(R.string.bp_safety_high)
-                    BpSafety.LOW -> res.getString(R.string.bp_safety_low)
-                    BpSafety.NONE -> null
-                },
-                r.channels?.takeIf { it.isNotBlank() }?.let { res.getString(R.string.bp_channels, bpChannelNames(res, it)) },
-            ).joinToString(", ")
-            appendLine("${r.date} ${r.time}: ${r.systolic}/${r.diastolic} $unit ($tags)")
+        val readings = state.readings.take(14)
+        appendLine(res.getString(R.string.review_bp_scope, readings.size, ZoneId.systemDefault().id))
+        readings.forEach { r ->
+            val recorded = if (r.atMs > 0) reportTime(r.atMs) else "${r.date} ${r.time}"
+            appendLine("$recorded: ${r.systolic}/${r.diastolic} mmHg${r.uncertainty?.let { " (±$it)" }.orEmpty()}${r.pulse?.let { ", pulse $it bpm" }.orEmpty()}")
+            if (r.watchSystolic != null && r.watchDiastolic != null) {
+                appendLine(res.getString(R.string.review_bp_refined, r.watchSystolic, r.watchDiastolic))
+            }
+            if (r.confirmed) appendLine(res.getString(R.string.bp_confirmed))
+            if (r.beyondCalibration) appendLine(res.getString(R.string.bp_beyond_calibration))
+            if (r.wideRange) appendLine(res.getString(R.string.bp_wide_range))
+            when (r.safety) {
+                BpSafety.VERY_HIGH -> appendLine(res.getString(R.string.bp_safety_high))
+                BpSafety.LOW -> appendLine(res.getString(R.string.bp_safety_low))
+                BpSafety.NONE -> Unit
+            }
         }
-        state.average7?.let { appendLine("${res.getString(R.string.bp_avg7)}: ${it.first}/${it.second} ${res.getString(R.string.unit_mmhg)}") }
-        state.average30?.let { appendLine("${res.getString(R.string.bp_avg30)}: ${it.first}/${it.second} ${res.getString(R.string.unit_mmhg)}") }
+        state.average7?.let { appendLine("${res.getString(R.string.bp_avg7)}: ${it.first}/${it.second} mmHg") }
+        state.average30?.let { appendLine("${res.getString(R.string.bp_avg30)}: ${it.first}/${it.second} mmHg") }
         state.accuracy?.let { a ->
             appendLine(res.getString(R.string.ai_bp_accuracy, a.count, a.meanDiffSys, a.sdSys, a.meanDiffDia, a.sdDia))
         }
@@ -176,20 +176,21 @@ object ResultSummary {
         val statusText = when (state.status) {
             PosturalStatus.EASING -> res.getString(R.string.postural_status_easing)
             PosturalStatus.PATTERN -> res.getString(R.string.postural_status_pattern)
-            PosturalStatus.NONE -> res.getString(R.string.ai_postural_status_none)
+            PosturalStatus.NONE -> res.getString(R.string.postural_status_none)
         }
-        appendLine("${res.getString(R.string.ai_postural_status)}: $statusText")
-        appendLine(res.getString(R.string.ai_postural_threshold, state.minRiseBpm))
+        appendLine(statusText)
+        if (state.status == PosturalStatus.NONE) return@buildString
         appendLine(res.getString(R.string.postural_report_guidance))
+        appendLine(res.getString(R.string.review_rise_period))
+        appendLine("${res.getString(R.string.postural_before_label)}: ${state.previousDays}")
+        appendLine("${res.getString(R.string.postural_rises_label)}: ${state.riseCount}")
         appendLine("${res.getString(R.string.postural_days_label)}: ${res.getString(R.string.postural_days_value, state.days, PosturalSummaries.PATTERN_DAYS)}")
-        state.medianRiseBpm?.let {
-            appendLine("${res.getString(R.string.postural_report_rise)}: +${res.getString(R.string.ecg_bpm_value, it)} (${state.medianRestBpm} → ${res.getString(R.string.ecg_bpm_value, state.medianPeakBpm ?: 0)})")
-        }
+        state.medianRiseBpm?.let { appendLine("${res.getString(R.string.postural_report_rise)}: +$it bpm (${state.medianRestBpm} → ${state.medianPeakBpm} bpm)") }
+        appendLine(res.getString(R.string.review_rise_list))
+        state.chartStart?.let { appendLine("$it – ${it.plusDays(PosturalSummaries.CHART_DAYS - 1L)} · ${ZoneId.systemDefault().id}") }
         state.rises.forEach { r ->
-            val source = res.getString(if (r.measured) R.string.ai_postural_source_measured else R.string.ai_postural_source_passive)
             val felt = r.symptoms.joinToString { res.getString(it.label) }
-            val extra = listOfNotNull(source, felt.takeIf { it.isNotEmpty() }).joinToString(" · ")
-            appendLine("${r.date} ${r.time}: ${r.restBpm} → ${res.getString(R.string.ecg_bpm_value, r.peakBpm)} (+${r.riseBpm}) · $extra")
+            appendLine("${reportTime(r.startMs)}: ${r.restBpm} → ${r.peakBpm} bpm (+${r.riseBpm})" + if (felt.isNotEmpty()) " · $felt" else "")
         }
         appendLine()
         append(res.getString(R.string.ai_disclaimer))
