@@ -25,9 +25,8 @@ import com.heartline.shared.AppInfo
 import org.koin.androidx.compose.koinViewModel
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import com.heartline.phone.ui.HeartlineApp
-import com.heartline.phone.ui.theme.HeartlineTheme
+import com.heartline.phone.ui.theme.AppTheme
 
 class MainActivity : ComponentActivity() {
     /** heartline://phone/<route> from the watch or a notification; consumed once navigated. */
@@ -72,7 +71,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
         if (savedInstanceState == null) {
             applyIntent(intent)
         } else {
@@ -81,7 +79,7 @@ class MainActivity : ComponentActivity() {
             openAlerts = savedInstanceState.getBoolean(KEY_OPEN_ALERTS, false)
         }
         setContent {
-            HeartlineTheme {
+            AppTheme {
                 // Heart alerts are mirrored as phone notifications (Android 13+ needs consent).
                 val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
                 val onboarding: OnboardingViewModel = koinViewModel()

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -18,11 +19,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -30,11 +35,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.heartline.phone.ui.theme.Depth
 import com.heartline.phone.ui.theme.Dimens
 import com.heartline.phone.ui.theme.HeartlineTheme
+import com.heartline.phone.ui.theme.depth
+import com.heartline.phone.ui.theme.ink
 
 @Composable
 fun RoundedCard(
@@ -46,6 +55,7 @@ fun RoundedCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .depth(Dimens.cardShape, Depth.CARD)
             .clip(Dimens.cardShape)
             .background(HeartlineTheme.colors.surface)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
@@ -67,7 +77,7 @@ fun CardRow(
     showDivider: Boolean = false,
     dividerStart: Dp = if (leading != null) 76.dp else 20.dp,
     onClick: (() -> Unit)? = null,
-    subtitleMaxLines: Int = 2,
+    subtitleMaxLines: Int = Int.MAX_VALUE,
 ) {
     val colors = HeartlineTheme.colors
     Column(modifier.then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)) {
@@ -108,12 +118,48 @@ fun CardRow(
     }
 }
 
+/** A single accessibility target. The visual switch delegates to the whole row. */
+@Composable
+internal fun SwitchRow(
+    title: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+    subtitle: String? = null,
+    leading: (@Composable () -> Unit)? = null,
+    showDivider: Boolean = false,
+    enabled: Boolean = true,
+) {
+    val colors = HeartlineTheme.colors
+    CardRow(
+        title,
+        modifier = Modifier.toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+        subtitle = subtitle,
+        leading = leading,
+        trailing = {
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+                enabled = enabled,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = colors.primary.ink(),
+                    checkedTrackColor = colors.primary,
+                    uncheckedThumbColor = Color.White,
+                    uncheckedTrackColor = colors.divider,
+                    uncheckedBorderColor = Color.Transparent,
+                ),
+            )
+        },
+        showDivider = showDivider,
+        subtitleMaxLines = Int.MAX_VALUE,
+    )
+}
+
 @Composable
 fun SectionHeader(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
         style = MaterialTheme.typography.titleSmall,
-        color = HeartlineTheme.colors.onSurfaceVariant,
+        color = HeartlineTheme.colors.primary,
         modifier = modifier.padding(start = Dimens.gutter + 12.dp, top = 8.dp),
     )
 }
@@ -136,7 +182,7 @@ fun IconBadge(icon: ImageVector, tint: Color, modifier: Modifier = Modifier, siz
 @Composable
 fun MetricValue(value: String, unit: String?, modifier: Modifier = Modifier, large: Boolean = false) {
     val colors = HeartlineTheme.colors
-    Row(verticalAlignment = Alignment.Bottom, modifier = modifier) {
+    FlowRow(modifier = modifier, itemVerticalAlignment = Alignment.Bottom) {
         Text(
             value,
             style = if (large) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium,
@@ -161,13 +207,13 @@ fun Chip(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick
     Text(
         text,
         style = MaterialTheme.typography.labelLarge,
-        color = if (selected) androidx.compose.ui.graphics.Color.White else colors.onBackground,
+        color = if (selected) colors.primary.ink() else colors.onBackground,
         modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(if (selected) colors.primary else colors.surface)
             .border(1.dp, if (selected) colors.primary else colors.divider, RoundedCornerShape(50))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 9.dp),
+            .selectable(selected, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
     )
 }
 

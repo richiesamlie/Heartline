@@ -95,7 +95,10 @@ class WidgetConfigActivity : ComponentActivity() {
             finish()
             return
         }
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            androidx.activity.SystemBarStyle.dark(android.graphics.Color.BLACK),
+        )
         lifecycleScope.launch {
             val saved = WidgetPrefs.load(this@WidgetConfigActivity, appWidgetId)
             val initial = saved.copy(metric = saved.metric ?: kind.pick?.let { if (it == WidgetKind.MetricPick.MEASURE) Metric.ECG else Metric.HEART_RATE })

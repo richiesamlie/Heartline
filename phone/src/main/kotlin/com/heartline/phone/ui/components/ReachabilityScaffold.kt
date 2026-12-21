@@ -30,7 +30,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,10 +43,13 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.heartline.phone.R
 import com.heartline.phone.ui.theme.Dimens
+import com.heartline.phone.ui.theme.FloatingIconButton
 import com.heartline.phone.ui.theme.HeartlineTheme
 
 /**
@@ -113,8 +115,7 @@ fun ReachabilityScaffold(
                         title,
                         style = MaterialTheme.typography.displayMedium,
                         color = colors.onBackground,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() },
                     )
                     if (subtitle != null) {
                         Spacer(Modifier.height(6.dp))
@@ -135,7 +136,7 @@ fun ReachabilityScaffold(
                 .padding(horizontal = 4.dp)
         ) {
             if (onBack != null) {
-                IconButton(onClick = onBack) {
+                FloatingIconButton(onClick = onBack) {
                     Icon(
                         Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = stringResource(R.string.action_back),
@@ -155,7 +156,7 @@ fun ReachabilityScaffold(
             )
             actions()
             LocalOpenAppHome.current?.let { openHome ->
-                IconButton(onClick = openHome) {
+                FloatingIconButton(onClick = openHome) {
                     Icon(Icons.Rounded.Home, contentDescription = stringResource(R.string.action_open_home), tint = colors.onBackground)
                 }
             }
