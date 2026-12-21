@@ -17,12 +17,16 @@ import com.heartline.shared.sync.EraseScope
 import com.heartline.shared.sync.PhoneSyncSender
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 private val WHILE_SUBSCRIBED = SharingStarted.WhileSubscribed(5_000)
 
@@ -35,9 +39,18 @@ class SettingsViewModel(
     private val exporter: DataExporter? = null,
     quickTileMetricFlow: Flow<Metric> = flowOf(Metric.SPO2),
     private val onQuickTileMetric: suspend (Metric) -> Unit = {},
+    private val watchFeatures: com.heartline.phone.measure.WatchFeatures? = null,
     private val onApplied: (MonitorSettings) -> Unit = {},
 ) : ViewModel() {
     val monitor: StateFlow<MonitorSettings> = settings.monitor.stateIn(viewModelScope, WHILE_SUBSCRIBED, MonitorSettings())
+
+    val confirmedRevision: StateFlow<Long?> = settings.confirmedRevision.stateIn(viewModelScope, WHILE_SUBSCRIBED, null)
+
+    val watchFeaturesAdvertised: StateFlow<List<String>?> =
+        (watchFeatures?.advertised ?: flowOf(null)).stateIn(viewModelScope, WHILE_SUBSCRIBED, null)
+
+    private val saveFailedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val saveFailed: SharedFlow<Unit> = saveFailedEvents.asSharedFlow()
 
     val heartLimits: StateFlow<com.heartline.shared.hr.HeartLimits?> = settings.heartLimits.stateIn(viewModelScope, WHILE_SUBSCRIBED, null)
 
@@ -65,10 +78,20 @@ class SettingsViewModel(
 
     fun setReportName(choice: com.heartline.shared.profile.ReportName) = viewModelScope.launch { settings.setReportName(choice) }
 
+    /** Re-sends the current settings to the watch to request confirmation. */
+    fun retrySync() = viewModelScope.launch {
+        runCatching { sync.sendSettings(settings.current()) }
+    }
+
     /** Saves the change here, pushes it to the watch and re-arms the phone reminders. */
     fun change(change: SettingChange) = viewModelScope.launch {
-        val next = settings.update { change.applyTo(it) }
-        sync.sendSettings(next)
+        val next = try {
+            settings.update { change.applyTo(it) }
+        } catch (_: IOException) {
+            saveFailedEvents.tryEmit(Unit)
+            return@launch
+        }
+        runCatching { sync.sendSettings(next) }
         onApplied(next)
     }
 

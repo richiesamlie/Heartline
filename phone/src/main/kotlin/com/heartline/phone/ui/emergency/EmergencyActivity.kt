@@ -1,0 +1,1071 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Selin and Heartline contributors
+
+package com.heartline.phone.ui.emergency
+
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import android.provider.ContactsContract.CommonDataKinds.Phone
+import android.provider.Settings
+import android.telephony.PhoneNumberUtils
+import android.telephony.SmsMessage
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.heartline.bubbles.icons.Group
+import com.heartline.bubbles.icons.History
+import com.heartline.bubbles.icons.Message
+import com.heartline.bubbles.icons.NotificationsActive
+import com.heartline.bubbles.icons.School
+import com.heartline.bubbles.icons.Security
+import com.heartline.phone.BuildConfig
+import com.heartline.phone.R
+import com.heartline.phone.emergency.Contact
+import com.heartline.phone.emergency.DeliveryState
+import com.heartline.phone.emergency.EmergencyEpisode
+import com.heartline.phone.emergency.EmergencyIntents
+import com.heartline.phone.emergency.EmergencyOrigin
+import com.heartline.phone.emergency.EmergencyPhase
+import com.heartline.phone.emergency.EmergencyReadiness
+import com.heartline.phone.emergency.EmergencyReceipt
+import com.heartline.phone.emergency.Fields
+import com.heartline.phone.emergency.Point
+import com.heartline.phone.emergency.Protection
+import com.heartline.phone.emergency.SMS_LANG_AUTO
+import com.heartline.phone.emergency.SMS_LANG_EN
+import com.heartline.phone.emergency.SMS_LANG_ZH_CN
+import com.heartline.phone.emergency.Signal
+import com.heartline.phone.emergency.Trigger
+import com.heartline.phone.emergency.alertable
+import com.heartline.phone.emergency.allowed
+import com.heartline.phone.emergency.automatic
+import com.heartline.phone.emergency.boot
+import com.heartline.phone.emergency.combinedStatus
+import com.heartline.phone.emergency.defaultSim
+import com.heartline.phone.emergency.direct
+import com.heartline.phone.emergency.exact
+import com.heartline.phone.emergency.formatEmergencyMessage
+import com.heartline.phone.emergency.position
+import com.heartline.phone.emergency.resolveSmsCopy
+import com.heartline.phone.ui.components.CardRow
+import com.heartline.phone.ui.components.IconBadge
+import com.heartline.phone.ui.components.PillButton
+import com.heartline.phone.ui.components.RoundedCard
+import com.heartline.phone.ui.components.TonalPillButton
+import com.heartline.phone.ui.onboarding.ExploreHeartline
+import com.heartline.phone.ui.onboarding.Illustration
+import com.heartline.phone.ui.onboarding.Scene
+import com.heartline.phone.ui.settings.ChoiceDialog
+import com.heartline.phone.ui.settings.SwitchRow
+import com.heartline.phone.ui.theme.AppTheme
+import com.heartline.phone.ui.theme.HeartlineTheme
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.koin.androidx.compose.koinViewModel
+import java.text.DateFormat
+import java.util.Date
+
+class EmergencyActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        setContent {
+            AppTheme {
+                val vm: EmergencyViewModel = koinViewModel()
+                EmergencyScreen(
+                    vm = vm,
+                    initialHistory = intent.getBooleanExtra("history", false),
+                    finish = ::finish,
+                )
+            }
+        }
+    }
+}
+
+internal enum class EmergencyPage {
+    HUB,
+    CONTACTS,
+    CONTACT,
+    AUTOMATIC,
+    CONTENTS,
+    DELIVERY,
+    PRACTICE,
+    ACTIVITY,
+    EXPLORE,
+}
+
+internal fun Trigger.labelRes(): Int = when (this) {
+    Trigger.HIGH -> R.string.emergency_trigger_high
+    Trigger.LOW -> R.string.emergency_trigger_low
+    Trigger.OXYGEN -> R.string.emergency_trigger_oxygen
+    Trigger.PRESSURE -> R.string.emergency_trigger_pressure
+    Trigger.SOS -> R.string.emergency_trigger_sos
+    Trigger.SAFE -> R.string.emergency_trigger_safe
+    Trigger.TEST -> R.string.emergency_trigger_test
+}
+
+internal fun EmergencyReadiness.labelRes(): Int = when (this) {
+    EmergencyReadiness.NOT_SET_UP -> R.string.emergency_status_not_set_up
+    EmergencyReadiness.OFF -> R.string.emergency_status_off
+    EmergencyReadiness.FINISH_SETUP -> R.string.emergency_status_finish_setup
+    EmergencyReadiness.ACTION_REQUIRED -> R.string.emergency_status_action_required
+    EmergencyReadiness.MANUAL_SOS -> R.string.emergency_status_manual_sos
+    EmergencyReadiness.CONFIRM_EACH -> R.string.emergency_status_confirm_each
+    EmergencyReadiness.AUTOMATIC_READY -> R.string.emergency_status_automatic_ready
+}
+
+internal fun emergencyPhaseRes(phase: String): Int = when (phase) {
+    EmergencyPhase.COUNTDOWN -> R.string.emergency_phase_countdown
+    EmergencyPhase.MANUAL_ONLY -> R.string.emergency_phase_manual_only
+    EmergencyPhase.SUBMITTING -> R.string.emergency_phase_submitting
+    EmergencyPhase.SUBMITTED -> R.string.emergency_phase_submitted
+    EmergencyPhase.CHECK_DELIVERY -> R.string.emergency_phase_check_delivery
+    EmergencyPhase.CANCELLED -> R.string.emergency_phase_cancelled
+    EmergencyPhase.EXPIRED -> R.string.emergency_phase_expired
+    EmergencyPhase.UNAVAILABLE -> R.string.emergency_phase_unavailable
+    EmergencyPhase.REPLACED_BY_SOS -> R.string.emergency_phase_replaced_by_sos
+    EmergencyPhase.TOO_LATE -> R.string.emergency_phase_too_late
+    EmergencyPhase.PRACTICE_COMPLETE -> R.string.emergency_phase_practice_complete
+    EmergencyPhase.REVIEW_CONTACTS -> R.string.emergency_phase_review_contacts
+    EmergencyPhase.FINISH_SETUP -> R.string.emergency_phase_finish_setup
+    EmergencyPhase.NO_ACTIVE_CONTACTS -> R.string.emergency_phase_no_active
+    EmergencyPhase.ALREADY_REQUESTED -> R.string.emergency_phase_already_requested
+    EmergencyPhase.CONFIRM_ON_PHONE -> R.string.emergency_phase_confirm_on_phone
+    else -> R.string.emergency_phase_unavailable
+}
+
+private fun originLabelRes(origin: String): Int = when (origin) {
+    EmergencyOrigin.PHONE -> R.string.emergency_origin_phone
+    EmergencyOrigin.WATCH -> R.string.emergency_origin_watch
+    else -> R.string.emergency_origin_health_alert
+}
+
+private fun deliveryLabelRes(state: String): Int = when (state) {
+    DeliveryState.DELIVERED -> R.string.emergency_delivery_delivered
+    DeliveryState.SENT -> R.string.emergency_delivery_sent
+    DeliveryState.FAILED -> R.string.emergency_delivery_failed
+    else -> R.string.emergency_delivery_unknown
+}
+
+private fun smsLangLabelRes(code: String): Int = when (code) {
+    SMS_LANG_EN -> R.string.emergency_sms_lang_en
+    SMS_LANG_ZH_CN -> R.string.emergency_sms_lang_zh_cn
+    else -> R.string.emergency_sms_lang_auto
+}
+
+@Composable
+private fun Panel(body: @Composable ColumnScope.() -> Unit) {
+    val c = HeartlineTheme.colors
+    Surface(
+        Modifier.fillMaxWidth(),
+        RoundedCornerShape(24.dp),
+        color = c.surface,
+        contentColor = c.onBackground,
+        shadowElevation = if (c.isDark) 0.dp else 3.dp,
+    ) {
+        Column(
+            Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            content = body,
+        )
+    }
+}
+
+@Composable
+private fun Option(label: String, on: Boolean, change: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable { change(!on) }.heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f))
+        Checkbox(on, { change(it) })
+    }
+}
+
+@Composable
+private fun Heading(label: String) = Text(label, style = MaterialTheme.typography.titleMedium)
+
+@Composable
+private fun Entry(title: String, value: String, update: (String) -> Unit) {
+    OutlinedTextField(
+        value,
+        { update(it.take(160)) },
+        Modifier.fillMaxWidth(),
+        label = { Text(title) },
+        singleLine = true,
+        shape = RoundedCornerShape(16.dp),
+    )
+}
+
+@Composable
+private fun FieldsEditor(f: Fields, smsLanguage: String, change: (Fields) -> Unit) {
+    val context = LocalContext.current
+    val grant = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+    fun location(next: Fields) {
+        if (next.needsLocation && !context.allowed(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            grant.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                ),
+            )
+        }
+        change(next)
+    }
+    Panel {
+        Heading(stringResource(R.string.emergency_contents_title))
+        Text(stringResource(R.string.emergency_contents_privacy))
+        Option(stringResource(R.string.emergency_detail_name), f.name) { change(f.copy(name = it)) }
+        Option(stringResource(R.string.emergency_detail_age), f.age) { change(f.copy(age = it)) }
+        Option(stringResource(R.string.emergency_detail_time), f.time) { change(f.copy(time = it)) }
+        Option(stringResource(R.string.emergency_detail_type), f.type) { change(f.copy(type = it)) }
+        Option(stringResource(R.string.emergency_detail_value), f.value) { change(f.copy(value = it)) }
+        Option(stringResource(R.string.emergency_detail_assessment), f.assessment) { change(f.copy(assessment = it)) }
+        Text(stringResource(R.string.emergency_location_note))
+        Option(stringResource(R.string.emergency_detail_coordinates), f.location) { location(f.copy(location = it)) }
+        Option(stringResource(R.string.emergency_detail_map_link), f.link) { location(f.copy(link = it)) }
+        Entry(stringResource(R.string.emergency_detail_note), f.note) { change(f.copy(note = it)) }
+    }
+    Panel {
+        Heading(stringResource(R.string.emergency_sample_title))
+        val sampleName = stringResource(R.string.emergency_sample_name)
+        val sampleValue = stringResource(R.string.emergency_sample_value)
+        val sample = remember(f, smsLanguage, sampleName, sampleValue, context.resources.configuration) {
+            formatEmergencyMessage(
+                copy = context.resolveSmsCopy(smsLanguage),
+                contact = Contact(smsLanguage = smsLanguage),
+                defaults = f,
+                signals = listOf(Signal(Trigger.HIGH, sampleValue)),
+                at = System.currentTimeMillis(),
+                name = sampleName,
+                age = 32,
+                point = Point("0.0,0.0", System.currentTimeMillis(), 50),
+            )
+        }
+        Text(sample)
+        Text(stringResource(R.string.emergency_sample_parts, SmsMessage.calculateLength(sample, false)[0]))
+    }
+}
+
+@Composable
+private fun EditContact(person: Contact, p: Protection, done: (Protection) -> Unit) {
+    val ctx = LocalContext.current
+    var a by remember { mutableStateOf(person) }
+    var consent by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var pickLang by remember { mutableStateOf(false) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        result.data?.data?.let { uri ->
+            runCatching {
+                ctx.contentResolver
+                    .query(uri, arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER), null, null, null)
+                    ?.use {
+                        if (it.moveToFirst()) {
+                            a = a.copy(
+                                name = it.getString(0).orEmpty(),
+                                number = it.getString(1).orEmpty(),
+                            )
+                        }
+                    }
+            }
+        }
+    }
+    val number = PhoneNumberUtils.normalizeNumber(a.number)
+    val rawValid = a.number.trim().matches(Regex("[+][0-9 ()-]+"))
+    val valid = rawValid &&
+        number.matches(Regex("[+][1-9][0-9]{7,14}")) &&
+        !number.startsWith("+1900") &&
+        !number.startsWith("+449") &&
+        !number.startsWith("+979") &&
+        p.contacts.none { it.id != a.id && it.number == number }
+    Panel {
+        TonalPillButton(
+            stringResource(R.string.emergency_pick_contact),
+            { runCatching { pick.launch(Intent(Intent.ACTION_PICK, Phone.CONTENT_URI)) } },
+        )
+        Entry(stringResource(R.string.emergency_field_name), a.name) { a = a.copy(name = it) }
+        Entry(stringResource(R.string.emergency_field_number), a.number) {
+            a = a.copy(
+                number = it.map { ch -> ch.digitToIntOrNull()?.digitToChar() ?: ch }.joinToString(""),
+            )
+        }
+        if (!valid && a.number.isNotBlank()) {
+            Text(stringResource(R.string.emergency_field_number_error))
+        }
+        Entry(stringResource(R.string.emergency_field_relation), a.relation) { a = a.copy(relation = it) }
+        Option(stringResource(R.string.emergency_field_active), a.active) { a = a.copy(active = it) }
+        CardRow(
+            title = stringResource(R.string.emergency_field_sms_language),
+            subtitle = stringResource(smsLangLabelRes(a.smsLanguage)),
+            onClick = { pickLang = true },
+        )
+        Option(stringResource(R.string.emergency_field_use_shared), a.fields == null) {
+            a = a.copy(fields = if (it) null else p.defaults)
+        }
+    }
+    if (pickLang) {
+        val options = listOf(SMS_LANG_AUTO, SMS_LANG_EN, SMS_LANG_ZH_CN).map { code ->
+            stringResource(smsLangLabelRes(code)) to code
+        }
+        ChoiceDialog(
+            title = stringResource(R.string.emergency_field_sms_language),
+            options = options,
+            selected = a.smsLanguage,
+            onDismiss = { pickLang = false },
+            onSelect = { a = a.copy(smsLanguage = it) },
+        )
+    }
+    a.fields?.let { FieldsEditor(it, a.smsLanguage) { x -> a = a.copy(fields = x) } }
+    Option(stringResource(R.string.emergency_field_consent), consent) { consent = it }
+    val others = p.contacts.filterNot { it.id == person.id }
+    PillButton(
+        stringResource(R.string.emergency_save_contact),
+        { done(p.copy(contacts = others + a.copy(number = number, name = a.name.trim()))) },
+        enabled = valid && consent && a.name.isNotBlank(),
+    )
+    if (person in p.contacts) {
+        TonalPillButton(
+            stringResource(if (deleting) R.string.emergency_confirm_remove else R.string.emergency_remove_contact),
+            { if (deleting) done(p.copy(contacts = others)) else deleting = true },
+        )
+    }
+}
+
+@Composable
+internal fun Countdown(
+    title: String,
+    due: Long,
+    simulation: Boolean,
+    cancel: () -> Unit,
+    send: () -> Unit,
+) {
+    val color = HeartlineTheme.colors.statusAlert
+    var remaining by remember(due) { mutableLongStateOf(due - SystemClock.elapsedRealtime()) }
+    LaunchedEffect(due) {
+        while (remaining > 0) {
+            delay(200)
+            remaining = due - SystemClock.elapsedRealtime()
+        }
+        if (simulation) cancel()
+    }
+    Panel {
+        Heading(if (simulation) stringResource(R.string.emergency_simulation_heading) else title)
+        Box(
+            Modifier.size(164.dp).align(Alignment.CenterHorizontally),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(Modifier.fillMaxSize().padding(8.dp)) {
+                drawCircle(color.copy(alpha = 0.1f))
+                drawArc(
+                    color,
+                    -90f,
+                    360f * (remaining / 60_000f).coerceIn(0f, 1f),
+                    false,
+                    style = Stroke(6.dp.toPx(), cap = StrokeCap.Round),
+                )
+            }
+            Text(
+                stringResource(R.string.emergency_countdown_seconds, (remaining + 999).coerceAtLeast(0) / 1000),
+                style = MaterialTheme.typography.displaySmall,
+            )
+        }
+        Text(
+            stringResource(if (simulation) R.string.emergency_simulation_body else R.string.emergency_countdown_body),
+        )
+        PillButton(stringResource(R.string.emergency_action_safe), cancel)
+        if (!simulation) TonalPillButton(stringResource(R.string.emergency_action_send_now), send)
+    }
+}
+
+@Composable
+internal fun ActivityLog(
+    events: List<EmergencyEpisode>,
+    receipts: List<EmergencyReceipt>,
+    p: Protection,
+    select: (EmergencyEpisode) -> Unit,
+) {
+    val ctx = LocalContext.current
+    if (events.isEmpty()) Text(stringResource(R.string.emergency_activity_empty))
+    val removedLabel = stringResource(R.string.emergency_contact_removed)
+    for (e in events) {
+        Panel {
+            Heading(e.signals.joinToString { ctx.getString(it.kind.labelRes()) + if (it.value.isNotBlank()) " ${it.value}" else "" })
+            Text(DateFormat.getDateTimeInstance().format(Date(e.at)))
+            Text(
+                stringResource(
+                    R.string.emergency_activity_meta,
+                    stringResource(originLabelRes(e.origin)),
+                    stringResource(emergencyPhaseRes(e.phase)),
+                ),
+            )
+            receipts
+                .filter { it.event == e.id }
+                .groupBy { it.person }
+                .forEach { (id, parts) ->
+                    val person = p.contacts.find { it.id == id }?.name ?: removedLabel
+                    val state = stringResource(deliveryLabelRes(combinedStatus(parts)))
+                    Text(stringResource(R.string.emergency_receipt_row, person, state))
+                }
+            if (
+                e.phase == EmergencyPhase.MANUAL_ONLY &&
+                e.revision == p.revision &&
+                e.signals.firstOrNull()?.kind !in listOf(Trigger.SAFE, Trigger.TEST)
+            ) {
+                TonalPillButton(stringResource(R.string.emergency_action_prepare_individual), { select(e) })
+            }
+        }
+    }
+}
+
+@Composable
+internal fun EmergencyMenu(
+    p: Protection,
+    stateLabel: String,
+    actionRequired: Boolean,
+    shortcut: Boolean,
+    toggleShortcut: (Boolean) -> Unit,
+    onToggleEnabled: () -> Unit,
+    open: (EmergencyPage) -> Unit,
+) {
+    val c = HeartlineTheme.colors
+
+    @Composable
+    fun destination(
+        page: EmergencyPage,
+        labelRes: Int,
+        icon: ImageVector,
+        note: String? = null,
+        divider: Boolean = true,
+    ) {
+        CardRow(
+            stringResource(labelRes),
+            subtitle = note,
+            leading = { IconBadge(icon, c.primary) },
+            trailing = { Text("›", style = MaterialTheme.typography.titleLarge) },
+            showDivider = divider,
+            onClick = { open(page) },
+        )
+    }
+    Panel {
+        Illustration(Scene.SHIELD, 92)
+        Text(stateLabel, style = MaterialTheme.typography.titleLarge, color = if (actionRequired) c.statusWarn else c.onBackground)
+        Text(
+            stringResource(R.string.emergency_disclaimer),
+            style = MaterialTheme.typography.bodySmall,
+            color = c.onSurfaceVariant,
+        )
+        if (p.active.isNotEmpty()) {
+            SwitchRow(stringResource(R.string.emergency_enable_requests), p.enabled, { onToggleEnabled() })
+        }
+    }
+    RoundedCard(contentPadding = 0.dp) {
+        destination(
+            EmergencyPage.CONTACTS,
+            R.string.emergency_page_contacts,
+            Icons.Rounded.Group,
+            stringResource(R.string.emergency_contacts_count, p.active.size, p.contacts.size),
+        )
+        destination(
+            EmergencyPage.AUTOMATIC,
+            R.string.emergency_page_automatic,
+            Icons.Rounded.NotificationsActive,
+            stringResource(R.string.emergency_triggers_count, p.triggers.size),
+        )
+        destination(
+            EmergencyPage.CONTENTS,
+            R.string.emergency_page_contents,
+            Icons.AutoMirrored.Rounded.Message,
+        )
+        destination(
+            EmergencyPage.DELIVERY,
+            R.string.emergency_page_delivery,
+            Icons.Rounded.Security,
+            divider = false,
+        )
+    }
+    RoundedCard(contentPadding = 0.dp) {
+        destination(EmergencyPage.PRACTICE, R.string.emergency_page_practice, Icons.Rounded.School)
+        destination(EmergencyPage.ACTIVITY, R.string.emergency_page_activity, Icons.Rounded.History)
+        SwitchRow(stringResource(R.string.emergency_shortcut_home), shortcut, toggleShortcut)
+    }
+}
+
+@Composable
+private fun EmergencyScreen(vm: EmergencyViewModel, initialHistory: Boolean, finish: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val c = HeartlineTheme.colors
+    var config by remember { mutableStateOf<Protection?>(null) }
+    var status by remember { mutableStateOf("") }
+    var page by remember { mutableStateOf(if (initialHistory) EmergencyPage.ACTIVITY else EmergencyPage.HUB) }
+    var editor by remember { mutableStateOf(Contact()) }
+    var defaults by remember { mutableStateOf(Fields()) }
+    var simulation by remember { mutableLongStateOf(0L) }
+    var confirmingId by remember { mutableStateOf<String?>(null) }
+    val practice by vm.practice.collectAsState()
+    val practiceDoneMsg = stringResource(R.string.emergency_practice_complete_status)
+    LaunchedEffect(practice) {
+        if (practice == null && simulation > 0L) {
+            simulation = 0L
+            status = practiceDoneMsg
+        }
+    }
+    var confirm by remember { mutableStateOf<Trigger?>(null) }
+    var manual by remember { mutableStateOf<EmergencyEpisode?>(null) }
+    val shortcut by vm.shortcut.collectAsStateWithLifecycle()
+    var readiness by remember { mutableStateOf<EmergencyReadiness?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var revision by remember { mutableIntStateOf(0) }
+    val events by remember(vm) { vm.history }.collectAsState(emptyList())
+    val receipts by remember(vm) { vm.receipts }.collectAsState(emptyList())
+    val pending = events.find { it.phase == EmergencyPhase.COUNTDOWN }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { revision++ }
+    LifecycleResumeEffect(Unit) {
+        revision++
+        onPauseOrDispose {}
+    }
+    val unlockError = stringResource(R.string.emergency_error_unlock)
+    val saveError = stringResource(R.string.emergency_error_save)
+    val submitError = stringResource(R.string.emergency_error_submit)
+    val openSettingsHint = stringResource(R.string.emergency_open_settings_hint)
+    val noSmsAppMsg = stringResource(R.string.emergency_no_sms_app)
+    LaunchedEffect(revision) {
+        runCatching { vm.loadConfig() }
+            .onSuccess {
+                config = it
+                defaults = it.defaults
+                readiness = runCatching { vm.computeReadiness(it) }.getOrNull()
+            }
+            .onFailure { status = unlockError }
+    }
+    fun save(next: Protection) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            runCatching { vm.save(next) }
+                .onSuccess {
+                    config = it
+                    defaults = it.defaults
+                    readiness = runCatching { vm.computeReadiness(it) }.getOrNull()
+                    page = when (page) {
+                        EmergencyPage.CONTACT -> EmergencyPage.CONTACTS
+                        EmergencyPage.CONTENTS -> EmergencyPage.HUB
+                        else -> page
+                    }
+                    status = ""
+                }
+                .onFailure { status = saveError }
+            busy = false
+        }
+    }
+    fun back() {
+        when {
+            simulation > 0L -> vm.finishPractice()
+            manual != null -> manual = null
+            page == EmergencyPage.CONTACT -> page = EmergencyPage.CONTACTS
+            page != EmergencyPage.HUB -> page = EmergencyPage.HUB
+            else -> finish()
+        }
+    }
+    BackHandler { back() }
+    if (page == EmergencyPage.EXPLORE && pending == null) {
+        ExploreHeartline { page = EmergencyPage.HUB }
+        return
+    }
+    val pageTitle = stringResource(
+        when (page) {
+            EmergencyPage.HUB -> R.string.emergency_title
+            EmergencyPage.CONTACTS -> R.string.emergency_page_contacts
+            EmergencyPage.CONTACT -> R.string.emergency_page_contact
+            EmergencyPage.AUTOMATIC -> R.string.emergency_page_automatic
+            EmergencyPage.CONTENTS -> R.string.emergency_page_contents
+            EmergencyPage.DELIVERY -> R.string.emergency_page_delivery
+            EmergencyPage.PRACTICE -> R.string.emergency_page_practice
+            EmergencyPage.ACTIVITY -> R.string.emergency_page_activity
+            EmergencyPage.EXPLORE -> R.string.emergency_page_explore
+        },
+    )
+    Surface(Modifier.fillMaxSize(), color = c.background, contentColor = c.onBackground) {
+        Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(::back) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.action_back))
+                }
+                Heading(pageTitle)
+            }
+            key(page, pending?.id, manual, simulation) {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (status.isNotBlank()) Text(status, color = c.onSurfaceVariant)
+                    val p = config ?: return@Column
+                    val direct = ctx.direct(p)
+                    val auto = ctx.automatic(p)
+                    val needsLocation = p.active.any { (it.fields ?: p.defaults).needsLocation }
+                    val last = events.firstOrNull {
+                        it.phase in listOf(EmergencyPhase.SUBMITTED, EmergencyPhase.CHECK_DELIVERY) &&
+                            it.signals.firstOrNull()?.kind !in listOf(Trigger.SAFE, Trigger.TEST)
+                    }
+                    when {
+                        pending != null -> {
+                            Countdown(
+                                pending.signals.joinToString { ctx.getString(it.kind.labelRes()) + if (it.value.isNotBlank()) " ${it.value}" else "" },
+                                pending.due,
+                                simulation = false,
+                                cancel = { scope.launch { vm.cancel(pending.id) } },
+                                send = {
+                                    confirmingId = pending.id
+                                    confirm = Trigger.SOS
+                                },
+                            )
+                        }
+                        simulation > 0L -> {
+                            Countdown(
+                                "",
+                                simulation,
+                                simulation = true,
+                                cancel = { vm.finishPractice() },
+                                send = {},
+                            )
+                        }
+                        manual != null -> {
+                            val ep = manual!!
+                            Panel {
+                                Heading(stringResource(R.string.emergency_manual_draft_title))
+                                Text(stringResource(R.string.emergency_manual_draft_body))
+                                for (person in p.active) {
+                                    TonalPillButton(
+                                        stringResource(R.string.emergency_open_sms_app, person.name),
+                                        onClick = {
+                                            scope.launch {
+                                                val point = if (needsLocation) ctx.position() else null
+                                                val body = vm.previewText(ep, p, person, point)
+                                                val smsIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(person.number)}"))
+                                                    .putExtra("sms_body", body)
+                                                runCatching { ctx.startActivity(smsIntent) }
+                                                    .onFailure { status = noSmsAppMsg }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        page == EmergencyPage.HUB -> {
+                            val stateText = stringResource(
+                                readiness?.labelRes() ?: R.string.emergency_status_checking,
+                            )
+                            EmergencyMenu(
+                                p = p,
+                                stateLabel = stateText,
+                                actionRequired = readiness == EmergencyReadiness.ACTION_REQUIRED,
+                                shortcut = shortcut,
+                                toggleShortcut = vm::setShortcut,
+                                onToggleEnabled = { save(p.copy(enabled = !p.enabled)) },
+                                open = { target ->
+                                    defaults = p.defaults
+                                    page = target
+                                },
+                            )
+                            if (p.ready) {
+                                RequestButton { confirm = Trigger.SOS }
+                                if (last != null) {
+                                    TonalPillButton(
+                                        stringResource(R.string.emergency_action_send_safe),
+                                        onClick = { confirm = Trigger.SAFE },
+                                    )
+                                }
+                            }
+                            if (events.firstOrNull()?.phase == EmergencyPhase.MANUAL_ONLY && events.firstOrNull()?.revision == p.revision) {
+                                TonalPillButton(
+                                    stringResource(R.string.emergency_action_prepare_messages),
+                                    onClick = { manual = events.first() },
+                                )
+                            }
+                        }
+                        page == EmergencyPage.CONTACTS -> {
+                            Panel {
+                                Text(stringResource(R.string.emergency_contacts_intro))
+                                p.contacts.forEach { a ->
+                                    CardRow(
+                                        title = a.name,
+                                        subtitle = if (a.relation.isNotBlank()) {
+                                            stringResource(R.string.emergency_contact_masked, a.relation, a.number.takeLast(4))
+                                        } else {
+                                            "••• ${a.number.takeLast(4)}"
+                                        },
+                                        trailing = {
+                                            Text(
+                                                stringResource(
+                                                    if (a.active) R.string.emergency_contact_active_chevron else R.string.emergency_contact_off_chevron,
+                                                ),
+                                            )
+                                        },
+                                        onClick = {
+                                            editor = a
+                                            page = EmergencyPage.CONTACT
+                                        },
+                                    )
+                                }
+                                if (p.contacts.size < 3) {
+                                    TonalPillButton(
+                                        stringResource(R.string.emergency_add_contact),
+                                        onClick = {
+                                            editor = Contact()
+                                            page = EmergencyPage.CONTACT
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        page == EmergencyPage.CONTACT -> EditContact(editor, p, ::save)
+                        page == EmergencyPage.CONTENTS -> {
+                            FieldsEditor(defaults, SMS_LANG_AUTO) { defaults = it }
+                            PillButton(
+                                stringResource(R.string.emergency_save_shared),
+                                onClick = { save(p.copy(defaults = defaults)) },
+                            )
+                        }
+                        page == EmergencyPage.AUTOMATIC -> {
+                            Panel {
+                                Heading(stringResource(if (auto) R.string.emergency_auto_title else R.string.emergency_auto_reminders_title))
+                                Text(stringResource(if (auto) R.string.emergency_auto_body else R.string.emergency_manual_body))
+                                Trigger.entries.take(4).forEach { t ->
+                                    Option(stringResource(t.labelRes()), t in p.triggers) { checked ->
+                                        save(p.copy(triggers = if (checked) p.triggers + t else p.triggers - t))
+                                    }
+                                }
+                            }
+                        }
+                        page == EmergencyPage.DELIVERY -> {
+                            fun openSettings(action: String) {
+                                runCatching {
+                                    ctx.startActivity(Intent(action, Uri.parse("package:${ctx.packageName}")))
+                                }.onFailure { status = openSettingsHint }
+                            }
+                            Panel {
+                                Heading(stringResource(R.string.emergency_delivery_title))
+                                Text(
+                                    stringResource(
+                                        R.string.emergency_delivery_notifications,
+                                        stringResource(if (ctx.alertable()) R.string.emergency_state_allowed else R.string.emergency_status_action_required),
+                                    ),
+                                )
+                                if (BuildConfig.DIRECT_SMS) {
+                                    Text(
+                                        stringResource(
+                                            R.string.emergency_delivery_countdown,
+                                            stringResource(if (ctx.exact() && ctx.boot() >= 0) R.string.emergency_state_available else R.string.emergency_status_action_required),
+                                        ),
+                                    )
+                                }
+                                Text(
+                                    stringResource(
+                                        R.string.emergency_delivery_sms,
+                                        stringResource(if (direct) R.string.emergency_state_direct else R.string.emergency_state_confirm_each),
+                                    ),
+                                )
+                                if (!ctx.alertable()) {
+                                    TonalPillButton(
+                                        stringResource(R.string.emergency_allow_notifications),
+                                        onClick = {
+                                            if (Build.VERSION.SDK_INT >= 33 && !ctx.allowed(Manifest.permission.POST_NOTIFICATIONS)) {
+                                                permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            } else {
+                                                openSettings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                                            }
+                                        },
+                                    )
+                                }
+                                if (BuildConfig.DIRECT_SMS) {
+                                    Text(stringResource(R.string.emergency_direct_sim_hint))
+                                    if (!ctx.allowed(Manifest.permission.SEND_SMS)) {
+                                        TonalPillButton(
+                                            stringResource(R.string.emergency_allow_sms),
+                                            onClick = { permission.launch(Manifest.permission.SEND_SMS) },
+                                        )
+                                    } else if (defaultSim() < 0) {
+                                        Text(stringResource(R.string.emergency_choose_default_sim))
+                                    } else {
+                                        Option(stringResource(R.string.emergency_send_direct_sim, defaultSim()), direct) {
+                                            save(p.copy(direct = it, sim = defaultSim()))
+                                        }
+                                    }
+                                    if (!ctx.exact() && Build.VERSION.SDK_INT >= 31) {
+                                        Text(stringResource(R.string.emergency_exact_alarm_hint))
+                                        TonalPillButton(
+                                            stringResource(R.string.emergency_allow_alarms),
+                                            onClick = { openSettings(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM) },
+                                        )
+                                    }
+                                    if (needsLocation) {
+                                        Text(stringResource(R.string.emergency_bg_location_hint))
+                                        if (Build.VERSION.SDK_INT >= 29 && !ctx.allowed(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
+                                            TonalPillButton(
+                                                stringResource(R.string.emergency_review_bg_location),
+                                                onClick = { openSettings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS) },
+                                            )
+                                        } else {
+                                            Option(stringResource(R.string.emergency_bg_location_toggle), p.backgroundLocation) {
+                                                save(p.copy(backgroundLocation = it))
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Text(stringResource(R.string.emergency_play_edition_hint))
+                                }
+                                if (needsLocation && !ctx.allowed(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+                                    Text(stringResource(R.string.emergency_location_unavailable))
+                                }
+                                TonalPillButton(
+                                    stringResource(R.string.emergency_review_permissions),
+                                    onClick = { openSettings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS) },
+                                )
+                            }
+                        }
+                        page == EmergencyPage.PRACTICE -> {
+                            Panel {
+                                Text(stringResource(R.string.emergency_practice_intro))
+                                TonalPillButton(
+                                    stringResource(R.string.emergency_try_simulation),
+                                    onClick = {
+                                        vm.rehearse()
+                                        simulation = SystemClock.elapsedRealtime() + 60_000L
+                                    },
+                                )
+                                if (p.ready) {
+                                    TonalPillButton(
+                                        stringResource(R.string.emergency_send_test),
+                                        onClick = { confirm = Trigger.TEST },
+                                    )
+                                }
+                                TonalPillButton(
+                                    stringResource(R.string.emergency_explore_heartline),
+                                    onClick = { page = EmergencyPage.EXPLORE },
+                                )
+                            }
+                        }
+                        page == EmergencyPage.ACTIVITY -> {
+                            ActivityLog(events, receipts, p) { manual = it }
+                        }
+                        page == EmergencyPage.EXPLORE -> Unit
+                    }
+                    Spacer(Modifier.height(20.dp))
+                }
+            }
+        }
+    }
+    LaunchedEffect(pending?.id) {
+        confirm = null
+        confirmingId = null
+    }
+    confirm?.let { t ->
+        val requestId = confirmingId
+        val p = config ?: return@let
+        val ids = if (t == Trigger.SAFE) {
+            val lastEmergency = events.firstOrNull {
+                it.phase in listOf(EmergencyPhase.SUBMITTED, EmergencyPhase.CHECK_DELIVERY) &&
+                    it.signals.firstOrNull()?.kind !in listOf(Trigger.SAFE, Trigger.TEST)
+            }
+            receipts
+                .filter { it.event == lastEmergency?.id }
+                .groupBy { it.person }
+                .filterValues { combinedStatus(it) in listOf(DeliveryState.SENT, DeliveryState.DELIVERED) }
+                .keys
+        } else {
+            p.active.map { it.id }.toSet()
+        }
+        val names = p.active.filter { it.id in ids }.joinToString { it.name }
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text(stringResource(t.labelRes())) },
+            text = { Text(stringResource(R.string.emergency_confirm_real_sms, names)) },
+            dismissButton = {
+                TextButton({ confirm = null }) { Text(stringResource(R.string.emergency_action_cancel)) }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirm = null
+                        busy = true
+                        scope.launch {
+                            try {
+                                if (requestId != null) {
+                                    vm.expire(requestId, early = true)
+                                } else {
+                                    val point = if (t == Trigger.SOS && p.active.any { (it.fields ?: p.defaults).needsLocation }) {
+                                        ctx.position()
+                                    } else {
+                                        null
+                                    }
+                                    val resultCode = vm.manual(p, t, ids, point)
+                                    status = ctx.getString(emergencyPhaseRes(resultCode))
+                                }
+                            } catch (_: Exception) {
+                                status = submitError
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
+                    enabled = !busy,
+                ) {
+                    Text(stringResource(if (ctx.direct(p)) R.string.emergency_action_send_direct else R.string.emergency_action_send_draft))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+internal fun EmergencyHistory(from: Long, until: Long) {
+    val ctx = LocalContext.current
+    val vm: EmergencyViewModel = koinViewModel()
+    val events by remember(vm) { vm.history }.collectAsState(emptyList())
+    val receipts by remember(vm) { vm.receipts }.collectAsState(emptyList())
+    val p by vm.config.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.refresh() }
+    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        ActivityLog(events.filter { it.at in from until until }, receipts, p ?: Protection()) {
+            ctx.startActivity(EmergencyIntents.openHelp(ctx, history = true))
+        }
+    }
+}
+
+@Composable
+internal fun ContactReminder() {
+    val context = LocalContext.current
+    val vm: EmergencyViewModel = koinViewModel()
+    val prefs = remember { context.getSharedPreferences("introduction", 0) }
+    var seen by remember { mutableStateOf(prefs.getBoolean("seen", false)) }
+    val readiness by vm.readiness.collectAsStateWithLifecycle()
+    val issue = readiness == EmergencyReadiness.ACTION_REQUIRED
+    LifecycleResumeEffect(Unit) {
+        vm.refresh()
+        onPauseOrDispose {}
+    }
+    fun dismiss() {
+        prefs.edit().putBoolean("seen", true).apply()
+        seen = true
+    }
+    if (issue || !seen) {
+        Box(Modifier.padding(horizontal = 20.dp)) {
+            Panel {
+                Heading(stringResource(if (issue) R.string.emergency_reminder_issue_title else R.string.emergency_reminder_setup_title))
+                Text(stringResource(if (issue) R.string.emergency_reminder_issue_body else R.string.emergency_reminder_setup_body))
+                TonalPillButton(
+                    stringResource(if (issue) R.string.emergency_reminder_issue_action else R.string.emergency_reminder_setup_action),
+                    onClick = {
+                        dismiss()
+                        context.startActivity(EmergencyIntents.openHelp(context))
+                    },
+                )
+                if (!issue) {
+                    TextButton(::dismiss) { Text(stringResource(R.string.action_maybe_later)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RequestButton(confirm: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val held by source.collectIsPressedAsState()
+    val progress = remember { Animatable(0f) }
+    var completed by remember { mutableStateOf(false) }
+    LaunchedEffect(held) {
+        if (held) {
+            completed = false
+            progress.animateTo(1f, tween(3_000, easing = LinearEasing))
+            completed = true
+            confirm()
+        } else {
+            progress.snapTo(0f)
+        }
+    }
+    Button(
+        onClick = { if (!completed) confirm() },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        interactionSource = source,
+        colors = ButtonDefaults.buttonColors(containerColor = HeartlineTheme.colors.statusAlert),
+    ) {
+        if (held) {
+            CircularProgressIndicator(
+                progress = { progress.value },
+                modifier = Modifier.size(22.dp),
+                color = LocalContentColor.current,
+            )
+        }
+        Text(stringResource(R.string.emergency_action_request_help))
+    }
+}

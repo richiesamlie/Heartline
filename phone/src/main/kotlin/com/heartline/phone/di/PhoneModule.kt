@@ -99,6 +99,23 @@ val phoneModule = module {
     single { SyncMessageQueue(get(APP_SCOPE)) { HLog.w("Heartline/Sync", "queued message failed", it) } }
     single { HeartlineDatabase.create(androidContext()) }
     single { ErasureQueue(androidContext()) }
+    single { get<HeartlineDatabase>().emergency() }
+    single { com.heartline.phone.data.EmergencyRepository(get()) }
+    single {
+        com.heartline.phone.emergency.EmergencyIntents.openHelpFactory = { ctx, history ->
+            Intent(ctx, com.heartline.phone.ui.emergency.EmergencyActivity::class.java)
+                .putExtra("history", history)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        com.heartline.phone.emergency.EmergencyCenter(
+            app = androidContext(),
+            repository = get(),
+            profiles = get(),
+            settings = get(),
+            transport = get(),
+            scope = get(APP_SCOPE),
+        )
+    }
     single {
         PrivacyManager(
             context = androidContext(),
@@ -112,6 +129,8 @@ val phoneModule = module {
             diagnostics = get(),
             updates = get(),
             sync = { get() },
+            onDeleteEmergencyReading = { id -> get<com.heartline.phone.emergency.EmergencyCenter>().removeReading(id) },
+            onEraseEmergency = { reset -> get<com.heartline.phone.emergency.EmergencyCenter>().erase(reset) },
         )
     }
     single { get<HeartlineDatabase>().records() }
@@ -144,7 +163,13 @@ val phoneModule = module {
     single { Updater(androidContext(), get(), get(), BuildConfig.VERSION_NAME, enabled = BuildConfig.UPDATER) }
     single { ProfileRepository(androidContext(), get()) }
     single { get<HeartlineDatabase>().heart() }
-    single { HeartRepository(get(), onRead = { get<com.heartline.phone.notify.AlertDispatcher>().dismiss(it) }) }
+    single {
+        HeartRepository(
+            get(),
+            onRead = { get<com.heartline.phone.notify.AlertDispatcher>().dismiss(it) },
+            onStored = { get<com.heartline.phone.emergency.EmergencyCenter>().observe(it) },
+        )
+    }
     single {
         com.heartline.phone.notify.AlertDispatcher(
             heart = get(),
@@ -328,7 +353,9 @@ val phoneModule = module {
                 updates.setWatchVersion(hello.appVersion)
                 features.set(hello.features)
                 // Settings changed on the watch while the phone was away may be newer than ours.
-                hello.settings?.let { settings.applyRemote(it) }
+                hello.settings?.let {
+                    if (settings.applyRemote(it)) Reminders.sync(androidContext(), settings.current())
+                }
                 sender.sendStatus(statusPublisher.current())
                 sender.sendSettings(settings.current())
                 bp.resendCalibration(orNull = true)
@@ -339,9 +366,11 @@ val phoneModule = module {
             onCaptureResult = bp::onCaptureResult,
             onSetupRequest = { notifier.setupRequest(it.target) },
             onSettings = { incoming ->
-                if (settings.applyRemote(incoming)) {
-                    HLog.i("Heartline/Settings", "changed on watch: ${incoming.describe()}")
-                    Reminders.sync(androidContext(), incoming)
+                if (settings.applyRemote(incoming, echo = true)) {
+                    val applied = settings.current()
+                    HLog.i("Heartline/Settings", "changed on watch: ${applied.describe()}")
+                    Reminders.sync(androidContext(), applied)
+                    if (applied != incoming) sender.sendSettings(applied)
                 }
             },
             // Raw blood-pressure session logs (every sensor), kept for the export.
@@ -384,6 +413,7 @@ val phoneModule = module {
             exporter = get(),
             quickTileMetricFlow = com.heartline.phone.qs.QuickTilePrefs.metric(ctx),
             onQuickTileMetric = { com.heartline.phone.qs.QuickTilePrefs.setMetric(ctx, it) },
+            watchFeatures = get(),
         ) { Reminders.sync(ctx, it) }
     }
     viewModel {
@@ -435,6 +465,7 @@ val phoneModule = module {
     viewModel { com.heartline.phone.ui.share.ShareViewModel(get(), get()) }
     viewModel { OnboardingViewModel(get()) }
     viewModel { com.heartline.phone.ui.onboarding.MonitoringSetupViewModel(get(), get()) { Reminders.sync(androidContext(), it) } }
+    viewModel { com.heartline.phone.ui.emergency.EmergencyViewModel(get()) }
     single { DataExporter(androidContext()) }
     single { com.heartline.phone.widget.WidgetDataSource(get(), get(), get(), { get() }, profiles = get(), settings = get()) }
     single { com.heartline.phone.widget.WidgetUpdater(androidContext(), get(), get(), get(), get(), get()) { HeartlineQsTile.refreshAll(androidContext()) } }

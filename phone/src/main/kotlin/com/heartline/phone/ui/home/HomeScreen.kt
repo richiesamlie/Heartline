@@ -25,6 +25,7 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import com.heartline.bubbles.icons.Bedtime
+import com.heartline.bubbles.icons.Shield
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -86,6 +87,7 @@ fun HomeScreen(
     onAlerts: () -> Unit = {},
     today: (@Composable () -> Unit)? = null,
     onInstallUpdate: () -> Unit = onUpdates,
+    emergency: (() -> Unit)? = null,
 ) {
     val latest = state.latestEcg
     // A live probe wins over the stored name, so the header never says "connected" above a "no watch" card.
@@ -99,6 +101,11 @@ fun HomeScreen(
         subtitle = connectedName?.let { stringResource(R.string.home_watch_connected, it.substringBeforeLast(" (")) },
         listState = listState,
         actions = {
+            if (emergency != null) {
+                IconButton(onClick = emergency) {
+                    Icon(Icons.Rounded.Shield, stringResource(R.string.emergency_title), tint = HeartlineTheme.colors.statusAlert)
+                }
+            }
             IconButton(onClick = onAlerts) {
                 BadgedBox(badge = { if (unread > 0) Badge { Text(unread.toString()) } }) {
                     Icon(Icons.Rounded.Notifications, stringResource(R.string.alerts_title), tint = HeartlineTheme.colors.primary)

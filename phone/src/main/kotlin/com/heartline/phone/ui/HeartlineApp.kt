@@ -88,6 +88,7 @@ import com.heartline.phone.ui.ecg.EcgHomeScreen
 import com.heartline.phone.ui.ecg.EcgListViewModel
 import com.heartline.phone.ui.ecg.EcgRecordUi
 import com.heartline.phone.ui.ecg.SymptomsSheetContent
+import com.heartline.phone.ui.emergency.labelRes
 import com.heartline.phone.ui.heart.AlertDetails
 import com.heartline.phone.ui.heart.AlertsViewModel
 import com.heartline.phone.ui.heart.HeartRateScreen
@@ -398,6 +399,8 @@ fun HeartlineApp(
                         val state by vm.state.collectAsStateWithLifecycle()
                         val linkVm: WatchLinkViewModel = koinViewModel()
                         val link by linkVm.link.collectAsStateWithLifecycle()
+                        val emergencyVm: com.heartline.phone.ui.emergency.EmergencyViewModel = koinViewModel()
+                        val emergencyShortcut by emergencyVm.shortcut.collectAsStateWithLifecycle()
                         LifecycleResumeEffect(Unit) {
                             linkVm.refresh()
                             onPauseOrDispose {}
@@ -415,12 +418,18 @@ fun HeartlineApp(
                             onOpenSleep = { navController.navigate(Routes.SLEEP) },
                             onOpenMetric = { navController.navigate(Routes.overview(it)) },
                             onAlerts = { navController.navigate(Routes.ALERTS) },
+                            emergency = if (emergencyShortcut) {
+                                { context.startActivity(com.heartline.phone.emergency.EmergencyIntents.openHelp(context)) }
+                            } else {
+                                null
+                            },
                             today = {
                                 com.heartline.phone.ui.history.TodayCard(
                                     onMeasure = measure,
                                     onRecord = showRecord,
                                     onSetup = { navController.navigate(Routes.SETTINGS) },
                                 )
+                                com.heartline.phone.ui.emergency.ContactReminder()
                                 NotificationOptIn { navController.navigate(Routes.NOTIFICATIONS) }
                             },
                         )
@@ -507,6 +516,8 @@ fun HeartlineApp(
                             val vm: SettingsViewModel = koinViewModel()
                             val ctx = LocalContext.current
                             val settingsMonitor by vm.monitor.collectAsStateWithLifecycle()
+                            val confirmed by vm.confirmedRevision.collectAsStateWithLifecycle()
+                            val features by vm.watchFeaturesAdvertised.collectAsStateWithLifecycle()
                             val hLimits by vm.heartLimits.collectAsStateWithLifecycle()
                             val vLimits by vm.vitalsLimits.collectAsStateWithLifecycle()
                             val sLimits by vm.stressLimits.collectAsStateWithLifecycle()
@@ -516,10 +527,46 @@ fun HeartlineApp(
                             val privacyState by vm.privacyState.collectAsStateWithLifecycle()
                             val linkVm: WatchLinkViewModel = koinViewModel()
                             val link by linkVm.link.collectAsStateWithLifecycle()
+                            val emergencyVm: com.heartline.phone.ui.emergency.EmergencyViewModel = koinViewModel()
+                            val readiness by emergencyVm.readiness.collectAsStateWithLifecycle()
+                            LaunchedEffect(vm) {
+                                vm.saveFailed.collect {
+                                    snackbar.showSnackbar(ctx.getString(R.string.setup_save_error))
+                                }
+                            }
                             LifecycleResumeEffect(Unit) {
                                 linkVm.refresh()
+                                emergencyVm.refresh()
                                 onPauseOrDispose {}
                             }
+                            val connected = link?.probe == PeerProbe.REACHABLE
+                            val synced = confirmed == settingsMonitor.updatedAtMs
+                            val needsPermission = connected && settingsMonitor.passiveHeartRate &&
+                                features?.contains(com.heartline.shared.sync.Features.MONITOR_PERMISSION_REQUIRED) == true
+                            var attempt by remember { mutableStateOf(0) }
+                            val openingRevision = remember { settingsMonitor.updatedAtMs }
+                            var sending by remember { mutableStateOf(false) }
+                            LaunchedEffect(connected, attempt, synced, settingsMonitor.updatedAtMs) {
+                                sending = connected && !synced
+                                if (sending) {
+                                    kotlinx.coroutines.withTimeoutOrNull(5_000) {
+                                        if (attempt > 0 || settingsMonitor.updatedAtMs == openingRevision) vm.retrySync()
+                                        delay(2_500)
+                                    }
+                                    sending = false
+                                }
+                            }
+                            val syncLabel = stringResource(
+                                when {
+                                    link == null -> R.string.settings_sync_phone_only
+                                    !connected -> R.string.settings_sync_waiting
+                                    needsPermission -> R.string.settings_sync_permission_needed
+                                    features?.contains(com.heartline.shared.sync.Features.MONITOR_ACK) == false -> R.string.settings_sync_ack_unavailable
+                                    synced -> R.string.settings_sync_synced
+                                    sending -> R.string.settings_sync_syncing
+                                    else -> R.string.settings_sync_retry
+                                },
+                            )
                             SettingsScreen(
                                 settingsMonitor,
                                 versionName = BuildConfig.VERSION_NAME,
@@ -531,6 +578,13 @@ fun HeartlineApp(
                                     com.heartline.phone.ui.settings.SettingsPage.NOTIFICATIONS
                                 } else {
                                     com.heartline.phone.ui.settings.SettingsPage.MAIN
+                                },
+                                emergencyStatus = stringResource(readiness.labelRes()),
+                                syncLabel = syncLabel,
+                                retrySync = when {
+                                    needsPermission -> ({ openOnWatch("") })
+                                    sending || synced || !connected -> null
+                                    else -> ({ attempt++ })
                                 },
                                 onExitPage = goBack.takeIf { page == Routes.NOTIFICATIONS },
                                 watchConnected = link?.let { it.probe == PeerProbe.REACHABLE },
@@ -579,7 +633,7 @@ fun HeartlineApp(
                         }
                     }
                     composable(Routes.MONITORING_SETUP) {
-                        MonitoringSetupRoute(onDone = goBack, onBack = goBack)
+                        MonitoringSetupRoute(onDone = goBack, onBack = goBack, editing = true)
                     }
                     composable(Routes.ECG) {
                         val vm: EcgListViewModel = koinViewModel()
