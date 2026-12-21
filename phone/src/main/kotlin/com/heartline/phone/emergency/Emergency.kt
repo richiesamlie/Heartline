@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Selin and Heartline contributors
+
+package com.heartline.phone.emergency
+
+import com.heartline.shared.hr.AlertKind
+import com.heartline.shared.hr.HealthAlert
+import com.heartline.shared.hr.VitalAlert
+import kotlinx.serialization.Serializable
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.UUID
+
+const val SMS_LANG_AUTO = "auto"
+const val SMS_LANG_EN = "en"
+const val SMS_LANG_ZH_CN = "zh-CN"
+
+/** Stable trigger identifiers stored in Room and sent over `/hl/v1/help`; UI maps them to XML strings. */
+enum class Trigger {
+    HIGH,
+    LOW,
+    OXYGEN,
+    PRESSURE,
+    SOS,
+    SAFE,
+    TEST,
+    ;
+
+    companion object {
+        fun fromCode(code: String): Trigger? = entries.firstOrNull { it.name == code }
+    }
+}
+
+/** Stable episode lifecycle codes stored in Room and sent over `/hl/v1/help`. */
+object EmergencyPhase {
+    const val COUNTDOWN = "Countdown"
+    const val MANUAL_ONLY = "Manual only"
+    const val SUBMITTING = "Submitting"
+    const val SUBMITTED = "Submitted"
+    const val CHECK_DELIVERY = "Check delivery"
+    const val CANCELLED = "Cancelled"
+    const val EXPIRED = "Expired"
+    const val UNAVAILABLE = "Unavailable"
+    const val REPLACED_BY_SOS = "Replaced by SOS"
+    const val TOO_LATE = "Too late"
+    const val PRACTICE_COMPLETE = "Practice complete"
+    const val REVIEW_CONTACTS = "Review contacts"
+    const val FINISH_SETUP = "Finish setup"
+    const val NO_ACTIVE_CONTACTS = "No active contacts"
+    const val ALREADY_REQUESTED = "Already requested"
+    const val CONFIRM_ON_PHONE = "Confirm on phone"
+}
+
+/** Stable episode origins stored in Room. */
+object EmergencyOrigin {
+    const val PHONE = "Phone"
+    const val WATCH = "Watch"
+    const val HEALTH_ALERT = "Health alert"
+}
+
+/** Stable per-SMS-part delivery states stored in Room. */
+object DeliveryState {
+    const val UNKNOWN = "Unknown"
+    const val SENT = "Sent"
+    const val DELIVERED = "Delivered"
+    const val FAILED = "Failed"
+}
+
+/** High-level readiness state mapped to localized copy in the UI layer. */
+enum class EmergencyReadiness {
+    NOT_SET_UP,
+    OFF,
+    FINISH_SETUP,
+    ACTION_REQUIRED,
+    MANUAL_SOS,
+    CONFIRM_EACH,
+    AUTOMATIC_READY,
+}
+
+@Serializable
+data class Fields(
+    val name: Boolean = true,
+    val age: Boolean = false,
+    val time: Boolean = true,
+    val type: Boolean = false,
+    val value: Boolean = false,
+    val assessment: Boolean = false,
+    val location: Boolean = false,
+    val link: Boolean = false,
+    val note: String = "",
+) {
+    val needsLocation
+        get() = location || link
+}
+
+@Serializable
+data class Contact(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String = "",
+    val number: String = "",
+    val relation: String = "",
+    val active: Boolean = true,
+    val smsLanguage: String = SMS_LANG_AUTO,
+    val fields: Fields? = null,
+)
+
+@Serializable
+data class Protection(
+    val enabled: Boolean = false,
+    val contacts: List<Contact> = emptyList(),
+    val defaults: Fields = Fields(),
+    val triggers: Set<Trigger> = emptySet(),
+    val sim: Int = -1,
+    val backgroundLocation: Boolean = false,
+    val direct: Boolean = false,
+    val revision: String = UUID.randomUUID().toString(),
+) {
+    val active
+        get() = contacts.filter { it.active }
+
+    val ready
+        get() = enabled && active.size in 1..3
+}
+
+@Serializable
+data class Signal(val kind: Trigger, val value: String = "", val record: String? = null)
+
+/** Domain representation of a stored emergency event (decoupled from Room). */
+data class EmergencyEpisode(
+    val id: String,
+    val at: Long,
+    val signals: List<Signal>,
+    val phase: String,
+    val revision: String,
+    val due: Long,
+    val boot: Int,
+    val origin: String,
+)
+
+/** Domain representation of a per-recipient SMS segment receipt (decoupled from Room). */
+data class EmergencyReceipt(
+    val event: String,
+    val person: String,
+    val part: Int,
+    val status: String,
+)
+
+fun HealthAlert.signal(now: Long): Signal? {
+    if (now - atMs !in 0L..120_000L || trend != null) return null
+    if (bpRecordId != null) {
+        if (bpSystolic == null || bpDiastolic == null || vital != null) return null
+        return Signal(Trigger.PRESSURE, "$bpSystolic/$bpDiastolic mmHg", bpRecordId)
+    }
+    if (vital != null) {
+        val percent = value ?: return null
+        if (vital != VitalAlert.SPO2_LOW || !(percent > 0f && percent <= 100f)) return null
+        return Signal(Trigger.OXYGEN, "${percent.toInt()}%")
+    }
+    val rate = bpm ?: return null
+    val limit = threshold ?: return null
+    return when {
+        kind == AlertKind.HIGH_HEART_RATE && rate > limit -> Signal(Trigger.HIGH, "$rate bpm")
+        kind == AlertKind.LOW_HEART_RATE && rate in 1 until limit -> Signal(Trigger.LOW, "$rate bpm")
+        else -> null
+    }
+}
+
+data class Point(val coordinates: String, val at: Long, val accuracy: Int)
+
+/** Localized SMS text templates resolved from XML resources for the target language. */
+data class EmergencySmsCopy(
+    val brand: String = "Heartline",
+    val testOnly: String,
+    val safeNow: String,
+    val needHelp: String,
+    val age: (Int) -> String,
+    val triggerLabel: (Trigger) -> String,
+    val estimatedValue: (String) -> String,
+    val assessmentPressure: String,
+    val assessmentOxygen: String,
+    val assessmentHeartRate: String,
+)
+
+fun formatEmergencyMessage(
+    copy: EmergencySmsCopy,
+    contact: Contact,
+    defaults: Fields,
+    signals: List<Signal>,
+    at: Long,
+    name: String = "",
+    age: Int? = null,
+    point: Point? = null,
+): String {
+    val f = contact.fields ?: defaults
+    fun date(ms: Long) =
+        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm XXX")
+            .withZone(ZoneId.systemDefault())
+            .format(Instant.ofEpochMilli(ms))
+    val kind = signals.first().kind
+    return buildList {
+        add(copy.brand)
+        if (kind == Trigger.TEST) {
+            add(copy.testOnly)
+            return@buildList
+        }
+        if (f.name && name.isNotBlank()) add(name)
+        if (kind == Trigger.SAFE) {
+            add(copy.safeNow)
+            return@buildList
+        }
+        add(copy.needHelp)
+        if (f.age && age != null) add(copy.age(age))
+        if (f.time) add(date(at))
+        for (s in signals) {
+            if (f.type) add(copy.triggerLabel(s.kind))
+            if (f.value && s.value.isNotBlank()) {
+                add(if (s.kind == Trigger.PRESSURE) copy.estimatedValue(s.value) else s.value)
+            }
+            if (f.assessment && s.kind != Trigger.SOS) {
+                add(
+                    when (s.kind) {
+                        Trigger.PRESSURE -> copy.assessmentPressure
+                        Trigger.OXYGEN -> copy.assessmentOxygen
+                        else -> copy.assessmentHeartRate
+                    },
+                )
+            }
+        }
+        if (point != null && f.needsLocation) {
+            add("${date(point.at)} ±${point.accuracy} m")
+            if (f.location) add(point.coordinates)
+            if (f.link) add("https://maps.google.com/?q=${point.coordinates}")
+        }
+        if (f.note.isNotBlank()) add(f.note)
+    }.joinToString("\n")
+}
+
+/** Monotonic time is valid only on the same boot. A late alarm cannot resurrect an incident. */
+internal fun validDeadline(boot: Int, currentBoot: Int, remaining: Long, early: Boolean): Boolean =
+    boot >= 0 && boot == currentBoot && remaining in -5_000L..(if (early) 60_000L else 0L)
+
+/** A contact's delivery status is only as good as the least certain SMS segment. */
+internal fun combinedStatus(parts: List<EmergencyReceipt>): String = when {
+    parts.isEmpty() -> DeliveryState.UNKNOWN
+    parts.any { it.status == DeliveryState.FAILED } -> DeliveryState.FAILED
+    parts.any { it.status == DeliveryState.UNKNOWN } -> DeliveryState.UNKNOWN
+    parts.all { it.status == DeliveryState.DELIVERED } -> DeliveryState.DELIVERED
+    else -> DeliveryState.SENT
+}

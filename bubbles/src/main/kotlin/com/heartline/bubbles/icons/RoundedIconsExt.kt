@@ -483,3 +483,109 @@ val Icons.Rounded.Tune: ImageVector
 
 @Volatile
 private var _tune: ImageVector? = null
+
+val Icons.Rounded.Shield: ImageVector
+    get() {
+        _shield?.let { return it }
+        return buildIcon(name = "Rounded.Shield") {
+            addSolidPath {
+                moveTo(11.3f, 2.26f)
+                lineToRelative(-6.0f, 2.25f)
+                curveTo(4.52f, 4.81f, 4.0f, 5.55f, 4.0f, 6.39f)
+                verticalLineToRelative(4.7f)
+                curveToRelative(0.0f, 5.05f, 3.41f, 9.76f, 8.0f, 10.91f)
+                curveToRelative(4.59f, -1.15f, 8.0f, -5.86f, 8.0f, -10.91f)
+                verticalLineToRelative(-4.7f)
+                curveToRelative(0.0f, -0.83f, -0.52f, -1.58f, -1.3f, -1.87f)
+                lineToRelative(-6.0f, -2.25f)
+                curveToRelative(-0.45f, -0.18f, -0.95f, -0.18f, -1.4f, -0.01f)
+                close()
+            }
+        }.also { _shield = it }
+    }
+
+@Volatile
+private var _shield: ImageVector? = null
+
+val Icons.Rounded.Group: ImageVector
+    get() {
+        _group?.let { return it }
+        return buildIcon(name = "Rounded.Group") {
+            addSolidPath {
+                moveTo(16.0f, 11.0f)
+                curveToRelative(1.66f, 0.0f, 2.99f, -1.34f, 2.99f, -3.0f)
+                reflectiveCurveTo(17.66f, 5.0f, 16.0f, 5.0f)
+                reflectiveCurveToRelative(-3.0f, 1.34f, -3.0f, 3.0f)
+                reflectiveCurveToRelative(1.34f, 3.0f, 3.0f, 3.0f)
+                close()
+                moveTo(8.0f, 11.0f)
+                curveToRelative(1.66f, 0.0f, 2.99f, -1.34f, 2.99f, -3.0f)
+                reflectiveCurveTo(9.66f, 5.0f, 8.0f, 5.0f)
+                reflectiveCurveTo(5.0f, 6.34f, 5.0f, 8.0f)
+                reflectiveCurveToRelative(1.34f, 3.0f, 3.0f, 3.0f)
+                close()
+                moveTo(8.0f, 13.0f)
+                curveToRelative(-2.33f, 0.0f, -7.0f, 1.17f, -7.0f, 3.5f)
+                verticalLineTo(18.0f)
+                curveToRelative(0.0f, 0.55f, 0.45f, 1.0f, 1.0f, 1.0f)
+                horizontalLineToRelative(12.0f)
+                curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+                verticalLineToRelative(-1.5f)
+                curveToRelative(0.0f, -2.33f, -4.67f, -3.5f, -7.0f, -3.5f)
+                close()
+                moveTo(16.0f, 13.0f)
+                curveToRelative(-0.29f, 0.0f, -0.62f, 0.02f, -0.97f, 0.05f)
+                curveToRelative(0.02f, 0.01f, 0.03f, 0.03f, 0.04f, 0.04f)
+                curveToRelative(1.14f, 0.83f, 1.93f, 1.94f, 1.93f, 3.41f)
+                verticalLineTo(18.0f)
+                curveToRelative(0.0f, 0.35f, -0.07f, 0.69f, -0.18f, 1.0f)
+                horizontalLineTo(22.0f)
+                curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+                verticalLineToRelative(-1.5f)
+                curveToRelative(0.0f, -2.33f, -4.67f, -3.5f, -7.0f, -3.5f)
+                close()
+            }
+        }.also { _group = it }
+    }
+
+@Volatile
+private var _group: ImageVector? = null
+
+val Icons.Rounded.School: ImageVector
+    get() {
+        _school?.let { return it }
+        return buildIcon(name = "Rounded.School") {
+            addSolidPath {
+                moveTo(5.0f, 13.18f)
+                verticalLineToRelative(2.81f)
+                curveToRelative(0.0f, 0.73f, 0.4f, 1.41f, 1.04f, 1.76f)
+                lineToRelative(5.0f, 2.73f)
+                curveToRelative(0.6f, 0.33f, 1.32f, 0.33f, 1.92f, 0.0f)
+                lineToRelative(5.0f, -2.73f)
+                curveToRelative(0.64f, -0.35f, 1.04f, -1.03f, 1.04f, -1.76f)
+                verticalLineToRelative(-2.81f)
+                lineToRelative(-6.04f, 3.3f)
+                curveToRelative(-0.6f, 0.33f, -1.32f, 0.33f, -1.92f, 0.0f)
+                lineTo(5.0f, 13.18f)
+                close()
+                moveTo(11.04f, 3.52f)
+                lineToRelative(-8.43f, 4.6f)
+                curveToRelative(-0.69f, 0.38f, -0.69f, 1.38f, 0.0f, 1.76f)
+                lineToRelative(8.43f, 4.6f)
+                curveToRelative(0.6f, 0.33f, 1.32f, 0.33f, 1.92f, 0.0f)
+                lineTo(21.0f, 10.09f)
+                verticalLineTo(16.0f)
+                curveToRelative(0.0f, 0.55f, 0.45f, 1.0f, 1.0f, 1.0f)
+                reflectiveCurveToRelative(1.0f, -0.45f, 1.0f, -1.0f)
+                verticalLineTo(9.59f)
+                curveToRelative(0.0f, -0.37f, -0.2f, -0.7f, -0.52f, -0.88f)
+                lineToRelative(-9.52f, -5.19f)
+                curveToRelative(-0.6f, -0.32f, -1.32f, -0.32f, -1.92f, 0.0f)
+                close()
+            }
+        }.also { _school = it }
+    }
+
+@Volatile
+private var _school: ImageVector? = null
+

@@ -81,6 +81,7 @@ data class Spo2AttemptRecord(
 class HeartRepository internal constructor(
     private val dao: HeartDao,
     private val onRead: (String) -> Unit = {},
+    private val onStored: suspend (HealthAlert) -> Unit = {},
 ) {
     /** Background stress readings since [fromMs], and the latest awake one. */
     fun stressSince(fromMs: Long): Flow<List<StressSample>> = dao.stressSince(fromMs).map { list -> list.map { it.toSample() } }
@@ -290,6 +291,7 @@ class HeartRepository internal constructor(
                 pendingSinceMs = if (delivered) null else pendingSinceMs,
             ),
         )
+        if (row != -1L) onStored(alert)
         return row != -1L
     }
 
