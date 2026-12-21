@@ -636,4 +636,29 @@ class HeartRepositoryTest {
         assertTrue(repo.allSleepStages().isEmpty())
         assertEquals(null, records.previousReading(7_000_000L).first())
     }
+
+    @Test
+    fun watchPostedEventsAreEvaluatedOnceWithoutDuplicatingThePhoneNotification() = runBlocking {
+        val stored = mutableListOf<HealthAlert>()
+        val heartRepo = HeartRepository(db.heart(), onStored = { stored += it })
+        val coord = HeartIngestionCoordinator(heartRepo, onAlert = { notified += it })
+        val event = HealthAlert("wear", AlertKind.LOW_HEART_RATE, 123L, 38, threshold = 45, watchPosted = true)
+        repeat(2) { coord.saveAlert(event) }
+        assertEquals(listOf(event), stored)
+        assertEquals(0, notified.size)
+    }
+
+    @Test
+    fun onlyOneClaimPerSmsPartAndNoDeliveryDowngrade() = runBlocking {
+        val emergencyRepo = EmergencyRepository(db.emergency())
+        val rows = List(3) { com.heartline.phone.emergency.EmergencyReceipt("event", "person", it, com.heartline.phone.emergency.DeliveryState.UNKNOWN) }
+        assertEquals(3, emergencyRepo.claim(rows).count { it != -1L })
+        assertEquals(3, emergencyRepo.claim(rows).count { it == -1L })
+        emergencyRepo.recordResult("event", "person", 0, com.heartline.phone.emergency.DeliveryState.DELIVERED)
+        emergencyRepo.recordResult("event", "person", 0, com.heartline.phone.emergency.DeliveryState.SENT)
+        assertEquals(
+            com.heartline.phone.emergency.DeliveryState.DELIVERED,
+            emergencyRepo.receipts().first().first { it.part == 0 }.status,
+        )
+    }
 }

@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Selin and Heartline contributors
+
+package com.heartline.phone.emergency
+
+import android.content.Context
+import android.content.res.Configuration
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.heartline.shared.hr.AlertKind
+import com.heartline.shared.hr.HealthAlert
+import com.heartline.shared.hr.HeartTrend
+import com.heartline.shared.hr.VitalAlert
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.Locale
+
+@RunWith(AndroidJUnit4::class)
+class EmergencyTest {
+    private val context: Context = ApplicationProvider.getApplicationContext()
+
+    private fun localizedContext(tag: String): Context {
+        val cfg = Configuration(context.resources.configuration).apply {
+            setLocale(Locale.forLanguageTag(tag))
+        }
+        return context.createConfigurationContext(cfg)
+    }
+
+    @Test
+    fun deadlineCannotSendTooSoonOrAfterReboot() {
+        assertFalse(validDeadline(boot = 3, currentBoot = 3, remaining = 1L, early = false))
+        assertTrue(validDeadline(boot = 3, currentBoot = 3, remaining = 0L, early = false))
+        assertTrue(validDeadline(boot = 3, currentBoot = 3, remaining = 59_000L, early = true))
+        assertFalse(validDeadline(boot = 3, currentBoot = 4, remaining = 0L, early = false))
+        assertFalse(validDeadline(boot = 3, currentBoot = 3, remaining = -5_001L, early = false))
+        assertFalse(validDeadline(boot = -1, currentBoot = -1, remaining = 0L, early = false))
+    }
+
+    @Test
+    fun allPartsMustArriveBeforeShowingDelivered() {
+        val first = EmergencyReceipt("event", "person", 0, DeliveryState.DELIVERED)
+        for (status in listOf(DeliveryState.FAILED, DeliveryState.UNKNOWN, DeliveryState.SENT, DeliveryState.DELIVERED)) {
+            assertEquals(
+                status,
+                combinedStatus(listOf(first, first.copy(part = 1, status = status))),
+            )
+        }
+    }
+
+    private val alert = HealthAlert("watch", AlertKind.HIGH_HEART_RATE, 1_000_000L, 141, threshold = 120)
+
+    @Test
+    fun onlyEligibleFreshAlerts() {
+        assertEquals(Trigger.HIGH, alert.signal(alert.atMs)?.kind)
+        assertEquals(
+            Trigger.LOW,
+            alert.copy(kind = AlertKind.LOW_HEART_RATE, bpm = 39).signal(alert.atMs)?.kind,
+        )
+        assertNull(alert.signal(alert.atMs + 120_001L))
+        assertNull(alert.signal(alert.atMs - 1L))
+        assertNull(alert.copy(kind = AlertKind.IRREGULAR_RHYTHM).signal(alert.atMs))
+        assertNull(alert.copy(trend = HeartTrend.ELEVATED_RESTING).signal(alert.atMs))
+        for (vital in VitalAlert.entries) {
+            val result = alert.copy(vital = vital, value = 88f).signal(alert.atMs)
+            if (vital == VitalAlert.SPO2_LOW) {
+                assertEquals(Trigger.OXYGEN, result?.kind)
+            } else {
+                assertNull(result)
+            }
+        }
+        assertNull(alert.copy(bpRecordId = "r").signal(alert.atMs))
+        assertEquals(
+            Trigger.PRESSURE,
+            alert.copy(bpRecordId = "r", bpSystolic = 80, bpDiastolic = 51).signal(alert.atMs)?.kind,
+        )
+    }
+
+    @Test
+    fun recipientPrivacyAndLocalizedSmsCopy() {
+        val fields = Fields(age = true, location = true, value = true, link = true)
+        val point = Point("1.234,2.345", 0L, 30)
+        val signals = listOf(Signal(Trigger.OXYGEN, "88%"))
+
+        val enCopy = context.resolveSmsCopy(SMS_LANG_EN)
+        val visibleEn = formatEmergencyMessage(enCopy, Contact(smsLanguage = SMS_LANG_EN), fields, signals, 0L, "Alex", 34, point)
+        assertTrue("I may need help. Please call me now." in visibleEn)
+        assertTrue("Alex" in visibleEn)
+        assertTrue("Age 34" in visibleEn)
+        assertTrue("88%" in visibleEn)
+        assertTrue("maps.google.com" in visibleEn)
+
+        val pressureEn = formatEmergencyMessage(enCopy, Contact(smsLanguage = SMS_LANG_EN), fields, listOf(Signal(Trigger.PRESSURE, "80/51")), 0L)
+        assertTrue("Estimated 80/51" in pressureEn)
+
+        val noLocation = formatEmergencyMessage(enCopy, Contact(smsLanguage = SMS_LANG_EN), fields, signals, 0L)
+        assertFalse("maps.google.com" in noLocation)
+
+        val testMsg = formatEmergencyMessage(enCopy, Contact(smsLanguage = SMS_LANG_EN), fields, listOf(Signal(Trigger.TEST)), 0L, "Alex")
+        assertFalse("Alex" in testMsg)
+        assertTrue("TEST ONLY" in testMsg)
+
+        val zhCopy = context.resolveSmsCopy(SMS_LANG_ZH_CN)
+        val maskedZh = formatEmergencyMessage(
+            copy = zhCopy,
+            contact = Contact(fields = Fields(name = false, time = false), smsLanguage = SMS_LANG_ZH_CN),
+            defaults = fields,
+            signals = signals,
+            at = 0L,
+            name = "Alex",
+            age = 34,
+            point = point,
+        )
+        assertEquals("Heartline\n我可能需要帮助，请立即联系我。", maskedZh)
+
+        val autoEn = formatEmergencyMessage(
+            copy = localizedContext("en").resolveSmsCopy(SMS_LANG_AUTO),
+            contact = Contact(fields = Fields(name = false, time = false), smsLanguage = SMS_LANG_AUTO),
+            defaults = fields,
+            signals = signals,
+            at = 0L,
+        )
+        assertEquals("Heartline\nI may need help. Please call me now.", autoEn)
+
+        val autoZh = formatEmergencyMessage(
+            copy = localizedContext("zh-CN").resolveSmsCopy(SMS_LANG_AUTO),
+            contact = Contact(fields = Fields(name = false, time = false), smsLanguage = SMS_LANG_AUTO),
+            defaults = fields,
+            signals = signals,
+            at = 0L,
+        )
+        assertEquals("Heartline\n我可能需要帮助，请立即联系我。", autoZh)
+
+        assertFalse(Protection().ready)
+    }
+}

@@ -373,6 +373,18 @@ This branch ports the 8 upstream updates from `Selin2005/Heartline` (`12368c7f..
 
 ---
 
+## 10c. Upstream Trusted Contact Alerts & Setup Redesign Sync (`eb8e34fe..260c1ba6`)
+
+This branch ports the opt-in trusted contact alerts, redesigned phone/watch setup, separated monitoring edits, and settings sync confirmation from `Selin2005/Heartline` (`eb8e34fe..260c1ba6`) while preserving every fork-only capability and hardening localization and architectural boundaries:
+
+- **Opt-In Trusted Contact Alerts (Room `v17 → v18`):** Encrypted contact directory (`Vault` + Android Keystore AES/GCM), 60-second cancellation countdown, per-part carrier receipt tracking without delivery downgrade, 30-day startup pruning, Play draft-only manifest guards (`BuildConfig.DIRECT_SMS = false` in `play`), Home shield shortcut toggle, History **Emergency alerts** filter, Quick Settings tile, and Wear OS `HelpActivity` + `HelpTileService` using live-only `/hl/v1/help` commands (bypassing the sync outbox).
+- **Full Localization & Per-Contact SMS Language (Fork Enhancement):** Replaced upstream hardcoded English/Persian strings with 100% EN (`values/`) and Simplified Chinese (`values-zh-rCN/`) XML resources across `:phone` and `:wear`, added Android 13+ `locales_config.xml` (`en`, `zh-CN`), added per-contact `smsLanguage` (`auto` / `en` / `zh-CN`) so default SMS follows the active app locale, and sent typed wire trigger/phase codes to the watch so watch notifications and screens render in the watch's own locale.
+- **Redesigned Setup & Sync Confirmation:** Story-based onboarding with custom vector scenes, persistent step resume, minute-precision `SchedulePicker` for usual sleep and quiet hours, separated health-answer editing (`MonitoringSetup.merge`), and live watch settings confirmation (`Features.MONITOR_ACK`, `Features.MONITOR_PERMISSION_REQUIRED`, `SettingsRepository.confirmedRevision`, monotonic clock updates).
+- **Architectural Boundary & Privacy Hygiene:** Isolated Room tables behind `EmergencyRepository`, decoupled phone UI via `EmergencyIntents.openHelpFactory` wired inside `PhoneModule`, kept watch help logic in `WatchHelpStore` outside `ui/`, eliminated `KoinPlatform` from Compose UI, and updated `PrivacyManager` and `WatchErasure` (clearing watch help state on full reset while preserving `WatchUpdater`).
+- **Preserved Fork Strengths:** Sleep tracking (Home Sleep tile, History `sleepOnly` tab & Sleep nights, `SettingChange.SleepGoal`/`Picker.SleepGoal`, `sleepGoalMinutes` preserved across watch merges), Watch self-updater, `Features.REMOTE_CALIBRATION`, `:bubbles` icon library (zero `material-icons-extended`), `richiesamlie/Heartline` links (no Telegram), and corrected `"History"` copy.
+
+---
+
 ## 11. What Stayed the Same
 
 Despite all the upgrades under the hood, Heartline's core identity and promises remain unchanged:

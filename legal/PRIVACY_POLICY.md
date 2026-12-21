@@ -1,6 +1,6 @@
 # Heartline Privacy Policy
 
-**Version 2 · Effective 3 October 2026**
+**Version 3 · Effective with the emergency contacts update**
 
 Heartline is built so that **your health data stays on your devices**. This policy explains what
 Heartline processes, where it is kept, and your choices. It applies to this unofficial fork's
@@ -14,6 +14,20 @@ Heartline by Selin).
 - Your data leaves your devices **only when you choose** to export or share it.
 - The only network request Heartline makes itself is the **update check** in the GitHub builds
   (on phone and watch; disabled in Google Play builds), and it sends no personal data.
+
+## Optional emergency contacts
+You can choose up to three trusted people and select the details each may receive. The phone stores
+contact settings encrypted using Android Keystore. It stores a history of alerts and keeps
+per-recipient technical results for up to 30 days, cleaned up at startup. Full reset removes the
+directory and history. SMS copies held by recipients, carriers or messaging apps are outside
+Heartline's control.
+
+With your permission, the GitHub edition can send separate SMS messages from your default SIM on
+request or after a 60-second cancellation period. The Play edition opens a draft for you to send.
+SMS may incur charges and is not end-to-end encrypted. Optional location is requested for help
+messages only. The GitHub edition can include location while the app is closed if you allow
+background access. A map link discloses coordinates to the map provider when opened. You can turn
+sharing off at any time.
 
 ## 1. Data Heartline processes
 | Data | Why | Where it is stored |
@@ -85,6 +99,8 @@ removed before anything is written.
 | High sampling rate sensors (`HIGH_SAMPLING_RATE_SENSORS`) | Reading fast watch IMU/motion sensors during precise and quick blood pressure measurements |
 | Foreground services (`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_HEALTH`, `FOREGROUND_SERVICE_DATA_SYNC`) | Keeping active background rhythm checks on the watch (`health`) and in-app update downloads on the phone (`dataSync`, GitHub builds only) running reliably |
 | Notifications (`POST_NOTIFICATIONS`) | Alerts, reminders and update notices |
+| SMS and exact alarms (`SEND_SMS`, `SCHEDULE_EXACT_ALARM`, GitHub builds only) | Send requested messages from the default SIM and time the 60-second cancellation window |
+| Approximate or precise location, optional background location (`ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`; background on GitHub builds only) | Include location in selected help messages only |
 | Vibration, wake locks, and boot completed (`VIBRATE`, `WAKE_LOCK`, `RECEIVE_BOOT_COMPLETED`) | Measurement feedback, completing sensor capture windows, and restoring monitoring schedules after watch reboot |
 | Internet, install apps (`INTERNET`, `REQUEST_INSTALL_PACKAGES`, GitHub version only) | Checking for, downloading and installing updates |
 
