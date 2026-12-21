@@ -159,3 +159,28 @@ internal fun FloatArray.forwardFillNonFinite(): FloatArray {
         }
     }
 }
+
+/**
+ * Checks that non-finite gaps in `[from, toExclusive)` stay small enough to forward-fill safely:
+ * longest consecutive run `<= maxRun` and total non-finite share `<= maxShare`.
+ */
+internal fun FloatArray.hasAcceptableNonFiniteGaps(from: Int = 0, toExclusive: Int = size, maxRun: Int, maxShare: Double = 0.05): Boolean {
+    val start = from.coerceIn(0, size)
+    val end = toExclusive.coerceIn(start, size)
+    val count = end - start
+    if (count <= 0) return false
+    var missing = 0
+    var run = 0
+    var longest = 0
+    for (i in start until end) {
+        if (!this[i].isFinite()) {
+            missing++
+            run++
+            if (run > longest) longest = run
+            if (longest > maxRun) return false
+        } else {
+            run = 0
+        }
+    }
+    return missing.toDouble() / count <= maxShare
+}

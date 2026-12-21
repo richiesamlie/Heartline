@@ -61,7 +61,8 @@ fun ParticleGlobeOrb(
 ) {
     val globe = remember(style, seed) { ParticleGlobe(style, seed = seed) }
     val around = remember(style, seed, surroundings) { if (surroundings) GlobeSurroundings(style, seed) else null }
-    val live = animate && frameMs == null && !LocalInspectionMode.current
+    val motion = androidx.compose.runtime.rememberCoroutineScope().coroutineContext[androidx.compose.ui.MotionDurationScale]?.scaleFactor ?: 1f
+    val live = motion > 0f && animate && frameMs == null && !LocalInspectionMode.current
     val nowState = remember { mutableLongStateOf(0L) }
     val target = progress.coerceIn(0f, 1f)
     val drawState = remember { OrbDrawState(phase, target) }
