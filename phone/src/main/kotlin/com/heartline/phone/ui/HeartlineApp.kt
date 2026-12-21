@@ -102,6 +102,8 @@ import com.heartline.phone.ui.history.HistoryRoute
 import com.heartline.phone.ui.history.LocalGuidancePrefs
 import com.heartline.phone.ui.history.RecordRoute
 import com.heartline.phone.ui.history.ReportsRoute
+import com.heartline.phone.ui.history.details
+import com.heartline.phone.ui.history.displayValue
 import com.heartline.phone.ui.home.HomeScreen
 import com.heartline.phone.ui.home.HomeViewModel
 import com.heartline.phone.ui.legal.BundledDoc
@@ -403,6 +405,14 @@ fun HeartlineApp(
                             onOpenEcg = { navController.navigate(Routes.ECG) },
                             onOpenSleep = { navController.navigate(Routes.SLEEP) },
                             onOpenMetric = { navController.navigate(Routes.overview(it)) },
+                            onAlerts = { navController.navigate(Routes.ALERTS) },
+                            today = {
+                                com.heartline.phone.ui.history.TodayCard(
+                                    onMeasure = measure,
+                                    onRecord = showRecord,
+                                    onSetup = { navController.navigate(Routes.SETTINGS) },
+                                )
+                            },
                         )
                     }
                     listOf(Routes.HISTORY, Routes.HISTORY_FOR, Routes.ALERTS).forEach { path ->
@@ -551,6 +561,7 @@ fun HeartlineApp(
                             onRecordOnWatch = { openOnWatch(WatchRoutes.ECG) },
                             onBack = goBack,
                             onOpenRecord = { navController.navigate(Routes.ecgDetail(it)) },
+                            onShareLatest = state.latest?.let { latest -> { shareEcg(latest) } },
                             onViewAll = { historyFor(Metric.ECG) },
                         )
                     }
@@ -560,17 +571,17 @@ fun HeartlineApp(
                         HeartRateScreen(
                             state,
                             onBack = goBack,
-                            onOpenAlerts = { navController.navigate(Routes.ALERTS) },
                             onOpenPostural = { navController.navigate(Routes.POSTURAL) },
                             onMeasureOnWatch = { navController.navigate(Routes.measure(Metric.HEART_RATE)) },
-                            onShare = {
+                            onHistory = { historyFor(Metric.HEART_RATE) },
+                            onShare = { periodDays, activity ->
                                 share(
                                     ShareRequest(
                                         "HeartRate",
                                         title = context.getString(R.string.metric_hr),
                                         metric = Metric.HEART_RATE,
                                         text = { prompt, person ->
-                                            ResultSummary.heartRate(context.resources, state.toShareSummary(), person, prompt)
+                                            ResultSummary.heartRate(context.resources, state.toShareSummary(), person, prompt, periodDays, activity)
                                         },
                                     ),
                                 )
@@ -621,6 +632,8 @@ fun HeartlineApp(
                             onMeasureOnWatch = { navController.navigate(Routes.measure(Metric.BLOOD_PRESSURE)) },
                             onValidate = vm::validateLatest,
                             onProfileChange = vm::saveProfile,
+                            onHistory = { historyFor(Metric.BLOOD_PRESSURE) },
+                            onReading = { showRecord(Metric.BLOOD_PRESSURE, it) },
                             onShare = {
                                 share(
                                     ShareRequest(
@@ -665,11 +678,25 @@ fun HeartlineApp(
                         if (metric == Metric.BODY_COMPOSITION) {
                             val vm: BodyCompositionViewModel = koinViewModel()
                             val state by vm.state.collectAsStateWithLifecycle()
-                            BodyCompositionScreen(state, onBack = goBack, onMeasureOnWatch = { openOnWatch(WatchRoutes.quick(metric)) })
+                            BodyCompositionScreen(
+                                state,
+                                onBack = goBack,
+                                onHistory = { historyFor(metric) },
+                                onReports = { reportsFor(metric) },
+                                onMeasureOnWatch = { openOnWatch(WatchRoutes.quick(metric)) },
+                                onShare = share,
+                            )
                         } else {
                             val vm: MetricDetailViewModel = koinViewModel(key = metric.name) { parametersOf(metric) }
                             val state by vm.state.collectAsStateWithLifecycle()
-                            MetricDetailScreen(state, onBack = goBack, onMeasureOnWatch = { navController.navigate(Routes.measure(metric)) })
+                            MetricDetailScreen(
+                                state,
+                                onBack = goBack,
+                                onHistory = { historyFor(metric) },
+                                onReports = { reportsFor(metric) },
+                                onMeasureOnWatch = { navController.navigate(Routes.measure(metric)) },
+                                onShare = share,
+                            )
                         }
                     }
                     composable(Routes.MEASURE) { entry ->
@@ -678,6 +705,27 @@ fun HeartlineApp(
                         val vm: MeasureViewModel = koinViewModel()
                         val ui by vm.state.collectAsStateWithLifecycle()
                         val isFahrenheit by vm.fahrenheit.collectAsStateWithLifecycle()
+                        val current = ui?.takeIf { it.metric == metric }
+                        val recordId = current?.recordId
+                        val syncedPair by remember(vm, recordId) { vm.syncedSummary(recordId) }
+                            .collectAsStateWithLifecycle(false to null)
+                        val isSynced = syncedPair.first
+                        val shownSummary = syncedPair.second ?: current?.summary
+                        val shareResult: (AiTarget?) -> Unit = { target ->
+                            shownSummary?.let { summary ->
+                                val lines = listOf(
+                                    summary.displayValue(context.resources, isFahrenheit),
+                                ) + summary.details(context.resources, isFahrenheit)
+                                share(
+                                    com.heartline.phone.ui.history.summaryRequest(
+                                        context,
+                                        metric.name,
+                                        context.getString(metric.label),
+                                        (lines + context.getString(R.string.not_a_diagnosis)).joinToString("\n"),
+                                    ).copy(destination = target, readingText = lines.joinToString("\n")),
+                                )
+                            }
+                        }
                         // Starts once per visit (not again after rotation); a session already running for it continues.
                         var started by rememberSaveable { mutableStateOf(false) }
                         LaunchedEffect(Unit) {
@@ -691,9 +739,11 @@ fun HeartlineApp(
                             onDispose { if (hostActivity?.isChangingConfigurations != true) vm.dismiss() }
                         }
                         MeasureScreen(
-                            ui?.takeIf { it.metric == metric },
+                            current?.copy(summary = shownSummary),
                             metric,
                             MeasureActions(
+                                onShare = if (shownSummary != null) ({ shareResult(null) }) else null,
+                                onAsk = if (shownSummary != null) ({ shareResult(it) }) else null,
                                 onCancel = vm::cancel,
                                 onRetry = vm::retry,
                                 onDone = goBack,
@@ -708,6 +758,7 @@ fun HeartlineApp(
                             ),
                             onBack = goBack,
                             fahrenheit = isFahrenheit,
+                            synced = isSynced,
                         )
                     }
                     composable(Routes.PROFILE) {
@@ -804,7 +855,30 @@ fun HeartlineApp(
                         if (rise == null) {
                             MissingRecord(goBack)
                         } else {
-                            RiseDetailScreen(rise, state.curves[rise.startMs].orEmpty(), state.minRiseBpm, onBack = goBack, onSymptoms = { vm.setSymptoms(rise.startMs, it) })
+                            RiseDetailScreen(
+                                rise,
+                                state.curves[rise.startMs].orEmpty(),
+                                state.minRiseBpm,
+                                onBack = goBack,
+                                onSymptoms = { vm.setSymptoms(rise.startMs, it) },
+                                onShare = {
+                                    val summary = buildList {
+                                        add("${rise.date} · ${rise.time}")
+                                        add(context.getString(R.string.postural_rise_summary, rise.restBpm, rise.peakBpm))
+                                        add(context.getString(R.string.postural_rise_row, rise.restBpm, rise.peakBpm, rise.riseBpm))
+                                        if (rise.symptoms.isNotEmpty()) add(rise.symptoms.joinToString { context.getString(it.label) })
+                                        add(context.getString(R.string.not_a_diagnosis))
+                                    }
+                                    share(
+                                        com.heartline.phone.ui.history.summaryRequest(
+                                            context,
+                                            "AfterGettingUpRise",
+                                            context.getString(R.string.postural_rise_title),
+                                            summary.joinToString("\n"),
+                                        ),
+                                    )
+                                },
+                            )
                         }
                     }
                     composable(Routes.ECG_DETAIL) { entry ->
@@ -818,7 +892,10 @@ fun HeartlineApp(
                             EcgDetailScreen(
                                 current,
                                 onBack = goBack,
-                                onSharePdf = { shareEcg(current) },
+                                onShare = { shareEcg(current) },
+                                onAsk = { target -> shareEcg(current, target) },
+                                onHistory = { historyFor(Metric.ECG) },
+                                onRepeat = { openOnWatch(WatchRoutes.ECG) },
                                 onDelete = { confirmDelete = true },
                                 onEditSymptoms = { editing = true },
                             )

@@ -62,6 +62,10 @@ data class HeartRateShareSummary(
     val week: List<RangeBucket>,
     val weekDates: List<String>,
     val hrvTodayMs: Int?,
+    val today: java.time.LocalDate = java.time.LocalDate.now(),
+    val day: List<RangeBucket> = emptyList(),
+    val dayByActivity: Map<com.heartline.shared.hr.HrContext, List<RangeBucket>> = emptyMap(),
+    val month: List<RangeBucket> = emptyList(),
 )
 
 /** Shareable representation of one night for [ResultSummary.sleep]. */
@@ -148,21 +152,52 @@ object ResultSummary {
         append(res.getString(R.string.ai_disclaimer))
     }
 
-    fun heartRate(res: Resources, state: HeartRateShareSummary, person: String?, prompt: String): String = buildString {
+    fun heartRate(
+        res: Resources,
+        state: HeartRateShareSummary,
+        person: String?,
+        prompt: String,
+        periodDays: Int = 7,
+        activity: com.heartline.shared.hr.HrContext? = null,
+    ): String = buildString {
+        val today = state.today
+        val from = today.minusDays(periodDays - 1L)
+        val buckets = when (periodDays) {
+            1 -> if (activity == null) state.day else state.dayByActivity[activity].orEmpty()
+            7 -> state.week
+            30 -> state.month
+            else -> error("Unsupported range")
+        }
         appendLine(prompt)
         appendLine()
-        appendLine(res.getString(R.string.ai_hr_header))
+        appendLine(res.getString(R.string.review_hr_period, "$from – $today", ZoneId.systemDefault().id))
         person?.let { appendLine(res.getString(R.string.ai_person, it)) }
-        state.latestBpm?.let { appendLine("${res.getString(R.string.ai_latest)}: ${res.getString(R.string.ecg_bpm_value, it)} (${state.latestTime.orEmpty()})") }
-        state.restingBpm?.let { appendLine("${res.getString(R.string.hr_resting)}: ${res.getString(R.string.ecg_bpm_value, it)}") }
-        if (state.minBpm != null && state.maxBpm != null) {
-            appendLine("${res.getString(R.string.ai_today_range)}: ${res.getString(R.string.value_bpm_range, state.minBpm, state.maxBpm)}")
+        if (periodDays == 1 && activity != null) {
+            appendLine(
+                res.getString(
+                    when (activity) {
+                        com.heartline.shared.hr.HrContext.REST -> R.string.hr_context_rest
+                        com.heartline.shared.hr.HrContext.ACTIVE -> R.string.hr_context_active
+                        com.heartline.shared.hr.HrContext.EXERCISE -> R.string.hr_context_exercise
+                        com.heartline.shared.hr.HrContext.SLEEP -> R.string.hr_context_sleep
+                    },
+                ),
+            )
         }
-        state.week.forEachIndexed { i, b ->
-            val label = state.weekDates.getOrElse(b.index) { res.getString(R.string.ai_day_fallback, i + 1) }
-            appendLine("$label: ${res.getString(R.string.value_bpm_range, b.min, b.max)}")
+        if (buckets.isEmpty()) appendLine(res.getString(R.string.review_hr_empty))
+        buckets.forEach { b ->
+            val label = if (periodDays == 1) {
+                val start = java.time.LocalTime.MIDNIGHT.plusMinutes(30L * b.index)
+                "$start–${start.plusMinutes(30)}"
+            } else {
+                from.plusDays(b.index.toLong()).toString()
+            }
+            appendLine("$label · ${b.min}–${b.max} bpm")
         }
-        state.hrvTodayMs?.let { appendLine(res.getString(R.string.ai_hrv_rmssd, it)) }
+        if (periodDays == 1 && activity == null) {
+            state.restingBpm?.let { appendLine("${res.getString(R.string.hr_resting)}: $it bpm") }
+            state.hrvTodayMs?.let { appendLine(res.getString(R.string.ai_hrv_rmssd, it)) }
+        }
         appendLine()
         append(res.getString(R.string.ai_disclaimer))
     }
@@ -173,13 +208,8 @@ object ResultSummary {
         appendLine()
         appendLine(res.getString(R.string.postural_report_title_pdf))
         person?.let { appendLine(res.getString(R.string.ai_person, it)) }
-        val statusText = when (state.status) {
-            PosturalStatus.EASING -> res.getString(R.string.postural_status_easing)
-            PosturalStatus.PATTERN -> res.getString(R.string.postural_status_pattern)
-            PosturalStatus.NONE -> res.getString(R.string.postural_status_none)
-        }
-        appendLine(statusText)
-        if (state.status == PosturalStatus.NONE) return@buildString
+        appendLine(res.getString(state.statusText))
+        if (!state.available) return@buildString
         appendLine(res.getString(R.string.postural_report_guidance))
         appendLine(res.getString(R.string.review_rise_period))
         appendLine("${res.getString(R.string.postural_before_label)}: ${state.previousDays}")

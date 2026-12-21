@@ -301,6 +301,8 @@ data class CalibrationUi(
     val phase: Phase = Phase.INTRO,
     val completedRounds: Int = 0,
     val inputError: Boolean = false,
+    val savingCuff: Boolean = false,
+    val cuffSaveError: Boolean = false,
     val profile: BpProfile = BpProfile.NONE,
     /** How the watch is doing with the current round, when the phone runs it ([MeasureUi]). */
     val watch: com.heartline.phone.measure.MeasureUi? = null,
@@ -416,7 +418,7 @@ class CalibrationViewModel(
 
     fun submitCuff(systolic: Int?, diastolic: Int?, pulse: Int?) = viewModelScope.launch {
         val ui = mutable.value
-        if (ui.phase != CalibrationUi.Phase.ENTER_CUFF) return@launch
+        if (ui.savingCuff || ui.phase != CalibrationUi.Phase.ENTER_CUFF) return@launch
         val features = captured
         val pulseValid = pulse == null || pulse in 30..220
         val valid = systolic != null && diastolic != null && systolic in 70..250 && diastolic in 40..150 && systolic > diastolic + 10 && pulseValid
@@ -424,13 +426,19 @@ class CalibrationViewModel(
             mutable.value = ui.copy(inputError = true)
             return@launch
         }
-        HLog.i(BP_TAG, "BP calibration round ${ui.round}: cuff=$systolic/$diastolic pulse=$pulse standing=${ui.standingRound}")
-        // With the watch's full capture every channel gets this cuff point (IR, BCG, ECG transit times).
+        mutable.value = ui.copy(savingCuff = true, inputError = false, cuffSaveError = false)
         val sessionId = capturedSessionId
+        try {
+            // Complete the raw session before accepting the round.
+            sessionId?.let { repository.annotateSession(it, systolic, diastolic, pulse) }
+        } catch (_: java.io.IOException) {
+            mutable.value = ui.copy(savingCuff = false, inputError = false, cuffSaveError = true)
+            return@launch
+        }
+        HLog.i(BP_TAG, "Saved cuff input for calibration round ${ui.round}")
+        // Full captures preserve the cuff reference across all available channels.
         points += capturedChannels?.let { CalibrationPoint.of(it, systolic, diastolic, pulse, standing = ui.standingRound, sessionId = sessionId) }
             ?: CalibrationPoint(features, systolic, diastolic, pulse, capturedPpg, gravity = capturedGravity, standing = ui.standingRound, sessionId = sessionId)
-        // The round's raw session carries its cuff reading too, so it is complete on its own.
-        sessionId?.let { repository.annotateSession(it, systolic, diastolic, pulse) }
         captured = null
         capturedPpg = null
         capturedGravity = null
@@ -438,7 +446,15 @@ class CalibrationViewModel(
         capturedSessionId = null
         when {
             points.size < BpCalibration.REQUIRED_POINTS -> {
-                mutable.value = ui.copy(round = ui.round + 1, phase = CalibrationUi.Phase.WAITING_FOR_WATCH, completedRounds = points.size, inputError = false, watch = null)
+                mutable.value = ui.copy(
+                    round = ui.round + 1,
+                    phase = CalibrationUi.Phase.WAITING_FOR_WATCH,
+                    completedRounds = points.size,
+                    inputError = false,
+                    savingCuff = false,
+                    cuffSaveError = false,
+                    watch = null,
+                )
                 requestRound(ui.round + 1)
             }
             else -> save()
@@ -456,7 +472,7 @@ class CalibrationViewModel(
 
     private suspend fun save() {
         repository.saveCalibration(BpCalibration(newId(), now(), points.toList(), profile = mutable.value.profile))
-        mutable.value = mutable.value.copy(phase = CalibrationUi.Phase.DONE, completedRounds = points.size, inputError = false)
+        mutable.value = mutable.value.copy(phase = CalibrationUi.Phase.DONE, completedRounds = points.size, inputError = false, savingCuff = false, cuffSaveError = false)
     }
 
     private companion object {

@@ -63,6 +63,8 @@ import java.util.Locale
 
 /** What the screen can ask for besides cancel and retry. */
 data class MeasureActions(
+    val onShare: (() -> Unit)? = null,
+    val onAsk: ((com.heartline.phone.share.AiTarget) -> Unit)? = null,
     val onCancel: () -> Unit = {},
     val onRetry: () -> Unit = {},
     val onDone: () -> Unit = {},
@@ -87,7 +89,8 @@ fun MeasureScreen(
     actions: MeasureActions,
     onBack: () -> Unit,
     fahrenheit: Boolean = false,
-    animate: Boolean = true,
+    synced: Boolean = false,
+    animate: Boolean = !com.heartline.phone.ui.theme.LocalReduceMotion.current,
     frameMs: Long? = null,
 ) {
     val colors = HeartlineTheme.colors
@@ -105,6 +108,9 @@ fun MeasureScreen(
 
     ReachabilityScaffold(
         title = stringResource(metric.title),
+        actions = {
+            if (step == MeasureStep.RESULT) actions.onShare?.let { com.heartline.phone.ui.components.ShareAction(it) }
+        },
         subtitle = stringResource(R.string.measure_subtitle),
         onBack = { if (active) confirmCancel = true else onBack() },
     ) {
@@ -168,12 +174,19 @@ fun MeasureScreen(
         when (step) {
             MeasureStep.RESULT -> item(key = "result") {
                 RoundedCard(Modifier.gutter()) {
-                    Text(stringResource(R.string.measure_saved), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    Text(stringResource(if (synced) R.string.measure_saved else R.string.dash_pending), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    (ui?.summary as? RecordSummary.BloodPressure)?.let { bp ->
+                        Text(bp.uncertainty?.let { stringResource(R.string.dash_preview_bp, it) } ?: stringResource(R.string.dash_estimate), color = colors.onBackground)
+                        if (bp.beyondCalibration) Text(stringResource(R.string.bp_tag_beyond), color = colors.statusWarn)
+                        if (bp.confirmed) Text(stringResource(R.string.bp_tag_confirmed), color = colors.onBackground)
+                        if (bp.watchSystolic != null && bp.watchDiastolic != null) Text(stringResource(R.string.dash_synced_bp, bp.watchSystolic!!, bp.watchDiastolic!!), color = colors.onBackground)
+                    }
                     resultDetail(ui?.summary)?.let {
                         Spacer(Modifier.height(6.dp))
                         Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                     }
                     Spacer(Modifier.height(16.dp))
+                    ui?.summary?.let { com.heartline.phone.ui.history.Guidance(it, onAsk = actions.onAsk) }
                     // Stacked, full width: side by side, a large font cut "Measure again" in two.
                     PillButton(stringResource(R.string.action_done), onClick = actions.onDone, color = accent)
                     Spacer(Modifier.height(10.dp))
@@ -346,7 +359,8 @@ private fun issueTitle(issue: MeasureIssue): Int = when (issue) {
 private fun issueBody(issue: MeasureIssue): Int = when (issue) {
     MeasureIssue.NO_WATCH -> R.string.open_result_no_watch
     MeasureIssue.WATCH_OUTDATED -> R.string.measure_issue_outdated_body
-    MeasureIssue.NO_RESPONSE, MeasureIssue.LOST -> R.string.measure_issue_no_response_body
+    MeasureIssue.LOST -> R.string.dash_measure_lost
+    MeasureIssue.NO_RESPONSE -> R.string.measure_issue_no_response_body
     MeasureIssue.BUSY -> R.string.measure_issue_busy_body
     MeasureIssue.NEEDS_SETUP -> R.string.measure_issue_setup_body
     MeasureIssue.PERMISSION -> R.string.measure_issue_permission_body

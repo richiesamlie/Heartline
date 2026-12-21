@@ -283,7 +283,10 @@ fun RecordRoute(
                 BodyCompositionScreen(
                     anchored,
                     onBack = onBack,
+                    onHistory = onViewHistory?.let { open -> { open(metric) } },
                     onMeasureOnWatch = { onRepeat?.invoke(metric) },
+                    onDelete = onDelete?.let { { deleting = true } },
+                    onShare = share,
                 )
             }
         } else {

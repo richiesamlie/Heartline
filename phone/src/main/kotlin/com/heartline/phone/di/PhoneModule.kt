@@ -416,7 +416,7 @@ val phoneModule = module {
     }
     viewModel { UpdatesViewModel(get(), get(), BuildConfig.VERSION_NAME, WorkManagerDownloads(androidContext()), get<PhoneNotifier>()::cancelUpdateReady) }
     viewModel { WhatsNewViewModel(get(), BuildConfig.VERSION_NAME) { BundledDoc.CHANGELOG.read(androidContext()) } }
-    viewModel { MeasureViewModel(get(), get()) }
+    viewModel { MeasureViewModel(get(), get(), get()) }
     viewModel { DiagnosticsViewModel(get(), get(), get()) }
     viewModel { BpHomeViewModel(get(), get(), get(), exportsDir = java.io.File(androidContext().cacheDir, "exports")) }
     viewModel {

@@ -61,7 +61,16 @@ data class PosturalReportSummary(
     val rises: List<RiseSummary> = emptyList(),
     /** Each rise's curve, by its start. */
     val curves: Map<Long, List<CurvePoint>> = emptyMap(),
-)
+) {
+    val statusText: Int
+        get() = when (status) {
+            PosturalStatus.NONE -> com.heartline.phone.R.string.postural_empty_title
+            PosturalStatus.EASING -> com.heartline.phone.R.string.postural_status_easing
+            PosturalStatus.PATTERN -> com.heartline.phone.R.string.postural_status_pattern
+        }
+
+    val available: Boolean get() = status != PosturalStatus.NONE
+}
 
 /** Pure builders, so they can be unit tested. */
 object PosturalSummaries {
@@ -101,7 +110,8 @@ object PosturalSummaries {
         val recent = events.filter { nowMs - it.startMs in 0 until PATTERN_DAYS * DAY }
         val previous = events.filter { nowMs - it.startMs in PATTERN_DAYS * DAY until 2 * PATTERN_DAYS * DAY }
         val chartFrom = today.minusDays(CHART_DAYS - 1L)
-        val chart = events.filter { !day(it).isBefore(chartFrom) && !day(it).isAfter(today) }
+        val visible = events.filter { !day(it).isBefore(chartFrom) && !day(it).isAfter(today) && it.startMs <= nowMs }
+        val chart = visible
             .groupBy { (day(it).toEpochDay() - chartFrom.toEpochDay()).toInt() }
             .map { (i, list) -> RangeBucket(i, list.minOf { it.restBpm }, list.maxOf { it.peakBpm }, list.maxOf { it.peakBpm }) }
             .sortedBy { it.index }
@@ -119,7 +129,7 @@ object PosturalSummaries {
             chartDates = dates.map { it.format(DateTimeFormatter.ofPattern("EEE d MMM", locale)) },
             chartStart = chartFrom,
             chartLabels = dates.filterIndexed { i, _ -> i % 7 == 0 }.map { it.format(DateTimeFormatter.ofPattern("d MMM", locale)) },
-            rises = events.filter { !day(it).isBefore(chartFrom) }.sortedByDescending { it.startMs }.map { e ->
+            rises = visible.sortedByDescending { it.startMs }.map { e ->
                 val (date, time) = label(e.startMs)
                 RiseSummary(e.startMs, date, time, e.restBpm, e.peakBpm, e.source == RiseSource.PROBE, symptoms[e.startMs].orEmpty())
             },
