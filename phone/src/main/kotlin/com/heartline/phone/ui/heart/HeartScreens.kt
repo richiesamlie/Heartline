@@ -10,12 +10,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import com.heartline.bubbles.icons.MonitorHeart
-import com.heartline.bubbles.icons.NorthEast
-import com.heartline.bubbles.icons.Thermostat
-import com.heartline.bubbles.icons.SelfImprovement
-import com.heartline.bubbles.icons.WaterDrop
-import com.heartline.bubbles.icons.SouthEast
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -24,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.heartline.phone.R
-import com.heartline.phone.format.alertTitle
 import com.heartline.phone.ui.components.ShareAction
 import androidx.compose.foundation.layout.Arrangement
 import com.heartline.phone.ui.components.Chip
@@ -36,7 +29,6 @@ import com.heartline.phone.ui.components.TonalPillButton
 import com.heartline.phone.ui.components.CardRow
 import com.heartline.phone.ui.components.CardTitle
 import com.heartline.phone.ui.components.RangeBarChart
-import com.heartline.phone.ui.components.IconBadge
 import com.heartline.phone.ui.components.MetricValue
 import com.heartline.phone.ui.components.ReachabilityScaffold
 import com.heartline.phone.ui.components.RoundedCard
@@ -47,9 +39,7 @@ import com.heartline.phone.ui.components.dailyPoints
 import com.heartline.phone.ui.components.gutter
 import com.heartline.phone.ui.ecg.EmptyCard
 import com.heartline.phone.ui.theme.HeartlineTheme
-import com.heartline.shared.hr.AlertKind
 import com.heartline.shared.hr.HeartBaseline
-import com.heartline.shared.hr.HeartTrend
 import com.heartline.shared.hr.HrContext
 
 private val HrContext.label: Int get() = when (this) {
@@ -294,94 +284,6 @@ fun HeartRateScreen(
         }
         onHistory?.let { open ->
             item { TonalPillButton(stringResource(R.string.tab_history), open, Modifier.gutter()) }
-        }
-    }
-}
-
-@Composable
-fun AlertsScreen(alerts: List<AlertUi>, onBack: (() -> Unit)? = null, onOpenPostural: () -> Unit = {}) {
-    val colors = HeartlineTheme.colors
-    ReachabilityScaffold(title = stringResource(R.string.alerts_history), onBack = onBack) {
-        if (alerts.isEmpty()) {
-            item { EmptyCard(stringResource(R.string.alerts_empty_title), stringResource(R.string.alerts_empty_body)) }
-            return@ReachabilityScaffold
-        }
-        item {
-            RoundedCard(Modifier.gutter(), contentPadding = 0.dp) {
-                alerts.forEachIndexed { i, alert ->
-                    val vital = alert.vital
-                    val (title, icon, tint) = if (vital != null) {
-                        Triple(
-                            alertTitle(com.heartline.shared.hr.HealthAlert(alert.id, alert.kind, 0, alert.bpm, vital = vital)),
-                            when (vital) {
-                                com.heartline.shared.hr.VitalAlert.SPO2_LOW, com.heartline.shared.hr.VitalAlert.SPO2_NIGHTS -> Icons.Rounded.WaterDrop
-                                com.heartline.shared.hr.VitalAlert.STRESS -> Icons.Rounded.SelfImprovement
-                                else -> Icons.Rounded.Thermostat
-                            },
-                            colors.statusWarn,
-                        )
-                    } else if (alert.trend != null) {
-                        Triple(
-                            alertTitle(com.heartline.shared.hr.HealthAlert(alert.id, alert.kind, 0, alert.bpm, trend = alert.trend)),
-                            Icons.Rounded.NorthEast,
-                            colors.statusWarn,
-                        )
-                    } else when (alert.kind) {
-                        AlertKind.IRREGULAR_RHYTHM -> Triple(R.string.alert_irn_title, Icons.Rounded.MonitorHeart, colors.statusAlert)
-                        AlertKind.HIGH_HEART_RATE -> Triple(R.string.alert_high_title, Icons.Rounded.NorthEast, colors.statusWarn)
-                        AlertKind.LOW_HEART_RATE -> Triple(R.string.alert_low_title, Icons.Rounded.SouthEast, colors.statusWarn)
-                    }
-                    val detail = when {
-                        vital != null -> alert.value?.let { v ->
-                            when (vital) {
-                                com.heartline.shared.hr.VitalAlert.SPO2_LOW, com.heartline.shared.hr.VitalAlert.SPO2_NIGHTS -> "${v.toInt()} %"
-                                com.heartline.shared.hr.VitalAlert.STRESS -> stringResource(R.string.alert_stress_score, v.toInt())
-                                else -> "%+.1f °C".format(v)
-                            }
-                        } ?: ""
-                        alert.trend == HeartTrend.POSTURAL_RISE -> listOfNotNull(
-                            alert.value?.let { stringResource(R.string.postural_rise_value, it.toInt()) },
-                            alert.normal?.let { rest -> alert.bpm?.let { stringResource(R.string.postural_rest_to_peak, rest, it) } },
-                        ).joinToString(" · ")
-                        alert.kind == AlertKind.IRREGULAR_RHYTHM -> listOfNotNull(
-                            stringResource(R.string.alert_irn_detail, alert.windows),
-                            when (alert.ecgRegular) {
-                                true -> stringResource(R.string.alert_ecg_regular)
-                                false -> stringResource(R.string.alert_ecg_other)
-                                null -> null
-                            },
-                        ).joinToString(" · ")
-                        else -> listOfNotNull(
-                            alert.bpm?.let { stringResource(R.string.ecg_bpm_value, it) },
-                            alert.normal?.let { stringResource(R.string.alert_usual, it) },
-                            alert.threshold?.let {
-                                stringResource(
-                                    if (alert.kind == AlertKind.HIGH_HEART_RATE) R.string.alert_limit_above else R.string.alert_limit_below,
-                                    it,
-                                )
-                            },
-                            alert.context?.let { stringResource(it.label) },
-                        ).joinToString(" · ")
-                    }
-                    val origin = alert.otherWatchVersion?.let { " · " + stringResource(R.string.alert_other_watch_version, it) }.orEmpty()
-                    CardRow(
-                        stringResource(title),
-                        subtitle = "${alert.date} · ${alert.time}${if (detail.isNotEmpty()) " · $detail" else ""}$origin",
-                        leading = { IconBadge(icon, tint) },
-                        showDivider = i < alerts.lastIndex,
-                        // The rises after getting up have their own report.
-                        onClick = if (alert.trend == HeartTrend.POSTURAL_RISE) onOpenPostural else null,
-                    )
-                }
-            }
-        }
-        item {
-            Text(
-                stringResource(R.string.alerts_footer),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 28.dp),
-            )
         }
     }
 }

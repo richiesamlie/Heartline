@@ -74,7 +74,7 @@ fun WeightConfirmScreen(initialKg: Float, onConfirm: (Float) -> Unit) {
     var kg by remember { mutableFloatStateOf(if (initialKg > 0) initialKg else 70f) }
     val color = WearColors.metric(Metric.BODY_COMPOSITION)
     val small = isSmallRound()
-    val buttonSize = if (small) 36.dp else 44.dp
+    val buttonSize = if (small) 34.dp else 44.dp
     fun step(d: Float) {
         kg = (((kg + d) * 10).roundToInt() / 10f).coerceIn(25f, 300f)
     }
@@ -84,7 +84,7 @@ fun WeightConfirmScreen(initialKg: Float, onConfirm: (Float) -> Unit) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(if (small) 2.dp else 4.dp),
-                modifier = Modifier.padding(vertical = 2.dp),
+                modifier = Modifier.padding(vertical = if (small) 0.dp else 2.dp),
             ) {
                 FilledTonalIconButton(onClick = { step(-0.1f) }, modifier = Modifier.size(buttonSize)) {
                     Icon(Icons.Rounded.Remove, contentDescription = "−0.1", modifier = Modifier.size(16.dp))
@@ -110,10 +110,10 @@ fun WeightConfirmScreen(initialKg: Float, onConfirm: (Float) -> Unit) {
             }
             Text(
                 stringResource(R.string.body_weight_hint),
-                style = MaterialTheme.typography.bodySmall,
+                style = if (small) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
                 color = WearColors.onSurfaceVariant,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = if (small) 12.dp else 8.dp),
+                modifier = Modifier.padding(horizontal = if (small) 4.dp else 8.dp),
             )
         }
     }

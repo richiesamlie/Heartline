@@ -38,7 +38,7 @@ GOLDENS = {
     "wear": ROOT / "wear/src/test/snapshots/images",
 }
 VARIANTS = {"phone": ("light", "dark"), "wear": ("small", "large")}
-VARIANT_TITLES = {"light": "Light", "dark": "Dark", "small": "Small watch (192 dp)", "large": "Large watch (454 px)"}
+VARIANT_TITLES = {"light": "System light", "dark": "System dark", "small": "Small watch (192 dp)", "large": "Large watch (454 px)"}
 WIDTH = {"phone": 240, "wear": 200, "tiles": 160, "widgets": 260}
 
 # (slug, title, description, [(screen, caption)…]). Screens not listed here are placed by
@@ -70,6 +70,7 @@ PHONE = [
         ("measure_temperature", "Skin temperature: the globe warms up"),
         ("measure_bp", "Blood pressure: the globe beats with the pulse"),
         ("measure_result_heart_rate", "Heart rate check: result"),
+        ("measure_result_oxygen_guidance", "Blood oxygen guidance"),
         ("measure_result_bp", "Blood pressure: result"),
         ("measure_watch_outdated", "An older watch app: update it or measure on the watch"),
         ("measure_moved", "The arm moved: try again"),
@@ -78,6 +79,7 @@ PHONE = [
         ("ecg_home", "ECG overview"),
         ("ecg_home_empty", "ECG overview, no recordings yet"),
         ("ecg_history", "History"),
+        ("ecg_fast", "Fast rhythm and classification limits"),
         ("ecg_detail_sinus", "Recording: sinus rhythm"),
         ("ecg_detail_afib", "Recording: signs of AFib"),
         ("ecg_detail_recording", "Recording details"),
@@ -94,7 +96,7 @@ PHONE = [
         ("bp_calibration_round_measuring", "Calibration: the watch measuring a round"),
         ("bp_calibration_done", "Calibration done"),
     ]),
-    ("heart-rate", "Heart rate and alerts", "Heart rate over the day and week, resting rate, HRV and rhythm alerts.", [
+    ("heart-rate", "Heart rate", "Heart rate over the day and week, resting rate and HRV.", [
         ("heart_rate", "Heart rate"),
         ("heart_rate_empty", "Heart rate, no data yet"),
         ("heart_rate_postural", "Heart rate with the link to the report of rises after getting up"),
@@ -107,8 +109,14 @@ PHONE = [
         ("postural_report_page", "After getting up: the PDF report for a doctor"),
         ("hr_chart_selected", "Day chart with a selected hour"),
         ("hr_chart_week", "Week chart"),
-        ("alerts", "Irregular rhythm and high / low heart rate alerts"),
-        ("alerts_postural", "Alerts with a heart-rate-after-getting-up notice"),
+    ]),
+    ("history", "History", "Measurements and health notifications with filters by metric and date.", [
+        ("alerts_postural", "Measurements and notifications together"),
+        ("history_filters", "Advanced filters"),
+        ("report_rises", "Rises after getting up in the selected period"),
+        ("report_filters", "Report filters"),
+        ("monitoring_history", "Daily monitoring activity"),
+        ("alerts", "Notifications filter"),
     ]),
     ("more-measurements", "SpO₂, temperature and stress", "Blood oxygen, skin temperature and stress details.", [
         ("spo2", "Blood oxygen"),
@@ -122,8 +130,12 @@ PHONE = [
     ]),
     ("body-composition", "Body composition", "Body fat, muscle, water and body type, with trends and ranges.", [
         ("body_composition", "Body composition"),
+        ("body_large_font", "Body composition at 200% font size"),
+        ("body_history", "Historical measurement"),
+        ("body_progress", "Progress and reference grid"),
+        ("body_compact", "Body composition at larger text sizes"),
         ("body_composition_measures", "All measures"),
-        ("body_composition_more", "Ranges and body type"),
+        ("body_composition_more", "Reference ranges and sensor details"),
     ]),
     ("settings", "Settings, updates and sharing", "Settings, updates, what's new, diagnostics, sharing, help and about.", [
         ("settings", "Settings"),
@@ -138,8 +150,12 @@ PHONE = [
         ("update_failed", "The download didn't finish: try again"),
         ("update_up_to_date", "Up to date"),
         ("whats_new", "What's new after an update"),
-        ("share_sheet", "Share a result, with AI apps"),
-        ("share_sheet_no_ai", "Share a result, no AI apps installed"),
+        ("assistant_picker", "Blood pressure guidance and PDF destinations"),
+        ("share_expanded", "Expanded report cover"),
+        ("share_preview", "Review, save or send a report"),
+        ("share_sheet", "Create a result file"),
+        ("share_sheet_compact", "Create a result on a narrow screen"),
+        ("share_sheet_no_ai", "Create a PDF report"),
         ("diagnostics", "Help & diagnostics: export the phone's and watch's logs"),
         ("diagnostics_saved", "Logs saved as two files"),
         ("diagnostics_question", "Asked once (stable users): keep diagnostic logs?"),
@@ -391,7 +407,7 @@ def write_widgets(out: pathlib.Path):
 def write_index(out: pathlib.Path, index) -> None:
     lines = ["# Screenshots", "",
              "Every screen of the phone and watch apps, rendered by the Paparazzi and Robolectric tests. "
-             "Pick a section to see all of its screens. The phone is shown in light and dark, the watch "
+             "Pick a section to see all of its screens. The phone is shown in light and AMOLED modes, the watch "
              "on a small and a large round screen.", "",
              "Regenerate with `./gradlew recordPaparazziDebug` and `python3 tools/screenshots/sync.py` "
              "(see [CONTRIBUTING.md](../../CONTRIBUTING.md)). Don't edit these files by hand.", ""]

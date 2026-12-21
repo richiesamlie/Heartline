@@ -58,7 +58,7 @@
     <string name="last_value">上次：%1$s</string>
 
     <string name="channel_monitor">心脏监测</string>
-    <string name="channel_alerts">心脏提醒</string>
+    <string name="channel_alerts">健康提醒</string>
     <string name="monitor_notification_title">正在检查心律</string>
     <string name="monitor_notification_text">一分钟的心律检查，结束后会自动消失。</string>
     <string name="alert_irn_title">心律不齐</string>
@@ -476,4 +476,20 @@
     <string name="update_notif_confirm_text">点按以确认安装新版本。</string>
     <string name="body_contraindicated_title">装有心脏植入设备时不可使用</string>
     <string name="body_contraindicated_body">身体成分测量会向身体发送微弱电流，装有起搏器或植入式心脏设备时请勿使用。</string>
+    <string name="alert_combined_text_f">昨晚你的睡眠皮肤温度比平时高约 %1$s °F，同时睡眠心率也偏高。建议多休息、适当补水；如感不适，请使用体温计测量体温。</string>
+    <string name="alert_temp_text_f">连续两晚你的睡眠皮肤温度比平时高约 %1$s °F。请多休息；如感不适，请使用体温计测量体温。</string>
+    <string name="body_verify_inputs">对比此估算结果前，请检查身高和体重设置。</string>
+    <string name="settings_bg_permission_body">用于息屏时自动检查</string>
+    <string name="settings_bg_permission_title">允许后台传感器</string>
+    <string name="sleep">睡眠</string>
+    <string name="sleep_awake_only">清醒 %1$d 分</string>
+    <plurals name="sleep_awake_wakeups">
+        <item quantity="other">清醒 %1$d 分 · 醒来 %2$d 次</item>
+    </plurals>
+    <string name="sleep_details_on_phone">更多详情请在手机上查看</string>
+    <string name="sleep_empty_body">夜间佩戴手表即可自动记录睡眠。</string>
+    <string name="sleep_naps_title">小睡</string>
+    <string name="sleep_no_wakeups">无醒来</string>
+    <string name="temp_ambient_f">环境温度 %1$s °F</string>
+    <string name="watch_oxygen_recheck">请保持静止休息后重试。若读数持续偏低，请咨询医生。如出现严重症状，请立即寻求急救帮助。</string>
 </resources>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Copyright (C) 2026 Selin and Heartline contributors -->
+<resources>
+    <string name="channel_link_requests">设备请求</string>
+    <string name="alert_postural_title">起身后心率上升明显</string>
+    <string name="alert_postural_text">近两周有几天，你在起身后的 10 分钟内心率上升了约 %1$d 次/分（从约 %2$d 升至 %3$d 次/分）。这是一种趋势特征，并非诊断。如有头晕、眼花或站立时发晕，建议咨询医生。</string>
+    <string name="alert_bp_high_title">血压 %1$d/%2$d mmHg（已确认）</string>
+    <string name="alert_bp_low_title">偏低血压 %1$d/%2$d mmHg（已确认）</string>
+</resources>

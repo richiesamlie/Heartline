@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Copyright (C) 2026 Selin and Heartline contributors -->
+<resources>
+    <style name="HeartlineWindow" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:colorBackground">@android:color/black</item>
+        <item name="android:colorAccent">@android:color/white</item>
+        <item name="android:statusBarColor">@android:color/black</item>
+        <item name="android:navigationBarColor">@android:color/black</item>
+    </style>
+    <string name="daily_heading">今日</string>
+    <string name="daily_complete">所有打卡已完成</string>
+    <string name="daily_setup">设置每日目标</string>
+    <string name="daily_more">显示全部目标</string>
+    <string name="daily_less">收起部分目标</string>
+    <string name="daily_next">测量%1$s</string>
+    <string name="daily_pending">待完成</string>
+    <string name="daily_review">查看</string>
+    <string name="guide_title">我该怎么做？</string>
+    <string name="guide_signal">信号不够清晰。请先暖手，将手表贴合佩戴在腕骨上方，并将前臂平放在桌面上，保持静止后重新测量。</string>
+    <string name="guide_oxygen">此次手腕血氧读数低于复测参考值。请检查佩戴贴合度，保持静止后重新测量。若持续偏低，请及时就医咨询。</string>
+    <string name="guide_heart">活动会影响脉搏。如果刚才在运动，请先休息待心率平复后再测量。若静息状态下反复出现，请与医生讨论这些记录。</string>
+    <string name="guide_stress">这是基于脉搏估算的结果。请舒适坐下，放松双肩，轻柔呼吸一分钟，平复后再复测。如有不适请立即停止。</string>
+    <string name="guide_ecg_contact">将双臂平放，检查手表贴合度，并稳定轻触电极。测量时请勿移动或说话，重新记录一次。</string>
+    <string name="guide_ecg">请保存心电图并记下伴随症状，与医生讨论该记录。手表无法诊断心脏疾病。</string>
+    <string name="guide_safety">如出现严重气短、胸痛或晕厥，请立即寻求急救帮助，切勿等待再次测量。</string>
+    <string name="guide_ai">向 AI 询问此结果</string>
+    <string name="guide_prompt">我的智能手表测量结果是 %1$s。应用给出的提示为：%2$s\n\n请解释此结果、可能的影响因素、如何重新测量以及何时应寻求医疗建议。请考虑手表的局限性，不要对我进行诊断。</string>
+    <string name="guide_privacy">分享前请先核对文本。只有下方文本会发送给所选应用。</string>
+    <string name="guide_question">你的问题</string>
+    <string name="guide_copy">复制文本</string>
+    <string name="guide_copied">已复制</string>
+    <string name="guide_choose">选择应用</string>
+    <string name="guide_unavailable">没有可用应用，请改用复制文本。</string>
+    <string name="events_all">全部事件</string>
+    <string name="events_readings">测量记录</string>
+    <string name="events_monitoring">监测动态</string>
+    <string name="check_counts">完成 %1$d 次 · 中断或未确认 %2$d 次</string>
+    <string name="check_movement">身体活动</string>
+    <string name="check_battery">电量偏低</string>
+    <string name="check_charging">充电中</string>
+    <string name="check_off">手表已离腕</string>
+    <string name="check_open">应用使用中</string>
+    <string name="check_sleep">睡眠期间监测已暂停</string>
+    <string name="check_signal">无清晰信号</string>
+    <string name="check_rejected">信号被拒收</string>
+    <string name="check_unconfirmed">偏低读数未确认</string>
+    <string name="check_success">已完成</string>
+    <string name="check_all">查看全部尝试</string>
+</resources>

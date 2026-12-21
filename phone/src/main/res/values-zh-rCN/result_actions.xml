@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Copyright (C) 2026 Selin and Heartline contributors -->
+<resources>
+    <string name="result_more">更多操作</string>
+    <string name="result_edit_symptoms">编辑症状</string>
+    <string name="result_history">在历史记录中查看</string>
+    <string name="result_personal">个人信息</string>
+    <string name="result_private">已隐藏姓名和年龄</string>
+    <string name="result_advanced">高级选项</string>
+    <string name="result_ai">询问 AI</string>
+    <string name="result_text">查看并编辑文本</string>
+    <string name="result_confirm_delete">删除此条读数？</string>
+    <string name="result_delete_warning">这会从此手机删除该记录，并请求从手表同步移除。此操作无法撤销。</string>
+    <string name="result_remove">删除</string>
+    <string name="result_overview">仅概览</string>
+    <string name="result_full">完整报告</string>
+    <string name="result_excerpt">局部图片 · 如需完整报告请选择 PDF。</string>
+</resources>
