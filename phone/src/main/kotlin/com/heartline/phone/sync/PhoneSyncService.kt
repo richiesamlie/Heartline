@@ -27,10 +27,22 @@ class PhoneSyncService : WearableListenerService() {
     private val remoteLogs: RemoteLogs by inject()
     private val inbox: WatchLogInbox by inject()
     private val messageQueue: SyncMessageQueue by inject()
+    private val emergency: com.heartline.phone.emergency.EmergencyCenter by inject()
     // App-wide scope: a save must not be cancelled when this short-lived service is destroyed.
     private val scope: CoroutineScope by inject(APP_SCOPE)
 
     override fun onMessageReceived(event: MessageEvent) {
+        if (event.path == com.heartline.phone.emergency.EmergencyCenter.HELP_PATH) {
+            val command = event.data.decodeToString()
+            scope.launch {
+                runCatching { emergency.command(command) }
+                    .onFailure { e ->
+                        if (e is CancellationException) throw e
+                        HLog.w("Heartline/Help", "watch help command failed", e)
+                    }
+            }
+            return
+        }
         val envelope = Envelope(event.path, event.data)
         val handleTask: suspend () -> Unit = {
             runCatching {

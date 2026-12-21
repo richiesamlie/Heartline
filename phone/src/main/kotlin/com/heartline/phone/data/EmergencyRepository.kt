@@ -22,7 +22,15 @@ import kotlinx.serialization.json.Json
 data class EmergencyDirectoryEntity(
     @PrimaryKey val id: Int = 1,
     val payload: ByteArray,
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is EmergencyDirectoryEntity) return false
+        return id == other.id && payload.contentEquals(other.payload)
+    }
+
+    override fun hashCode(): Int = 31 * id + payload.contentHashCode()
+}
 
 @Entity(tableName = "emergency_events")
 data class EmergencyEpisodeEntity(

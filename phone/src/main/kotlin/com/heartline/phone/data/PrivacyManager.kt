@@ -40,6 +40,8 @@ class PrivacyManager(
     private val diagnostics: DiagnosticsRepository,
     private val updates: UpdateRepository,
     private val sync: () -> PhoneSyncEngine,
+    private val onDeleteEmergencyReading: suspend (String) -> Unit = {},
+    private val onEraseEmergency: suspend (Boolean) -> Unit = {},
 ) {
     enum class State { IDLE, BUSY, CLEARED, FAILED }
 
@@ -56,6 +58,7 @@ class PrivacyManager(
         val reading = record.summary as? RecordSummary.BloodPressure
         val request = Erasure(UUID.randomUUID().toString(), EraseScope.RECORD, System.currentTimeMillis(), id, reading?.sessionId)
         if (reading != null) {
+            onDeleteEmergencyReading(id)
             bp.deleteReading(id, record.startedAtMs, reading.sessionId)
             heart.deleteReadingAlerts(id)
             notifications.cancel("bp-$id", 0)
@@ -97,6 +100,7 @@ class PrivacyManager(
 
     private suspend fun clearHistory(kind: EraseScope) {
         val request = Erasure(UUID.randomUUID().toString(), kind, System.currentTimeMillis())
+        onEraseEmergency(kind == EraseScope.RESET)
         val alerts = heart.alerts.first()
         clearExports()
         records.deleteAll()

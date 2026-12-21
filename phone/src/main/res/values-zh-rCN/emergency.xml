@@ -1,0 +1,196 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Channels & notifications -->
+    <string name="emergency_channel_name">紧急联系人</string>
+    <string name="emergency_title">紧急求助</string>
+    <string name="emergency_hub_title">紧急联系人</string>
+    <string name="emergency_hub_subtitle">短信提醒、求助请求与演练</string>
+    <string name="emergency_disclaimer">仅供信任联系人使用。如遇紧急情况，请拨打当地急救电话。可能产生运营商短信费用，且不保证送达。</string>
+    <string name="emergency_enable_requests">启用求助请求</string>
+    <string name="emergency_shortcut_home">在首页显示快捷入口</string>
+    <string name="emergency_tile_label">请求帮助</string>
+
+    <!-- Readiness -->
+    <string name="emergency_status_checking">正在检查可用状态…</string>
+    <string name="emergency_status_unavailable">暂时不可用</string>
+    <string name="emergency_status_not_set_up">尚未设置</string>
+    <string name="emergency_status_off">已关闭</string>
+    <string name="emergency_status_finish_setup">请先完成设置以启用提醒</string>
+    <string name="emergency_status_action_required">需要操作</string>
+    <string name="emergency_status_manual_sos">手动求助</string>
+    <string name="emergency_status_confirm_each">逐条确认短信</string>
+    <string name="emergency_status_automatic_ready">自动提醒已就绪</string>
+
+    <!-- Menu items & pages -->
+    <string name="emergency_page_contacts">紧急联系人</string>
+    <string name="emergency_page_contact">联系人</string>
+    <string name="emergency_page_automatic">自动提醒</string>
+    <string name="emergency_page_contents">短信内容</string>
+    <string name="emergency_page_delivery">发送方式与权限</string>
+    <string name="emergency_page_practice">演练与测试</string>
+    <string name="emergency_page_activity">近期记录</string>
+    <string name="emergency_page_explore">了解 Heartline</string>
+    <string name="emergency_contacts_count">%1$d 位启用 · 已保存 %2$d/3</string>
+    <string name="emergency_triggers_count">已选 %1$d 项</string>
+    <string name="emergency_contacts_intro">最多添加三位同意接收私密短信的信任联系人。添加联系人后即可启用求助请求。</string>
+    <string name="emergency_add_contact">添加联系人</string>
+    <string name="emergency_contact_active_chevron">已启用 ›</string>
+    <string name="emergency_contact_off_chevron">已停用 ›</string>
+    <string name="emergency_contact_removed">已移除的联系人</string>
+    <string name="emergency_contact_masked">%1$s · ••• %2$s</string>
+
+    <!-- Contact editor -->
+    <string name="emergency_pick_contact">从通讯录选择</string>
+    <string name="emergency_field_name">姓名</string>
+    <string name="emergency_field_number">带国家/地区区号的号码</string>
+    <string name="emergency_field_number_error">请输入以 + 和国家/地区区号开头的唯一手机号码。</string>
+    <string name="emergency_field_relation">关系（可选）</string>
+    <string name="emergency_field_active">启用</string>
+    <string name="emergency_field_sms_language">短信语言</string>
+    <string name="emergency_sms_lang_auto">跟随应用语言</string>
+    <string name="emergency_sms_lang_en">English</string>
+    <string name="emergency_sms_lang_zh_cn">简体中文</string>
+    <string name="emergency_field_use_shared">使用通用短信设置</string>
+    <string name="emergency_field_consent">此人已同意接收我的提醒</string>
+    <string name="emergency_save_contact">保存联系人</string>
+    <string name="emergency_remove_contact">移除联系人</string>
+    <string name="emergency_confirm_remove">确认移除</string>
+
+    <!-- Message contents -->
+    <string name="emergency_contents_title">此人可以看到哪些信息？</string>
+    <string name="emergency_contents_privacy">所选详情可能涉及健康信息。短信未经过端到端加密。</string>
+    <string name="emergency_detail_name">常用称呼</string>
+    <string name="emergency_detail_age">年龄</string>
+    <string name="emergency_detail_time">日期与时间</string>
+    <string name="emergency_detail_type">提醒类型</string>
+    <string name="emergency_detail_value">测量数值</string>
+    <string name="emergency_detail_assessment">Heartline 评估</string>
+    <string name="emergency_location_note">仅在求助时请求位置；如无法获取，则发送不含位置的短信。</string>
+    <string name="emergency_detail_coordinates">坐标</string>
+    <string name="emergency_detail_map_link">地图链接</string>
+    <string name="emergency_detail_note">个人备注（可选）</string>
+    <string name="emergency_sample_title">示例短信</string>
+    <string name="emergency_sample_name">小安</string>
+    <string name="emergency_sample_value">142 bpm</string>
+    <string name="emergency_sample_parts">约 %1$d 条短信 · 可能产生运营商费用</string>
+    <string name="emergency_save_shared">保存通用设置</string>
+
+    <!-- Triggers -->
+    <string name="emergency_trigger_high">持续心率偏高</string>
+    <string name="emergency_trigger_low">持续心率偏低</string>
+    <string name="emergency_trigger_oxygen">血氧偏低</string>
+    <string name="emergency_trigger_pressure">重复血压提醒</string>
+    <string name="emergency_trigger_sos">请求帮助</string>
+    <string name="emergency_trigger_safe">我没事</string>
+    <string name="emergency_trigger_test">测试短信</string>
+
+    <!-- Automatic alerts & delivery -->
+    <string name="emergency_auto_title">自动提醒</string>
+    <string name="emergency_auto_reminders_title">提醒通知</string>
+    <string name="emergency_auto_body">确认触发提醒后，你有 60 秒时间取消。请先处理当前提醒，再修改设置。</string>
+    <string name="emergency_manual_body">请打开通知并逐条确认发送短信。</string>
+    <string name="emergency_delivery_title">发送方式</string>
+    <string name="emergency_delivery_notifications">通知 · %1$s</string>
+    <string name="emergency_delivery_countdown">倒计时 · %1$s</string>
+    <string name="emergency_delivery_sms">短信 · %1$s</string>
+    <string name="emergency_state_allowed">已允许</string>
+    <string name="emergency_state_available">可用</string>
+    <string name="emergency_state_direct">直接发送</string>
+    <string name="emergency_state_confirm_each">逐条确认</string>
+    <string name="emergency_open_settings_hint">请在 Android 系统设置中检查权限。</string>
+    <string name="emergency_allow_notifications">允许通知</string>
+    <string name="emergency_direct_sim_hint">直接发送短信使用系统默认短信 SIM 卡，请在 Android SIM 设置中选择。更换 SIM 卡后需重新确认。</string>
+    <string name="emergency_allow_sms">允许短信权限</string>
+    <string name="emergency_choose_default_sim">请在 Android 设置中选择默认短信 SIM 卡。</string>
+    <string name="emergency_send_direct_sim">使用 SIM 卡 %1$d 直接发送</string>
+    <string name="emergency_exact_alarm_hint">需要精准闹钟权限以确保取消倒计时准确触发。</string>
+    <string name="emergency_allow_alarms">允许闹钟权限</string>
+    <string name="emergency_bg_location_hint">触发自动提醒时，即使 Heartline 已关闭也可附带位置。不会持续定位。</string>
+    <string name="emergency_review_bg_location">查看后台位置权限</string>
+    <string name="emergency_bg_location_toggle">自动提醒时附带位置</string>
+    <string name="emergency_play_edition_hint">此版本将打开短信应用，由你逐条确认发送。</string>
+    <string name="emergency_location_unavailable">位置不可用 · 短信将不包含位置信息。</string>
+    <string name="emergency_review_permissions">查看应用权限</string>
+
+    <!-- Practice, manual actions & countdown -->
+    <string name="emergency_practice_intro">演练倒计时不会发送任何短信。独立的“测试短信”会发送真实短信。</string>
+    <string name="emergency_try_simulation">开始模拟演练</string>
+    <string name="emergency_send_test">发送测试短信</string>
+    <string name="emergency_explore_heartline">了解 Heartline</string>
+    <string name="emergency_practice_complete_status">演练完成 · 未发送任何短信</string>
+    <string name="emergency_simulation_heading">模拟演练 · 不会发送短信</string>
+    <string name="emergency_simulation_body">练习取消一次求助请求。</string>
+    <string name="emergency_countdown_body">你的联系人将分别收到独立短信。</string>
+    <string name="emergency_countdown_seconds">%1$d 秒</string>
+    <string name="emergency_action_safe">我没事</string>
+    <string name="emergency_action_send_now">立即求助</string>
+    <string name="emergency_action_request_help">请求帮助</string>
+    <string name="emergency_action_send_draft">准备草稿</string>
+    <string name="emergency_action_send_direct">立即发送</string>
+    <string name="emergency_action_prepare_messages">准备短信</string>
+    <string name="emergency_action_prepare_individual">逐条准备短信</string>
+    <string name="emergency_action_review">查看</string>
+    <string name="emergency_action_send_safe">发送“我没事”</string>
+    <string name="emergency_action_cancel">取消</string>
+    <string name="emergency_confirm_real_sms">真实短信 · 可能产生运营商费用\n%1$s</string>
+    <string name="emergency_manual_draft_title">逐条准备短信</string>
+    <string name="emergency_manual_draft_body">选择每位联系人以在短信应用中打开草稿，并由你确认发送。</string>
+    <string name="emergency_open_sms_app">为 %1$s 打开短信应用</string>
+    <string name="emergency_no_sms_app">此手机上没有可用的短信应用。</string>
+
+    <!-- Activity log, phases, origins, delivery states -->
+    <string name="emergency_activity_empty">此时段内没有紧急提醒记录。</string>
+    <string name="emergency_activity_meta">%1$s · %2$s</string>
+    <string name="emergency_receipt_row">%1$s · %2$s</string>
+    <string name="emergency_origin_phone">手机</string>
+    <string name="emergency_origin_watch">手表</string>
+    <string name="emergency_origin_health_alert">健康提醒</string>
+    <string name="emergency_phase_countdown">倒计时中</string>
+    <string name="emergency_phase_manual_only">仅手动确认</string>
+    <string name="emergency_phase_submitting">正在提交</string>
+    <string name="emergency_phase_submitted">已提交</string>
+    <string name="emergency_phase_check_delivery">请检查送达状态</string>
+    <string name="emergency_phase_cancelled">已取消</string>
+    <string name="emergency_phase_expired">已过期</string>
+    <string name="emergency_phase_unavailable">不可用</string>
+    <string name="emergency_phase_replaced_by_sos">已被手动求助替代</string>
+    <string name="emergency_phase_too_late">已超时，请在手机上查看</string>
+    <string name="emergency_phase_practice_complete">演练完成</string>
+    <string name="emergency_phase_review_contacts">请在手机上检查联系人</string>
+    <string name="emergency_phase_finish_setup">请在手机上完成设置</string>
+    <string name="emergency_phase_no_active">没有启用的联系人</string>
+    <string name="emergency_phase_already_requested">已发出请求</string>
+    <string name="emergency_phase_confirm_on_phone">请在手机上确认</string>
+    <string name="emergency_delivery_unknown">未知</string>
+    <string name="emergency_delivery_sent">已发送</string>
+    <string name="emergency_delivery_delivered">已送达</string>
+    <string name="emergency_delivery_failed">失败</string>
+
+    <!-- Errors & notifications -->
+    <string name="emergency_error_unlock">无法解锁联系人数据，请解锁手机后重试。</string>
+    <string name="emergency_error_save">无法保存，请检查设备安全设置。</string>
+    <string name="emergency_error_resolve_pending">请先处理当前提醒</string>
+    <string name="emergency_error_submit">无法确认是否提交，请先查看近期记录后再重试。</string>
+    <string name="emergency_notify_manual_body">打开以逐条准备短信</string>
+    <string name="emergency_notify_countdown_body">将在一分钟后发送求助请求</string>
+    <string name="emergency_notify_confirm_body">打开以逐条发送短信</string>
+    <string name="emergency_notify_submitted_body">已提交 %1$d/%2$d 条，请查看各自状态。</string>
+
+    <!-- Home reminder card -->
+    <string name="emergency_reminder_issue_title">检查紧急联系人</string>
+    <string name="emergency_reminder_issue_body">依赖自动提醒前，请先检查默认 SIM 卡和相关权限。</string>
+    <string name="emergency_reminder_issue_action">查看设置</string>
+    <string name="emergency_reminder_setup_title">保持联系</string>
+    <string name="emergency_reminder_setup_body">选择通过短信联系的信任亲友，并自主控制分享内容。</string>
+    <string name="emergency_reminder_setup_action">设置联系人</string>
+
+    <!-- Outgoing SMS text (resolved in each contact's chosen language or current app language) -->
+    <string name="emergency_sms_test_only">仅为测试短信，无需帮助。</string>
+    <string name="emergency_sms_safe_now">我现在没事了，谢谢关心。</string>
+    <string name="emergency_sms_need_help">我可能需要帮助，请立即联系我。</string>
+    <string name="emergency_sms_age">%1$d 岁</string>
+    <string name="emergency_sms_estimated">估算值 %1$s</string>
+    <string name="emergency_sms_assess_pressure">请使用上臂式血压计确认。</string>
+    <string name="emergency_sms_assess_oxygen">重复检测后仍偏低。</string>
+    <string name="emergency_sms_assess_hr">超出心率提示范围。</string>
+</resources>

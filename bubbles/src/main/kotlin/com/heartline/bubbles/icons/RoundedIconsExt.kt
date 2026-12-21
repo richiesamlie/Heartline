@@ -588,4 +588,3 @@ val Icons.Rounded.School: ImageVector
 
 @Volatile
 private var _school: ImageVector? = null
-

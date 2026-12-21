@@ -125,4 +125,3 @@ val Icons.AutoMirrored.Rounded.Message: ImageVector
 
 @Volatile
 private var _message: ImageVector? = null
-
