@@ -68,6 +68,8 @@ class MainActivityRouteTest {
 
     @Test fun externalRoutesAllowBreathingScreen() {
         assertTrue(WatchRoutes.isExternal(WatchRoutes.BREATHE))
+        assertTrue(WatchRoutes.isExternal(WatchRoutes.alert("abc-123_4:5.6")))
+        assertFalse(WatchRoutes.isExternal("alerts/bad/path"))
     }
 
     @Test fun externalQuickRoutesRejectUnsupportedMetrics() {

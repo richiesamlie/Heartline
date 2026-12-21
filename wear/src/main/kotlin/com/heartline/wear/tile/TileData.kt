@@ -13,9 +13,9 @@ import com.heartline.shared.profile.TemperatureBaseline
 import com.heartline.wear.format.WatchRecordFormat
 import com.heartline.wear.monitor.HeartToday
 import com.heartline.shared.model.Metric
+import com.heartline.shared.model.Temperature
 import java.time.Instant
 import java.time.ZoneId
-import java.util.Locale
 
 /** What the tiles and complications show; built from local history so they work without the phone. */
 data class TileData(
@@ -32,7 +32,7 @@ data class TileData(
     val stressScore: Int? = null,
     val stressLevel: StressLevel? = null,
     val hrvMs: Int? = null,
-    /** Skin temperature: change from the user's baseline when known, else the reading (°C). */
+    /** Skin temperature: change from the user's baseline when known, else the reading, in the selected unit. */
     val temperature: String? = null,
     /** Today's hourly heart-rate ranges up to now, oldest first (up to 12 hours; null = no reading). */
     val heartHours: List<IntRange?> = emptyList(),
@@ -53,7 +53,6 @@ data class TileData(
 ) {
     /** Latest body composition, with the body-fat change since the one before. */
     data class Body(val fatPercent: Float, val muscleKg: Float?, val weightKg: Float?, val fatChange: Float?)
-
 
     companion object {
         fun from(
@@ -79,8 +78,8 @@ data class TileData(
             val temps = recent.mapNotNull { (it.summary as? RecordSummary.SkinTemperature)?.skinCelsius }
             val temperature = temps.firstOrNull()?.let { latest ->
                 TemperatureBaseline.deviation(latest, temps.drop(1))?.let {
-                    String.format(Locale.US, "%+.1f°", WatchRecordFormat.toDisplayDelta(it, fahrenheit))
-                } ?: String.format(Locale.US, "%.1f°", WatchRecordFormat.toDisplayTemp(latest, fahrenheit))
+                    Temperature.format(it.toDouble(), fahrenheit, delta = true)
+                } ?: Temperature.format(latest.toDouble(), fahrenheit)
             }
             return TileData(
                 heartRate = heart?.bpm ?: heartRate,
@@ -91,7 +90,7 @@ data class TileData(
                 heartMax = heart?.max,
                 ecgResult = (ecg?.summary as? RecordSummary.Ecg)?.result,
                 ecgAtMs = ecg?.startedAtMs,
-                bpCategory = bpSummary?.let { BpCategory.of(it.systolic, it.diastolic) },
+                bpCategory = bpSummary?.takeUnless(WatchRecordFormat::needsReview)?.let { BpCategory.of(it.systolic, it.diastolic) },
                 spo2 = spo2?.percent,
                 stressScore = stress?.score,
                 stressLevel = stress?.let { StressIndex.level(it.score) },

@@ -91,6 +91,14 @@ class WatchBpStore(context: Context) {
             prefs.edit().putString(KEY_LAST, value?.let { Protocol.json.encodeToString(it) }).apply()
         }
 
+    /** Clears learned BP feature history and cached last reading. */
+    @Synchronized
+    fun clearHistory() {
+        historyCache = emptyList()
+        lastReadingCache = null
+        prefs.edit().remove(KEY_HISTORY).remove(KEY_LAST).apply()
+    }
+
     /** Keeps the latest [MAX_HISTORY] in-range readings' features (without their pulse shape, to stay small). */
     @Synchronized
     fun addHistory(features: PpgFeatureVector) {

@@ -32,7 +32,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -74,25 +73,38 @@ import kotlin.math.roundToInt
 fun WeightConfirmScreen(initialKg: Float, onConfirm: (Float) -> Unit) {
     var kg by remember { mutableFloatStateOf(if (initialKg > 0) initialKg else 70f) }
     val color = WearColors.metric(Metric.BODY_COMPOSITION)
+    val small = isSmallRound()
+    val buttonSize = if (small) 36.dp else 44.dp
     fun step(d: Float) {
         kg = (((kg + d) * 10).roundToInt() / 10f).coerceIn(25f, 300f)
     }
     RotaryNumberInput(kg, { kg = it }, step = 0.1f, range = 25f..300f, accent = color) {
         ActionScreen(stringResource(R.string.action_continue), onAction = { onConfirm(kg) }) {
             Text(stringResource(R.string.body_weight_title), style = MaterialTheme.typography.titleSmall, color = color)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(vertical = 2.dp)) {
-                FilledTonalIconButton(onClick = { step(-0.1f) }, modifier = Modifier.size(48.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (small) 2.dp else 4.dp),
+                modifier = Modifier.padding(vertical = 2.dp),
+            ) {
+                FilledTonalIconButton(onClick = { step(-0.1f) }, modifier = Modifier.size(buttonSize)) {
                     Icon(Icons.Rounded.Remove, contentDescription = "−0.1", modifier = Modifier.size(16.dp))
                 }
                 Row(verticalAlignment = Alignment.Bottom) {
                     RollingNumber(
                         kg,
                         { "%.1f".format(it) },
-                        if (isSmallRound()) MaterialTheme.typography.displaySmall else MaterialTheme.typography.displayMedium,
+                        if (small) MaterialTheme.typography.titleLarge else MaterialTheme.typography.displaySmall,
                     )
-                    Text(" kg", style = MaterialTheme.typography.bodyMedium, color = WearColors.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+                    Text(
+                        " kg",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = WearColors.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(bottom = if (small) 2.dp else 4.dp),
+                    )
                 }
-                FilledTonalIconButton(onClick = { step(0.1f) }, modifier = Modifier.size(48.dp)) {
+                FilledTonalIconButton(onClick = { step(0.1f) }, modifier = Modifier.size(buttonSize)) {
                     Icon(Icons.Rounded.Add, contentDescription = "+0.1", modifier = Modifier.size(16.dp))
                 }
             }
@@ -101,15 +113,16 @@ fun WeightConfirmScreen(initialKg: Float, onConfirm: (Float) -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = WearColors.onSurfaceVariant,
                 textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = if (small) 12.dp else 8.dp),
             )
         }
     }
 }
 
 /**
- * Body composition result as one scrolling page (bezel or swipe): a hero ring with body fat and
- * body type, then a card per measure, each animating in (count-up, range bar, fade and slide)
- * as it scrolls into view. [previous]: the last result, for the change on each card.
+ * Body composition result as one scrolling page (bezel or swipe): a hero ring with body fat,
+ * then a card per measure, each animating in as it scrolls into view.
+ * [previous]: the last result, for the change on each card.
  */
 @Composable
 fun BodyResultScreen(report: BodyReport, previous: BodyReport?, onDone: () -> Unit = {}, animate: Boolean = true, firstItem: Int = 0) {
@@ -136,7 +149,7 @@ fun BodyResultScreen(report: BodyReport, previous: BodyReport?, onDone: () -> Un
                 report.bmrKcal?.let { add(Stat(R.string.body_bmr, it.toFloat(), 0, "kcal", previous?.bmrKcal?.toFloat(), null)) }
                 report.fatFreeMassKg?.let { add(Stat(R.string.body_fat_free, it, 1, "kg", previous?.fatFreeMassKg, null)) }
             }
-            items(cards.size) { i -> StatCard(cards[i], color, animate) }
+            items(cards.size) { i -> StatCard(if (report.hasReference && report.reliable) cards[i] else cards[i].copy(range = null), color, animate) }
         }
     }
 }
@@ -178,7 +191,7 @@ private fun BodyHero(report: BodyReport, color: Color, animate: Boolean) {
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 CenteredValue(
-                    "%.1f".format(report.bodyFatPercent * t),
+                    "%.1f".format(report.bodyFatPercent),
                     "%",
                     if (small) MaterialTheme.typography.displaySmall else MaterialTheme.typography.displayMedium,
                     MaterialTheme.typography.bodySmall,
@@ -193,18 +206,7 @@ private fun BodyHero(report: BodyReport, color: Color, animate: Boolean) {
                 Legend(WearColors.onSurfaceVariant, R.string.body_legend_other)
             }
         }
-        report.bodyType?.let { type ->
-            Box(
-                Modifier
-                    .padding(top = 6.dp)
-                    .graphicsLayer { alpha = t; scaleX = 0.8f + 0.2f * t; scaleY = 0.8f + 0.2f * t }
-                    .clip(RoundedCornerShape(50))
-                    .background(color.copy(alpha = 0.18f))
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-            ) {
-                Text(stringResource(type.label), style = MaterialTheme.typography.labelMedium, color = color)
-            }
-        }
+        if (!report.reliable) com.heartline.wear.ui.heart.WatchNote(stringResource(R.string.body_verify_inputs), true)
     }
 }
 
@@ -235,7 +237,7 @@ private fun StatCard(stat: Stat, color: Color, animate: Boolean) {
             level?.let { Text(stringResource(it.label), style = MaterialTheme.typography.labelSmall, color = it.color) }
         }
         Row(verticalAlignment = Alignment.Bottom) {
-            val shown = stat.value * t
+            val shown = stat.value
             Text(
                 if (stat.decimals == 0) "${shown.roundToInt()}" else "%.${stat.decimals}f".format(shown),
                 style = MaterialTheme.typography.titleLarge,

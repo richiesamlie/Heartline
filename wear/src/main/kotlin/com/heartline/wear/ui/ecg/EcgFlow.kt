@@ -111,7 +111,7 @@ fun EcgFlow(
         is EcgMeasureState.Done -> EcgResultScreen(s.result, s.averageBpm, s.metrics, onDone = {
             vm.reset()
             onExit()
-        })
+        }, onRetry = ::startWithPermission)
         is EcgMeasureState.Failed -> SensorErrorScreen(s.problem, onAction = {
             when (s.problem) {
                 SensorProblem.PERMISSION -> {

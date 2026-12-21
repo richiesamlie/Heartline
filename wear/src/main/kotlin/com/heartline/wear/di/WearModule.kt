@@ -94,8 +94,23 @@ val wearModule = module {
     single { get<WatchDatabase>().messages() }
     single { WatchRecordStore(get(), androidContext().filesDir, get(), db = get()) }
     single { WatchSettingsStore(androidContext()) }
-    single { WatchNotifier(androidContext()) }
+    single { WatchNotifier(androidContext()) { get<WatchSettingsStore>().settings.value } }
     single { com.heartline.wear.monitor.SleepEpochCollector() }
+    single { com.heartline.wear.data.LauncherPrefs(androidContext()) }
+    single {
+        com.heartline.wear.data.WatchErasure(
+            context = androidContext(),
+            records = get(),
+            heart = get(),
+            settings = get(),
+            sleepCollector = get(),
+            bp = get(),
+            profile = get(),
+            link = get(),
+            launcher = get(),
+            tiles = get(),
+        )
+    }
     single {
         WatchMonitorOutput(
             get(),
@@ -133,6 +148,9 @@ val wearModule = module {
         WatchSyncEngine(
             get(),
             get<WatchRecordStore>(),
+            onErase = { get<com.heartline.wear.data.WatchErasure>().apply(it) },
+            onAlertPost = { get<WatchNotifier>().alert(it.alert, it.expiresAtMs) },
+            onAlertCancel = { get<WatchNotifier>().dismiss(it) },
             onRemoteDelete = { get<WatchRecordStore>().delete(it) },
             onSettings = { settings ->
                 if (get<WatchSettingsStore>().offer(settings)) BackgroundMonitoring.sync(androidContext(), settings)
@@ -259,6 +277,7 @@ val wearModule = module {
                     deviceName = Build.MODEL,
                     settings = settingsStore.settings.value,
                     features = listOf(
+                        com.heartline.shared.sync.Features.WATCH_ALERTS,
                         com.heartline.shared.sync.Features.REMOTE_MEASURE,
                         com.heartline.shared.sync.Features.REMOTE_CALIBRATION,
                     ),
@@ -319,7 +338,6 @@ val wearModule = module {
         )
         QuickSources(listOf(SdkSpo2Source(gateway), SdkSkinTempSource(gateway), SdkBiaSource(gateway), hr))
     }
-    single { com.heartline.wear.data.LauncherPrefs(androidContext()) }
     viewModel { LauncherViewModel(get(), get(), get(), get(), get()) }
     viewModel {
         val ctx = androidContext()
@@ -339,6 +357,7 @@ val wearModule = module {
         }
     }
     viewModel { HistoryViewModel(get(), get()) }
+    viewModel { com.heartline.wear.ui.heart.AlertViewModel(get(), get()) }
     viewModel {
         val ctx = androidContext()
         com.heartline.wear.ui.sleep.WatchSleepViewModel(

@@ -67,9 +67,7 @@ class StandProbeWorkerTest {
             batches += batch
         }
 
-        override suspend fun enqueueAlert(alert: HealthAlert) = Unit
-
-        override fun notify(alert: HealthAlert) = Unit
+        override suspend fun deliver(alert: HealthAlert) = Unit
     }
 
     @Before

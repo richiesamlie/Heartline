@@ -34,6 +34,7 @@ data class WatchAppUi(
     val userName: String? = null,
     val celebrations: Boolean = true,
     val haptics: Boolean = true,
+    val temperatureFahrenheit: Boolean = false,
     val baselines: Map<Metric, Baseline> = emptyMap(),
 )
 
@@ -64,6 +65,7 @@ class WatchAppViewModel(
             userName = profile?.displayName?.takeIf { monitor.showNameOnWatch && it.isNotBlank() },
             celebrations = monitor.celebrations,
             haptics = monitor.haptics,
+            temperatureFahrenheit = monitor.temperatureFahrenheit,
             // The newest record is usually the one on screen: judge it against the ones before.
             baselines = PersonalBaseline.all(history, now(), exclude = history.firstOrNull()?.id),
         )

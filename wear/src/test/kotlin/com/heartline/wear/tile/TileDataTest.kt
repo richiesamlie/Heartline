@@ -47,7 +47,7 @@ class TileDataTest {
         assertEquals(com.heartline.shared.profile.StressLevel.HIGH, data.stressLevel)
         assertEquals(18, data.hrvMs)
         // 33.4 against the median of the previous readings (33.1).
-        assertEquals("+0.3°", data.temperature)
+        assertEquals("+0.3 °C", data.temperature)
     }
 
     @Test
@@ -57,7 +57,7 @@ class TileDataTest {
         assertEquals("95.0 °F", com.heartline.wear.format.WatchRecordFormat.lastValue(tempMeta, fahrenheit = true))
 
         val singleTile = TileData.from(listOf(tempMeta), 64, null, fahrenheit = true) { null }
-        assertEquals("95.0°", singleTile.temperature)
+        assertEquals("95.0 °F", singleTile.temperature)
 
         val deltaTile = TileData.from(
             listOf(
@@ -70,7 +70,7 @@ class TileDataTest {
             null,
             fahrenheit = true,
         ) { null }
-        assertEquals("+0.5°", deltaTile.temperature)
+        assertEquals("+0.5 °F", deltaTile.temperature)
 
         val strings = mapOf(
             com.heartline.wear.R.string.alert_temp_title to "Warmer",

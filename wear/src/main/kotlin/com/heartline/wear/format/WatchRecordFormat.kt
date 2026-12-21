@@ -3,9 +3,11 @@
 
 package com.heartline.wear.format
 
+import com.heartline.shared.bp.BpEstimator
+import com.heartline.shared.bp.BpSafety
 import com.heartline.shared.model.RecordMeta
 import com.heartline.shared.model.RecordSummary
-import java.util.Locale
+import com.heartline.shared.model.Temperature
 
 /** Shared value formatting for Wear history rows, launcher entries, and tiles. */
 object WatchRecordFormat {
@@ -18,7 +20,16 @@ object WatchRecordFormat {
     fun tempUnit(fahrenheit: Boolean): String = if (fahrenheit) "°F" else "°C"
 
     fun formatTemp(celsius: Float, fahrenheit: Boolean): String =
-        String.format(Locale.US, "%.1f %s", toDisplayTemp(celsius, fahrenheit), tempUnit(fahrenheit))
+        Temperature.format(celsius.toDouble(), fahrenheit)
+
+    fun wideEstimate(summary: RecordSummary.BloodPressure): Boolean =
+        summary.rangeOnly || (summary.uncertainty ?: 0) > BpEstimator.RANGE_ONLY_SD
+
+    fun needsReview(summary: RecordSummary): Boolean = when (summary) {
+        is RecordSummary.BloodPressure -> wideEstimate(summary) || summary.beyondCalibration || summary.safety != BpSafety.NONE
+        is RecordSummary.Spo2 -> summary.lowConfidence
+        else -> false
+    }
 
     fun lastValue(meta: RecordMeta, fahrenheit: Boolean = false): String? = when (val s = meta.summary) {
         is RecordSummary.Ecg -> s.averageBpm?.let { "$it bpm" }

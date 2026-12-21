@@ -10,11 +10,13 @@ import com.heartline.shared.model.RecordSummary
 import com.heartline.wear.data.WatchRecordStore
 import com.heartline.wear.format.WatchRecordFormat
 import com.heartline.wear.monitor.WatchSettingsStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
@@ -35,7 +37,8 @@ class HistoryViewModel(
                 value = WatchRecordFormat.lastValue(meta, fahrenheit),
                 time = DateUtils.getRelativeTimeSpanString(meta.startedAtMs, now(), DateUtils.MINUTE_IN_MILLIS).toString(),
                 synced = row.delivered,
+                meta = meta,
             )
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 }
