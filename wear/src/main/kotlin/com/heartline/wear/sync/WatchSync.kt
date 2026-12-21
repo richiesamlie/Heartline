@@ -229,8 +229,19 @@ class WatchSyncService : WearableListenerService() {
     private val scope: CoroutineScope by inject(APP_SCOPE)
     private val settings: WatchSettingsStore by inject()
     private val output: WatchMonitorOutput by inject()
+    private val help: com.heartline.wear.help.WatchHelpStore by inject()
 
     override fun onMessageReceived(event: MessageEvent) {
+        if (event.path == com.heartline.wear.help.WatchHelpStore.HELP_PATH) {
+            scope.launch {
+                runCatching { help.receive(event.data.decodeToString()) }
+                    .onFailure { e ->
+                        if (e is CancellationException) throw e
+                        HLog.w("Heartline/Sync", "help message failed", e)
+                    }
+            }
+            return
+        }
         val envelope = Envelope(event.path, event.data)
         val handleTask: suspend () -> Unit = {
             runCatching {

@@ -97,6 +97,7 @@ val wearModule = module {
     single { WatchNotifier(androidContext()) { get<WatchSettingsStore>().settings.value } }
     single { com.heartline.wear.monitor.SleepEpochCollector() }
     single { com.heartline.wear.data.LauncherPrefs(androidContext()) }
+    single { com.heartline.wear.help.WatchHelpStore(androidContext(), com.heartline.wear.ui.help.HelpActivity::class.java) }
     single {
         com.heartline.wear.data.WatchErasure(
             context = androidContext(),
@@ -109,6 +110,7 @@ val wearModule = module {
             link = get(),
             launcher = get(),
             tiles = get(),
+            help = get(),
         )
     }
     single {
@@ -153,7 +155,9 @@ val wearModule = module {
             onAlertCancel = { get<WatchNotifier>().dismiss(it) },
             onRemoteDelete = { get<WatchRecordStore>().delete(it) },
             onSettings = { settings ->
-                if (get<WatchSettingsStore>().offer(settings)) BackgroundMonitoring.sync(androidContext(), settings)
+                val store = get<WatchSettingsStore>()
+                if (store.offer(settings)) BackgroundMonitoring.sync(androidContext(), settings)
+                get<WatchSyncEngine>().sendSettings(store.settings.value)
             },
             onCalibration = { get<WatchBpStore>().setCalibration(it) },
             onProfile = { get<WatchProfileStore>().update(it) },
@@ -276,11 +280,15 @@ val wearModule = module {
                     sensorServiceVersion = (get<SensorGateway>().state.value as? GatewayState.Connected)?.serviceVersion,
                     deviceName = Build.MODEL,
                     settings = settingsStore.settings.value,
-                    features = listOf(
-                        com.heartline.shared.sync.Features.WATCH_ALERTS,
-                        com.heartline.shared.sync.Features.REMOTE_MEASURE,
-                        com.heartline.shared.sync.Features.REMOTE_CALIBRATION,
-                    ),
+                    features = buildList {
+                        add(com.heartline.shared.sync.Features.MONITOR_ACK)
+                        add(com.heartline.shared.sync.Features.WATCH_ALERTS)
+                        add(com.heartline.shared.sync.Features.REMOTE_MEASURE)
+                        add(com.heartline.shared.sync.Features.REMOTE_CALIBRATION)
+                        if (!BackgroundMonitoring.canRun(androidContext()) || !BackgroundMonitoring.hasBackgroundPermission(androidContext())) {
+                            add(com.heartline.shared.sync.Features.MONITOR_PERMISSION_REQUIRED)
+                        }
+                    },
                 )
             },
             log = { HLog.i("Heartline/Link", it) },
