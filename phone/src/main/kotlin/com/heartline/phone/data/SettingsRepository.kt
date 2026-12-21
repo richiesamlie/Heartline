@@ -53,6 +53,8 @@ class SettingsRepository internal constructor(
         val DEMO_PURGED = booleanPreferencesKey("demo_purged")
         val MONITOR_JSON = stringPreferencesKey("monitor_json")
         val AI_CONSENT = booleanPreferencesKey("ai_consent")
+        val AI_ENABLED = booleanPreferencesKey("ai_enabled")
+        val AI_LANGUAGE = stringPreferencesKey("ai_language")
         val AI_PROMPT = stringPreferencesKey("ai_prompt")
         val AI_ATTACH_PDF = booleanPreferencesKey("ai_attach_pdf")
         val REPORT_NAME = stringPreferencesKey("report_name")
@@ -82,6 +84,8 @@ class SettingsRepository internal constructor(
         val prompt: String? = null,
         val attachPdf: Boolean = true,
         val reportName: ReportName = ReportName.PREFERRED_NAME,
+        val aiEnabled: Boolean = true,
+        val language: String = "auto",
     )
 
     val sharing: Flow<SharingPrefs> = store.data.map {
@@ -89,7 +93,9 @@ class SettingsRepository internal constructor(
             it[Keys.AI_CONSENT] ?: false,
             it[Keys.AI_PROMPT],
             it[Keys.AI_ATTACH_PDF] ?: true,
-            ReportName.entries.firstOrNull { name -> name.name == it[Keys.REPORT_NAME] } ?: ReportName.PREFERRED_NAME
+            ReportName.entries.firstOrNull { name -> name.name == it[Keys.REPORT_NAME] } ?: ReportName.PREFERRED_NAME,
+            it[Keys.AI_ENABLED] ?: it[Keys.AI_ATTACH_PDF] ?: true,
+            it[Keys.AI_LANGUAGE] ?: "auto",
         )
     }.distinctUntilChanged()
 
@@ -105,8 +111,34 @@ class SettingsRepository internal constructor(
         store.edit { if (prompt.isNullOrBlank()) it.remove(Keys.AI_PROMPT) else it[Keys.AI_PROMPT] = prompt }
     }
 
+    suspend fun setAiEnabled(on: Boolean) {
+        store.edit { it[Keys.AI_ENABLED] = on }
+    }
+
+    suspend fun setAiLanguage(code: String) {
+        store.edit { it[Keys.AI_LANGUAGE] = code }
+    }
+
     suspend fun setAiAttachPdf(on: Boolean) {
-        store.edit { it[Keys.AI_ATTACH_PDF] = on }
+        store.edit {
+            if (it[Keys.AI_ENABLED] == null) it[Keys.AI_ENABLED] = it[Keys.AI_ATTACH_PDF] ?: true
+            it[Keys.AI_ATTACH_PDF] = on
+        }
+    }
+
+    suspend fun clearLimits() {
+        store.edit {
+            it.remove(Keys.HEART_LIMITS)
+            it.remove(Keys.VITALS_LIMITS)
+            it.remove(Keys.STRESS_LIMITS)
+        }
+    }
+
+    suspend fun reset(monitor: MonitorSettings) {
+        store.edit {
+            it.clear()
+            it[Keys.MONITOR_JSON] = Protocol.json.encodeToString(monitor)
+        }
     }
 
     val onboarded: Flow<Boolean> = store.data.map { it[Keys.ONBOARDED] ?: false }.distinctUntilChanged()

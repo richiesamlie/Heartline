@@ -255,6 +255,45 @@ class MigrationTest {
         }
     }
 
+    @Test
+    fun migrate16To17AddsAlertDeliveryAndBpColumns() {
+        helper.createDatabase(DB, 16).use { db ->
+            db.execSQL(
+                "INSERT INTO alerts (id, kind, atMs, bpm, windowCount, read) " +
+                    "VALUES ('a1', 'HIGH_HEART_RATE', 5000, 145, 3, 0)",
+            )
+        }
+        helper.runMigrationsAndValidate(DB, 17, true, HeartlineDatabase.MIGRATION_16_17).use { db ->
+            db.query(
+                "SELECT id, bpRecordId, bpSystolic, bpDiastolic, watchPosted, phonePosted, pendingSinceMs " +
+                    "FROM alerts WHERE id = 'a1'",
+            ).use { c ->
+                c.moveToFirst()
+                assertEquals("a1", c.getString(0))
+                assertEquals(true, c.isNull(1))
+                assertEquals(true, c.isNull(2))
+                assertEquals(true, c.isNull(3))
+                assertEquals(true, c.isNull(4))
+                assertEquals(true, c.isNull(5))
+                assertEquals(true, c.isNull(6))
+            }
+            db.execSQL(
+                "INSERT INTO alerts (id, kind, atMs, bpm, windowCount, read, bpRecordId, bpSystolic, bpDiastolic, " +
+                    "watchPosted, phonePosted, pendingSinceMs) " +
+                    "VALUES ('bp-r1', 'HIGH_HEART_RATE', 6000, NULL, 0, 0, 'r1', 186, 106, 0, 1, 6000)",
+            )
+            db.query("SELECT bpRecordId, bpSystolic, bpDiastolic, watchPosted, phonePosted, pendingSinceMs FROM alerts WHERE id = 'bp-r1'").use { c ->
+                c.moveToFirst()
+                assertEquals("r1", c.getString(0))
+                assertEquals(186, c.getInt(1))
+                assertEquals(106, c.getInt(2))
+                assertEquals(0, c.getInt(3))
+                assertEquals(1, c.getInt(4))
+                assertEquals(6000L, c.getLong(5))
+            }
+        }
+    }
+
     private companion object {
         const val DB = "migration-test.db"
 

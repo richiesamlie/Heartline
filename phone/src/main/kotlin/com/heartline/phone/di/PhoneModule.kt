@@ -28,7 +28,9 @@ import com.heartline.phone.bp.BpRefiner
 import com.heartline.phone.bp.PapageiEmbedder
 import com.heartline.phone.ecg.EcgSecondOpinion
 import com.heartline.phone.data.BpRepository
+import com.heartline.phone.data.ErasureQueue
 import com.heartline.phone.data.HeartRepository
+import com.heartline.phone.data.PrivacyManager
 import com.heartline.phone.data.ProfileRepository
 import com.heartline.phone.export.DataExporter
 import com.heartline.phone.heart.PosturalAlertEvaluator
@@ -96,6 +98,22 @@ val phoneModule = module {
     }
     single { SyncMessageQueue(get(APP_SCOPE)) { HLog.w("Heartline/Sync", "queued message failed", it) } }
     single { HeartlineDatabase.create(androidContext()) }
+    single { ErasureQueue(androidContext()) }
+    single {
+        PrivacyManager(
+            context = androidContext(),
+            scope = get(APP_SCOPE),
+            queue = get(),
+            records = get(),
+            heart = get(),
+            bp = get(),
+            settings = get(),
+            profile = get(),
+            diagnostics = get(),
+            updates = get(),
+            sync = { get() },
+        )
+    }
     single { get<HeartlineDatabase>().records() }
     single { WaveStore(androidContext().filesDir) }
     single { RecordRepository(get(), get()) }
@@ -126,7 +144,17 @@ val phoneModule = module {
     single { Updater(androidContext(), get(), get(), BuildConfig.VERSION_NAME, enabled = BuildConfig.UPDATER) }
     single { ProfileRepository(androidContext(), get()) }
     single { get<HeartlineDatabase>().heart() }
-    single { HeartRepository(get()) }
+    single { HeartRepository(get(), onRead = { get<com.heartline.phone.notify.AlertDispatcher>().dismiss(it) }) }
+    single {
+        com.heartline.phone.notify.AlertDispatcher(
+            heart = get(),
+            notifier = get(),
+            features = get(),
+            settings = get(),
+            scope = get(APP_SCOPE),
+            transport = get(),
+        )
+    }
     single {
         val sender = get<PhoneSyncSender>()
         com.heartline.phone.sleep.SleepMlEvaluator.fromAssets(
@@ -150,12 +178,13 @@ val phoneModule = module {
                     .filter { r -> (r.summary as? RecordSummary.Ecg)?.symptoms?.any { it in HeartRepository.FELT } == true }
                     .map { it.startedAtMs }
             },
+            dispatchAlerts = true,
         )
     }
     single {
         val settings = get<SettingsRepository>()
         val updates = get<UpdateRepository>()
-        val notifier = get<PhoneNotifier>()
+        val dispatcher = get<com.heartline.phone.notify.AlertDispatcher>()
         HeartIngestionCoordinator(
             heart = get(),
             evaluator = get(),
@@ -165,13 +194,13 @@ val phoneModule = module {
             onStressLimits = settings::saveStressLimits,
             watchVersion = { updates.prefs.first().watchVersion },
             posturalScope = get(APP_SCOPE),
-            onAlert = notifier::alert,
+            onAlertId = dispatcher::dispatch,
         )
     }
     single { RemoteLogs(send = get<PhoneSyncSender>()::requestLogs) }
     // The watch's finished log segments and raw sensor sessions, moved here as they're done.
     single { WatchLogArchive(java.io.File(androidContext().filesDir, "watch-logs"), WATCH_ARCHIVE_BYTES) }
-    single { WatchLogInbox(get(), ack = get<PhoneSyncSender>()::ackArchive) }
+    single { WatchLogInbox(get(), canStore = { get<ErasureQueue>().canStoreLogs() }, ack = get<PhoneSyncSender>()::ackArchive) }
     single {
         DiagnosticsRepository(
             androidContext(),
@@ -181,6 +210,7 @@ val phoneModule = module {
             get(),
             sendSettings = get<PhoneSyncSender>()::sendSettings,
             archive = get(),
+            queue = get(),
         )
     }
     single { get<HeartlineDatabase>().bp() }
@@ -220,14 +250,17 @@ val phoneModule = module {
         BpRefiner(get(), get(), embedders = { listOf(MorphologyEmbedder, papageiEmbedder) })
     }
     single {
-        val notifier = get<PhoneNotifier>()
+        val heart = get<HeartRepository>()
+        val dispatcher = get<com.heartline.phone.notify.AlertDispatcher>()
         val context = androidContext()
         RecordIngestionCoordinator(
             records = get(),
             bpRefiner = get(),
             secondOpinion = get(),
             profiles = get(),
-            onBpSafety = notifier::bpSafety,
+            onBpSafety = { id, atMs, reading ->
+                if (heart.pressureAlert(id, atMs, reading)) dispatcher.dispatch("bp-$id")
+            },
             scope = get(APP_SCOPE),
             enqueueEnrichment = { id, safety -> com.heartline.phone.sync.RecordEnrichmentWorker.enqueue(context, id, safety) },
         )
@@ -274,6 +307,9 @@ val phoneModule = module {
         val profiles = get<ProfileRepository>()
         val sender = get<PhoneSyncSender>()
         val notifier = get<PhoneNotifier>()
+        val heart = get<HeartRepository>()
+        val erasures = get<ErasureQueue>()
+        val privacy = get<PrivacyManager>()
         val remoteLogs = get<RemoteLogs>()
         val inbox = get<WatchLogInbox>()
         val measure = get<com.heartline.phone.measure.MeasureSessionManager>()
@@ -282,7 +318,11 @@ val phoneModule = module {
             get(),
             get<RecordIngestionCoordinator>(),
             get<HeartIngestionCoordinator>(),
+            erasures = erasures,
+            onEraseAck = erasures::acknowledge,
+            onDeleteRecord = privacy::deleteRecord,
             onHello = { hello ->
+                erasures.retry()
                 // The watch says hello on start and on every link check: reply with everything it gates on.
                 HLog.i("Heartline/Link", "hello from watch: ${hello.describe()}")
                 updates.setWatchVersion(hello.appVersion)
@@ -295,6 +335,7 @@ val phoneModule = module {
                 profiles.resend()
                 sleepEvaluator.latestStagedSummary()?.let { sender.sendSleepSummary(it) }
             },
+            onAlertRead = { id -> heart.markAlertRead(id) > 0 },
             onCaptureResult = bp::onCaptureResult,
             onSetupRequest = { notifier.setupRequest(it.target) },
             onSettings = { incoming ->
@@ -304,7 +345,9 @@ val phoneModule = module {
                 }
             },
             // Raw blood-pressure session logs (every sensor), kept for the export.
-            onSessionLog = bp::saveSession,
+            onSessionLog = { id, bytes ->
+                if (!erasures.removed(id)) bp.saveSession(id, bytes, erasures.throughMs)
+            },
             onLogs = remoteLogs::onLogs,
             onLogSegment = remoteLogs::onSegment,
             onArchive = inbox::receive,

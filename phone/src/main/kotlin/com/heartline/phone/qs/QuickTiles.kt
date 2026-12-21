@@ -62,6 +62,11 @@ object QuickTilePrefs {
         context.quickTileStore.edit { it[METRIC] = metric.name }
         TileService.requestListeningState(context, ComponentName(context, MeasureQsTile::class.java))
     }
+
+    suspend fun reset(context: Context) {
+        context.quickTileStore.edit { it.clear() }
+        TileService.requestListeningState(context, ComponentName(context, MeasureQsTile::class.java))
+    }
 }
 
 /**

@@ -31,13 +31,23 @@ class PhoneNotifierPrivacyTest {
         val notifier = PhoneNotifier(app)
 
         notifier.alert(HealthAlert("alert-1", AlertKind.HIGH_HEART_RATE, 1_000L, bpm = 148))
-        val alertNotif = notifications.getNotification("alert-1".hashCode())
+        val alertNotif = notifications.getNotification("alert-1", 0)
         assertEquals(Notification.VISIBILITY_PRIVATE, alertNotif.visibility)
         assertNotNull(alertNotif.publicVersion)
         assertFalse(shadowOf(alertNotif.publicVersion).contentTitle.toString().contains("148"))
 
-        notifier.bpSafety(RecordSummary.BloodPressure(186, 106, pulse = 90, uncertainty = 14, confirmed = true))
-        val bpNotif = notifications.getNotification(PhoneNotifier.BP_SAFETY_ID)
+        notifier.alert(
+            HealthAlert(
+                "bp-rec-1",
+                AlertKind.HIGH_HEART_RATE,
+                2_000L,
+                bpm = null,
+                bpRecordId = "rec-1",
+                bpSystolic = 186,
+                bpDiastolic = 106,
+            ),
+        )
+        val bpNotif = notifications.getNotification("bp-rec-1", 0)
         assertEquals(Notification.VISIBILITY_PRIVATE, bpNotif.visibility)
         assertNotNull(bpNotif.publicVersion)
         assertFalse(shadowOf(bpNotif.publicVersion).contentTitle.toString().contains("186"))

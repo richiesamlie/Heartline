@@ -85,7 +85,7 @@ class BpLearningTest {
         val coordinator = com.heartline.phone.sync.RecordIngestionCoordinator(
             records = records,
             bpRefiner = refiner,
-            onBpSafety = { alerts += it },
+            onBpSafety = { _, _, it -> alerts += it },
             scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined),
         )
         records.save(meta, wave)
@@ -223,7 +223,7 @@ class BpLearningTest {
         val coord = RecordIngestionCoordinator(
             records = records,
             bpRefiner = refiner,
-            onBpSafety = { notified += it },
+            onBpSafety = { _, _, it -> notified += it },
             scope = scope,
             enqueueEnrichment = { id, safety -> enqueued += id to safety },
         )

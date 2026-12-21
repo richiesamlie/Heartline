@@ -56,7 +56,10 @@ class UpdaterTest {
     private val repository = UpdateRepository(context, "1.2.0")
     private val source = FakeSource()
 
-    private fun updater(installed: String = "1.2.0") = Updater(context, source, repository, installed, enabled = true)
+    private fun updater(
+        installed: String = "1.2.0",
+        verifier: ((File) -> Unit)? = {},
+    ) = Updater(context, source, repository, installed, enabled = true, packageVerifier = verifier)
 
     @Before
     fun reset() = runBlocking {
@@ -152,11 +155,23 @@ class UpdaterTest {
     @Test
     fun unreadableApkIsRejectedBeforeCreatingInstallSession() = runBlocking {
         try {
-            updater().install(File(dir, "missing.apk"))
+            updater(verifier = null).install(File(dir, "missing.apk"))
             fail("expected unreadable APK to fail")
         } catch (_: Updater.InvalidPackage) {
         }
         assertTrue(context.packageManager.packageInstaller.allSessions.isEmpty())
+    }
+
+    @Test
+    fun invalidPackageDownloadDeletesFilesAndNeverSetsReady() = runBlocking {
+        try {
+            updater(verifier = { throw Updater.InvalidPackage("wrong signature") }).download("1.3.0", apk, sums)
+            fail("expected InvalidPackage to fail download")
+        } catch (_: Updater.InvalidPackage) {
+        }
+        assertNull(repository.current().ready)
+        assertFalse(File(dir, apk.name).exists())
+        assertFalse(File(dir, "${apk.name}.part").exists())
     }
 
     @Test

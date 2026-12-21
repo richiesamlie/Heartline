@@ -561,4 +561,68 @@ class DiagnosticsTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun exportJsonRedactionPreservesValidJsonForBooleanLikeNames() = runTest {
+        val root = File(context.cacheDir, "zip-true-null").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val db = HeartlineDatabase.inMemory(context)
+        try {
+            val t = 1_790_000_000_000L
+            val recorder = BpSessionRecorder("bp000001-x", "bp", t) { t }
+            recorder.note("result", "ok for True Null")
+            val log = recorder.build()
+            val file = File(root, RawSessions.fileName(t, "bp", log.header.id)).apply { writeBytes(log.encode()) }
+
+            val records = com.heartline.phone.data.RecordRepository(db.records(), com.heartline.phone.data.WaveStore(root))
+            records.save(
+                com.heartline.shared.model.RecordMeta(
+                    id = "r1",
+                    kind = com.heartline.shared.model.RecordKind.BLOOD_PRESSURE,
+                    startedAtMs = t,
+                    durationMs = 20_000L,
+                    sampleRateHz = 100,
+                    sampleCount = 0,
+                    summary = com.heartline.shared.model.RecordSummary.BloodPressure(120, 80, pulse = 70, uncertainty = 5, confirmed = true),
+                ),
+                wave = null,
+            )
+
+            HLog.setRedactor(Redactor(listOf("True", "Null", "True Null")))
+            val exporter = PhoneLogExporter(
+                context,
+                SettingsRepository(context),
+                UpdateRepository(context, "1.0.0"),
+                RemoteLogs(send = { false }),
+                records = records,
+            )
+            val bytes = ByteArrayOutputStream()
+            java.util.zip.ZipOutputStream(bytes).use { zip ->
+                exporter.writeAll(
+                    zip,
+                    PhoneLogExporter.LogParts("phone\n", emptyList(), null),
+                    PhoneLogExporter.WatchParts(PhoneLogExporter.LogParts("watch\n", emptyList(), null), listOf(file)),
+                )
+            }
+            val entries = linkedMapOf<String, String>()
+            java.util.zip.ZipInputStream(bytes.toByteArray().inputStream()).use { zip ->
+                generateSequence { zip.nextEntry }.forEach { entries[it.name] = zip.readBytes().decodeToString() }
+            }
+            val headerJson = entries.entries.first { it.key.endsWith("header.json") }.value
+            val parsedHeader = com.heartline.shared.sync.Protocol.json.decodeFromString<com.heartline.shared.bp.BpSessionHeader>(headerJson)
+            assertFalse(headerJson.contains("True Null"))
+            assertTrue(parsedHeader.notes["result"].orEmpty().contains("<name>"))
+
+            val csvRow = entries.getValue("records/records.csv").trim().lines()[1]
+            val summaryJson = csvRow.substringAfter("{\"").let { "{\"$it" }.removeSuffix("\"").replace("\"\"", "\"")
+            val parsedSummary = com.heartline.shared.sync.Protocol.json.decodeFromString<com.heartline.shared.model.RecordSummary>(summaryJson)
+            assertTrue(parsedSummary is com.heartline.shared.model.RecordSummary.BloodPressure && parsedSummary.confirmed)
+        } finally {
+            HLog.setRedactor(Redactor.NONE)
+            db.close()
+            root.deleteRecursively()
+        }
+    }
 }

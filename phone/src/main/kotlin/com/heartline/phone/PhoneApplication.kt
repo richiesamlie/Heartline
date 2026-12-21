@@ -78,6 +78,8 @@ class PhoneApplication : Application() {
             HLog.setRedactor(Redactor.of(runCatching { profiles.profile.first() }.getOrNull()))
             diagnostics.start(scope)
             profiles.profile.onEach { HLog.setRedactor(Redactor.of(it)) }.launchIn(scope)
+            get<com.heartline.phone.data.ErasureQueue>().retry()
+            get<com.heartline.phone.notify.AlertDispatcher>().resumePending()
         }
     }
 

@@ -28,7 +28,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SleepEpochEntity::class,
         SleepStageEntity::class,
     ],
-    version = 16,
+    version = 17,
     exportSchema = true,
 )
 abstract class HeartlineDatabase : RoomDatabase() {
@@ -199,6 +199,18 @@ abstract class HeartlineDatabase : RoomDatabase() {
             }
         }
 
+        /** v17: BP context and cross-device delivery/receipt state on alerts. */
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `alerts` ADD COLUMN `bpRecordId` TEXT")
+                db.execSQL("ALTER TABLE `alerts` ADD COLUMN `bpSystolic` INTEGER")
+                db.execSQL("ALTER TABLE `alerts` ADD COLUMN `bpDiastolic` INTEGER")
+                db.execSQL("ALTER TABLE `alerts` ADD COLUMN `watchPosted` INTEGER")
+                db.execSQL("ALTER TABLE `alerts` ADD COLUMN `phonePosted` INTEGER")
+                db.execSQL("ALTER TABLE `alerts` ADD COLUMN `pendingSinceMs` INTEGER")
+            }
+        }
+
         fun create(context: Context): HeartlineDatabase =
             Room.databaseBuilder(context, HeartlineDatabase::class.java, "heartline.db")
                 .addMigrations(
@@ -217,6 +229,7 @@ abstract class HeartlineDatabase : RoomDatabase() {
                     MIGRATION_13_14,
                     MIGRATION_14_15,
                     MIGRATION_15_16,
+                    MIGRATION_16_17,
                 )
                 .build()
 

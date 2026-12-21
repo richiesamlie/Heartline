@@ -81,8 +81,11 @@ class WatchUpdaterTest {
     private val store = WatchUpdateStore(context, "1.2.0")
     private val source = FakeSource()
 
-    private fun updater(installed: String = "1.2.0", enabled: Boolean = true) =
-        WatchUpdater(context, source, WatchUpdateStore(context, installed), installed, enabled = enabled)
+    private fun updater(
+        installed: String = "1.2.0",
+        enabled: Boolean = true,
+        verifier: ((File) -> Unit)? = {},
+    ) = WatchUpdater(context, source, WatchUpdateStore(context, installed), installed, enabled = enabled, packageVerifier = verifier)
 
     @Before
     fun reset() {
@@ -227,5 +230,17 @@ class WatchUpdaterTest {
             releaseGate.complete(Unit)
             scope.cancel()
         }
+    }
+
+    @Test
+    fun invalidPackageDownloadDeletesFilesAndNeverSetsReady() = runBlocking {
+        try {
+            updater(verifier = { throw WatchUpdater.InvalidPackage("wrong signature") }).download("1.3.0", apk, sums)
+            fail("expected InvalidPackage to fail download")
+        } catch (_: WatchUpdater.InvalidPackage) {
+        }
+        assertNull(WatchUpdateStore(context, "1.2.0").current().ready)
+        assertFalse(File(dir, apk.name).exists())
+        assertFalse(File(dir, "${apk.name}.part").exists())
     }
 }

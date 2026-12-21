@@ -94,6 +94,15 @@ internal interface BpDao {
     @Query("SELECT * FROM bp_validations ORDER BY atMs DESC")
     fun validations(): Flow<List<BpValidationEntity>>
 
+    @Query("SELECT * FROM bp_validations WHERE atMs >= :from AND atMs < :until ORDER BY atMs DESC")
+    fun validationsBetween(from: Long, until: Long): Flow<List<BpValidationEntity>>
+
+    @Query("SELECT createdAtMs FROM bp_calibrations WHERE createdAtMs >= :from AND createdAtMs < :until ORDER BY createdAtMs DESC")
+    fun calibrationsBetween(from: Long, until: Long): Flow<List<Long>>
+
+    @Query("DELETE FROM bp_validations WHERE readingId = :recordId")
+    suspend fun deleteValidation(recordId: String)
+
     @Query("DELETE FROM bp_validations")
     suspend fun deleteValidations()
 }
@@ -175,6 +184,12 @@ class BpRepository internal constructor(
 
     val validations: Flow<List<BpValidation>> = dao.validations().map { list -> list.map { it.toModel() } }
 
+    fun validationsBetween(fromMs: Long, untilMs: Long): Flow<List<BpValidation>> =
+        dao.validationsBetween(fromMs, untilMs).map { list -> list.map { it.toModel() } }
+
+    fun calibrationsBetween(fromMs: Long, untilMs: Long): Flow<List<Long>> =
+        dao.calibrationsBetween(fromMs, untilMs)
+
     suspend fun deleteDemo(): Int {
         dao.deleteDemoValidations()
         return dao.deleteDemo()
@@ -205,11 +220,12 @@ class BpRepository internal constructor(
     }
 
     /** Keeps a raw session log from the watch (every sensor of one measurement or calibration round). */
-    suspend fun saveSession(id: String, bytes: ByteArray) {
+    suspend fun saveSession(id: String, bytes: ByteArray, erasedThroughMs: Long = 0L) {
         val dir = sessionsDir ?: return
         val file = sessionFile(dir, id) ?: return
         // Only a well-formed log is kept.
         val log = runCatching { BpSessionLog.decode(bytes) }.onFailure { HLog.w(TAG, "bad session $id", it) }.getOrNull() ?: return
+        if (erasedThroughMs > 0L && log.header.startedAtMs <= erasedThroughMs) return
         withContext(Dispatchers.IO) {
             sessionLock.withLock {
                 val cuff = pendingCuff.remove(id)
@@ -316,13 +332,43 @@ class BpRepository internal constructor(
         }
     }
 
+    /** A cuff check is also a training point. Remove it from every stored calibration. */
+    suspend fun deleteReading(id: String, atMs: Long, sessionId: String?) {
+        var changed = false
+        calibrationLock.withLock {
+            dao.deleteValidation(id)
+            if (sessionId != null) {
+                sessionLock.withLock {
+                    pendingCuff.remove(sessionId)
+                    withContext(Dispatchers.IO) {
+                        val file = sessionsDir?.let { sessionFile(it, sessionId) }
+                        if (file != null) check(!file.exists() || file.delete())
+                    }
+                }
+            }
+            for (row in dao.all()) {
+                val cal = runCatching { Protocol.json.decodeFromString<BpCalibration>(row.json) }.getOrNull() ?: continue
+                val keep = cal.extraPoints.filterNot { it.atMs == atMs || (sessionId != null && it.sessionId == sessionId) }
+                if (keep.size == cal.extraPoints.size) continue
+                dao.insert(row.copy(json = Protocol.json.encodeToString(cal.copy(extraPoints = keep))))
+                changed = true
+            }
+            if (changed) {
+                val current = calibration.first()?.let { upgradeIfNeededLocked(it) }
+                if (current != null) sender.sendCalibration(current)
+            }
+        }
+    }
+
     suspend fun deleteAll() {
         calibrationLock.withLock {
             sessionLock.withLock {
                 dao.deleteAll()
                 dao.deleteValidations()
                 pendingCuff.clear()
-                withContext(Dispatchers.IO) { sessionsDir?.deleteRecursively() }
+                withContext(Dispatchers.IO) {
+                    sessionsDir?.let { check(!it.exists() || it.deleteRecursively()) }
+                }
             }
         }
         sender.sendCalibration(null)

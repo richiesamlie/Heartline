@@ -32,6 +32,8 @@ class PosturalAlertEvaluator(
     private val symptomTimes: suspend (fromMs: Long) -> List<Long> = { emptyList() },
     private val zone: ZoneId? = null,
     private val newId: () -> String = { UUID.randomUUID().toString() },
+    private val dispatchAlerts: Boolean = false,
+    private val now: () -> Long = System::currentTimeMillis,
 ) {
     private val evalLock = Mutex()
 
@@ -77,6 +79,6 @@ class PosturalAlertEvaluator(
             "postural rise: ${pattern.events} rises on ${pattern.days} days (${events.count { it.source == RiseSource.PROBE }} measured), " +
                 "symptoms=${pattern.withSymptoms} ${alert.describe()}",
         )
-        if (heart.storeAlert(alert)) alert else null
+        if (heart.storeAlert(alert, pendingSinceMs = if (dispatchAlerts) now() else null)) alert else null
     }
 }
