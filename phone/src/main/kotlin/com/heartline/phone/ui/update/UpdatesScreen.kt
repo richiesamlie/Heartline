@@ -37,7 +37,7 @@ import com.heartline.phone.ui.components.ReachabilityScaffold
 import com.heartline.phone.ui.components.RoundedCard
 import com.heartline.phone.ui.components.SectionHeader
 import com.heartline.phone.ui.components.gutter
-import com.heartline.phone.ui.settings.OneUiSwitch
+import com.heartline.phone.ui.components.OneUiSwitch
 import com.heartline.phone.ui.theme.HeartlineTheme
 import com.heartline.phone.update.UpdateDownloadWorker
 import com.heartline.shared.AppInfo

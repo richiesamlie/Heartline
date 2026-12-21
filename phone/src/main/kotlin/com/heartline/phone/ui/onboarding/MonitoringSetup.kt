@@ -40,7 +40,7 @@ import com.heartline.phone.ui.components.ReachabilityScaffold
 import com.heartline.phone.ui.components.RoundedCard
 import com.heartline.phone.ui.components.gutter
 import com.heartline.phone.ui.settings.label
-import com.heartline.phone.ui.settings.OneUiSwitch
+import com.heartline.phone.ui.components.OneUiSwitch
 import com.heartline.phone.ui.theme.HeartlineTheme
 import com.heartline.shared.hr.AlertSensitivity
 import com.heartline.shared.hr.Answer

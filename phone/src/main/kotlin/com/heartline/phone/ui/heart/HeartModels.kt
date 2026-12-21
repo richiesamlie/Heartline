@@ -108,6 +108,8 @@ data class AlertUi(
     val value: Float? = null,
     /** Sent by a watch app version other than the phone's (older algorithms), or null. */
     val otherWatchVersion: String? = null,
+    val event: com.heartline.shared.hr.HealthAlert? = null,
+    val phonePosted: Boolean? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -230,8 +232,28 @@ class AlertsViewModel(
         list.map { it.toUi(HeartSummaries.ecgFollowUp(it, recordings)) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    fun markRead(id: String) = viewModelScope.launch { repository.markAlertRead(id) }
+
     fun markRead() = viewModelScope.launch { repository.markAlertsRead() }
 
     private fun AlertRecord.toUi(ecgRegular: Boolean?) =
-        AlertUi(id, kind, formatter.date(atMs), formatter.time(atMs), bpm, windowCount, read, threshold, context, ecgRegular, normal, trend, vital, value, watchVersion?.takeIf { it != phoneVersion })
+        AlertUi(
+            id = id,
+            kind = kind,
+            date = formatter.date(atMs),
+            time = formatter.time(atMs),
+            bpm = bpm,
+            windows = windowCount,
+            read = read,
+            threshold = threshold,
+            context = context,
+            ecgRegular = ecgRegular,
+            normal = normal,
+            trend = trend,
+            vital = vital,
+            value = value,
+            otherWatchVersion = watchVersion?.takeIf { it != phoneVersion },
+            event = toHealthAlert(),
+            phonePosted = phonePosted,
+        )
 }

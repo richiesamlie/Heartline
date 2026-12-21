@@ -42,6 +42,12 @@ data class BodyDetailUi(val entries: List<BodyEntryUi> = emptyList(), val profil
 
     /** Change of [trend] over [span]: last minus first point, or null with fewer than two points. */
     fun change(trend: BodyTrend, span: BodySpan): Float? = points(trend, span).takeIf { it.size >= 2 }?.let { it.last().second - it.first().second }
+
+    /** Anchors the screen at [id] without showing newer measurements as the headline or trend. */
+    fun through(id: String): BodyDetailUi? {
+        val index = entries.indexOfFirst { it.id == id }
+        return if (index < 0) null else copy(entries = entries.drop(index))
+    }
 }
 
 fun BodyTrend.of(r: BodyReport): Float? = when (this) {

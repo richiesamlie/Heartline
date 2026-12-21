@@ -3,6 +3,7 @@
 
 package com.heartline.phone.ui.settings
 
+import com.heartline.phone.ui.components.OneUiSwitch
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -817,21 +818,5 @@ internal fun <T> ChoiceDialog(title: String, options: List<Pair<String, T>>, sel
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
-    )
-}
-
-@Composable
-fun OneUiSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
-    val colors = HeartlineTheme.colors
-    Switch(
-        checked = checked,
-        onCheckedChange = onChange,
-        colors = SwitchDefaults.colors(
-            checkedThumbColor = Color.White,
-            checkedTrackColor = colors.primary,
-            checkedBorderColor = colors.primary,
-            uncheckedThumbColor = colors.onSurfaceVariant,
-            uncheckedTrackColor = colors.surfaceVariant,
-        ),
     )
 }

@@ -455,4 +455,9 @@ val phoneModule = module {
             },
         )
     }
+    viewModel { com.heartline.phone.ui.history.TodayViewModel(get(), get()) }
+    viewModel { com.heartline.phone.ui.history.HistoryViewModel(get(), get(), get(), get()) }
+    viewModel { com.heartline.phone.ui.history.ReportsViewModel(get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { com.heartline.phone.ui.history.RecordViewModel(get(), get(), get()) }
+    viewModel { com.heartline.phone.ui.history.AppShellViewModel(get(), get(), get(), get(), get()) }
 }

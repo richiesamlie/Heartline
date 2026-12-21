@@ -167,6 +167,11 @@ class PhoneModuleGraphTest {
             assertNotNull(koin.get<OnboardingViewModel>())
             assertNotNull(koin.get<MonitoringSetupViewModel>())
             assertNotNull(koin.get<AlertsViewModel>())
+            assertNotNull(koin.get<com.heartline.phone.ui.history.TodayViewModel>())
+            assertNotNull(koin.get<com.heartline.phone.ui.history.HistoryViewModel>())
+            assertNotNull(koin.get<com.heartline.phone.ui.history.ReportsViewModel>())
+            assertNotNull(koin.get<com.heartline.phone.ui.history.RecordViewModel>())
+            assertNotNull(koin.get<com.heartline.phone.ui.history.AppShellViewModel>())
         } finally {
             runCatching { koin.get<CoroutineScope>(APP_SCOPE).cancel() }
             runCatching { koin.get<HeartlineDatabase>().close() }

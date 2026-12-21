@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import com.android.resources.NightMode
@@ -427,25 +428,32 @@ class PhoneScreenshotTest(private val theme: String) {
     }
 
     @Test fun shareSheet() = shot("share_sheet") {
-        Box(Modifier.background(HeartlineTheme.colors.surface).padding(top = 24.dp)) {
+        Box(Modifier.background(HeartlineTheme.colors.background).background(Color.Black.copy(alpha = .32f)).padding(top = 24.dp)) {
             com.heartline.phone.ui.share.ShareSheetContent(
-                defaultName = "Heartline_ECG_Sara-Karimi_2026-09-24_09-41",
-                aiTargets = listOf(
-                    com.heartline.phone.share.AiTarget("com.anthropic.claude", "Claude", null, acceptsPdf = true),
-                    com.heartline.phone.share.AiTarget("com.openai.chatgpt", "ChatGPT", null, acceptsPdf = true),
-                    com.heartline.phone.share.AiTarget("com.google.android.apps.bard", "Gemini", null, acceptsPdf = false),
-                    com.heartline.phone.share.AiTarget("ai.x.grok", "Grok", null, acceptsPdf = false),
+                title = "ECG",
+                subtitle = "Sep 24, 2026 · 9:41 AM · Inconclusive",
+                defaultName = "Heartline_ECG_2026-09-24_09-41",
+                person = "Sara Karimi",
+                personalName = "Heartline_ECG_Sara-Karimi_2026-09-24_09-41",
+                age = 36,
+                formats = listOf(
+                    com.heartline.phone.ui.share.FormatOption("PDF", "pdf"),
+                    com.heartline.phone.ui.share.FormatOption("Image", "png"),
                 ),
-                formats = listOf(com.heartline.phone.ui.share.FormatOption("PDF", "pdf"), com.heartline.phone.ui.share.FormatOption("Image", "png")),
-                onSave = { _, _ -> },
-                onShare = { _, _ -> },
+                onReview = {},
             )
         }
     }
 
     @Test fun shareSheetNoAi() = shot("share_sheet_no_ai") {
-        Box(Modifier.background(HeartlineTheme.colors.surface).padding(top = 24.dp)) {
-            com.heartline.phone.ui.share.ShareSheetContent(defaultName = null, aiTargets = emptyList())
+        Box(Modifier.background(HeartlineTheme.colors.background).background(Color.Black.copy(alpha = .32f)).padding(top = 24.dp)) {
+            com.heartline.phone.ui.share.ShareSheetContent(
+                title = "Health report",
+                subtitle = "Sep 18 – Sep 24, 2026",
+                defaultName = "Heartline_Report",
+                formats = listOf(com.heartline.phone.ui.share.FormatOption("PDF", "pdf")),
+                onReview = {},
+            )
         }
     }
 

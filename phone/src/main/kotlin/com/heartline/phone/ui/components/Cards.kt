@@ -155,6 +155,28 @@ internal fun SwitchRow(
 }
 
 @Composable
+fun OneUiSwitch(checked: Boolean, onChange: ((Boolean) -> Unit)?) {
+    OneUiSwitch(checked, onChange, enabled = true)
+}
+
+@Composable
+fun OneUiSwitch(checked: Boolean, onChange: ((Boolean) -> Unit)?, enabled: Boolean) {
+    val colors = HeartlineTheme.colors
+    Switch(
+        checked = checked,
+        onCheckedChange = onChange,
+        enabled = enabled,
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = colors.primary.ink(),
+            checkedTrackColor = colors.primary,
+            checkedBorderColor = colors.primary,
+            uncheckedThumbColor = colors.onSurfaceVariant,
+            uncheckedTrackColor = colors.surfaceVariant,
+        ),
+    )
+}
+
+@Composable
 fun SectionHeader(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
