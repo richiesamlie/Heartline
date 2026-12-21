@@ -526,32 +526,44 @@ class DiagnosticsTest {
     }
 
     @Test
-    fun settingsRepositoryDistinctKeysSuppressUnrelatedLimitReemissions() = runTest {
+    fun settingsRepositoryDistinctKeysSuppressUnrelatedLimitReemissions() = runBlocking {
         val dir = java.nio.file.Files.createTempDirectory("settings-distinct-test").toFile()
         val dsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val collectScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
             val store = PreferenceDataStoreFactory.create(scope = dsScope) { File(dir, "settings.preferences_pb") }
             val repo = SettingsRepository(store)
-            var monitorEmissions = 0
-            var sharingEmissions = 0
+            val monitorEmissions = java.util.concurrent.atomic.AtomicInteger(0)
+            val sharingEmissions = java.util.concurrent.atomic.AtomicInteger(0)
+            val monitorReady = CompletableDeferred<Unit>()
+            val sharingReady = CompletableDeferred<Unit>()
             val monitorJob = collectScope.launch {
-                repo.monitor.collect { monitorEmissions++ }
+                repo.monitor.collect {
+                    monitorEmissions.incrementAndGet()
+                    monitorReady.complete(Unit)
+                }
             }
             val sharingJob = collectScope.launch {
-                repo.sharing.collect { sharingEmissions++ }
+                repo.sharing.collect {
+                    sharingEmissions.incrementAndGet()
+                    sharingReady.complete(Unit)
+                }
             }
-            repo.monitor.first()
-            repo.sharing.first()
-            val baseMonitor = monitorEmissions
-            val baseSharing = sharingEmissions
+            withTimeout(5_000) {
+                monitorReady.await()
+                sharingReady.await()
+            }
+            val baseMonitor = monitorEmissions.get()
+            val baseSharing = sharingEmissions.get()
+            assertTrue(baseMonitor >= 1)
+            assertTrue(baseSharing >= 1)
 
             val limits = com.heartline.shared.hr.HeartLimits(60, 52, high = 100, low = 45, sleepLow = 38, exerciseMax = 180)
             repo.saveHeartLimits(limits)
             repo.saveHeartLimits(limits)
             assertEquals(limits, repo.heartLimits.first())
-            assertEquals(baseMonitor, monitorEmissions)
-            assertEquals(baseSharing, sharingEmissions)
+            assertEquals(baseMonitor, monitorEmissions.get())
+            assertEquals(baseSharing, sharingEmissions.get())
 
             monitorJob.cancel()
             sharingJob.cancel()
