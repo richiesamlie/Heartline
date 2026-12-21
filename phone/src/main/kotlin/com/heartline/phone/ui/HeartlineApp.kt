@@ -285,17 +285,6 @@ fun HeartlineApp(
         }
         onDeepLinkHandled()
     }
-    WhatsNewAfterUpdate(BuildConfig.VERSION_NAME, onAllNotes = { navController.navigate(Routes.doc(BundledDoc.CHANGELOG)) })
-    // Stable users are asked once whether to keep diagnostic logs (beta users have them on).
-    val diagnostics: DiagnosticsViewModel = koinViewModel()
-    val diagnosticsUi by diagnostics.ui.collectAsStateWithLifecycle()
-    var askedNow by rememberSaveable { mutableStateOf(false) }
-    if (diagnosticsUi.shouldAsk && !askedNow) {
-        DiagnosticsQuestion { keep ->
-            askedNow = true
-            diagnostics.setEnabled(keep)
-        }
-    }
     // One opener for every "Measure on watch" button, with a snackbar saying what happened.
     val opener: OpenOnWatchViewModel = koinViewModel()
     LaunchedEffect(opener) {
@@ -327,6 +316,26 @@ fun HeartlineApp(
     // A screen opened on its own (from a widget…) has nothing under it: Back leaves the app.
     val standalone = backStack != null && navController.previousBackStackEntry == null && tabs.none { it.route == route }
     val goBack: () -> Unit = { if (navController.previousBackStackEntry == null) activity?.finish() else navController.popBackStack() }
+    if (backStack != null && route == Routes.HOME && deepLink == null) {
+        var checked by rememberSaveable { mutableStateOf(false) }
+        if (!checked) {
+            WhatsNewAfterUpdate(
+                BuildConfig.VERSION_NAME,
+                onAllNotes = { navController.navigate(Routes.doc(BundledDoc.CHANGELOG)) },
+                onChecked = { checked = true },
+            )
+        } else {
+            val diagnostics: DiagnosticsViewModel = koinViewModel()
+            val diagnosticsUi by diagnostics.ui.collectAsStateWithLifecycle()
+            var askedNow by rememberSaveable { mutableStateOf(false) }
+            if (diagnosticsUi.shouldAsk && !askedNow) {
+                DiagnosticsQuestion { keep ->
+                    askedNow = true
+                    diagnostics.setEnabled(keep)
+                }
+            }
+        }
+    }
     BackHandler(enabled = standalone) { activity?.finish() }
     val scope = rememberCoroutineScope()
     val openHome: () -> Unit = {
@@ -412,6 +421,7 @@ fun HeartlineApp(
                                     onRecord = showRecord,
                                     onSetup = { navController.navigate(Routes.SETTINGS) },
                                 )
+                                NotificationOptIn { navController.navigate(Routes.NOTIFICATIONS) }
                             },
                         )
                     }
@@ -502,6 +512,8 @@ fun HeartlineApp(
                             val sLimits by vm.stressLimits.collectAsStateWithLifecycle()
                             val sharingPrefs by vm.sharing.collectAsStateWithLifecycle()
                             val quickTileMetric by vm.quickTileMetric.collectAsStateWithLifecycle()
+                            val privacyPending by vm.privacyPending.collectAsStateWithLifecycle()
+                            val privacyState by vm.privacyState.collectAsStateWithLifecycle()
                             val linkVm: WatchLinkViewModel = koinViewModel()
                             val link by linkVm.link.collectAsStateWithLifecycle()
                             LifecycleResumeEffect(Unit) {
@@ -511,9 +523,23 @@ fun HeartlineApp(
                             SettingsScreen(
                                 settingsMonitor,
                                 versionName = BuildConfig.VERSION_NAME,
+                                watchLink = link,
+                                onOpenWatch = { openOnWatch("") },
+                                onDevModeHelp = { navController.navigate(Routes.DEV_MODE_HELP) },
+                                onOpenAlerts = { navController.navigate(Routes.ALERTS) },
+                                initialPage = if (page == Routes.NOTIFICATIONS) {
+                                    com.heartline.phone.ui.settings.SettingsPage.NOTIFICATIONS
+                                } else {
+                                    com.heartline.phone.ui.settings.SettingsPage.MAIN
+                                },
+                                onExitPage = goBack.takeIf { page == Routes.NOTIFICATIONS },
                                 watchConnected = link?.let { it.probe == PeerProbe.REACHABLE },
                                 onChange = vm::change,
                                 onDeleteAll = { vm.deleteAll() },
+                                onResetAll = vm::resetAll,
+                                onRetryErasure = vm::retryErasure,
+                                privacyPending = privacyPending,
+                                privacyState = privacyState,
                                 onProfile = { navController.navigate(Routes.PROFILE) },
                                 onWatch = linkVm::refresh,
                                 onExport = {
@@ -533,6 +559,8 @@ fun HeartlineApp(
                                 diagnosticLogs = settingsMonitor.diagnosticLogs,
                                 sharing = sharingPrefs,
                                 onAiPrompt = vm::setAiPrompt,
+                                onAiEnabled = vm::setAiEnabled,
+                                onAiLanguage = vm::setAiLanguage,
                                 onAiAttachPdf = vm::setAiAttachPdf,
                                 onReportName = vm::setReportName,
                                 quickTileMetric = quickTileMetric,
@@ -784,7 +812,7 @@ fun HeartlineApp(
                     ) { entry ->
                         val vm: UpdatesViewModel = koinViewModel()
                         val ui by vm.ui.collectAsStateWithLifecycle()
-                        LaunchedEffect(vm) { vm.startActivity.collect { runCatching { context.startActivity(it) } } }
+                        LaunchedEffect(vm) { vm.startActivity.collect { runCatching { context.startActivity(it) }.onFailure { vm.onPermissionUnavailable() } } }
                         LaunchedEffect(Unit) { vm.check() }
                         val installRequested = entry.arguments?.getBoolean("install") == true
                         var installAsked by rememberSaveable { mutableStateOf(false) }
@@ -969,13 +997,37 @@ fun OneUiBottomBar(selectedRoute: String, onSelect: (String) -> Unit) {
                 icon = { Icon(if (selected) tab.icon else tab.outline, contentDescription = null) },
                 label = { Text(stringResource(tab.label), style = MaterialTheme.typography.labelMedium) },
                 colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = colors.onBackground,
-                    selectedTextColor = colors.onBackground,
+                    selectedIconColor = colors.primary,
+                    selectedTextColor = colors.primary,
                     unselectedIconColor = colors.onSurfaceVariant,
                     unselectedTextColor = colors.onSurfaceVariant,
-                    indicatorColor = Color.Transparent,
+                    indicatorColor = colors.surfaceVariant,
                 ),
             )
+        }
+    }
+}
+
+@Composable
+private fun NotificationOptIn(openSettings: () -> Unit) {
+    val context = LocalContext.current
+    if (android.os.Build.VERSION.SDK_INT < 33) return
+    val prefs = remember { context.getSharedPreferences("notification_prompt", 0) }
+    var hidden by remember { mutableStateOf(prefs.getBoolean("asked", false)) }
+    val permission = android.Manifest.permission.POST_NOTIFICATIONS
+    val request = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { granted -> if (!granted) openSettings() }
+    fun dismiss() {
+        prefs.edit().putBoolean("asked", true).apply()
+        hidden = true
+    }
+    if (!hidden && context.checkSelfPermission(permission) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+        com.heartline.phone.ui.components.RoundedCard(Modifier.padding(horizontal = Dp(16f))) {
+            com.heartline.phone.ui.components.CardTitle(stringResource(R.string.dash_alerts_prompt))
+            Text(stringResource(R.string.dash_alerts_reason), color = HeartlineTheme.colors.onSurfaceVariant)
+            com.heartline.phone.ui.components.LinkButton(stringResource(R.string.dash_allow), { dismiss(); request.launch(permission) })
+            com.heartline.phone.ui.components.LinkButton(stringResource(R.string.dash_later), { dismiss() })
         }
     }
 }

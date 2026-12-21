@@ -10,10 +10,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -21,6 +21,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.heartline.phone.R
 import com.heartline.phone.ui.components.MarkdownBlocks
+import com.heartline.phone.ui.legal.rememberOpenLink
 import com.heartline.phone.update.UpdateRepository
 import com.heartline.shared.text.Changelog
 import com.heartline.shared.text.ChangelogEntry
@@ -42,12 +43,16 @@ class WhatsNewViewModel(
     private val mutable = MutableStateFlow<ChangelogEntry?>(null)
     val entry: StateFlow<ChangelogEntry?> = mutable.asStateFlow()
 
+    private val mutableChecked = MutableStateFlow(false)
+    val checked: StateFlow<Boolean> = mutableChecked.asStateFlow()
+
     init {
         viewModelScope.launch {
             if (updates.claimVersionChange() != null) {
                 val notes = withContext(Dispatchers.IO) { readChangelog() }
                 mutable.value = Changelog.entryFor(notes, versionName)?.takeIf { it.notes.isNotBlank() }
             }
+            mutableChecked.value = true
         }
     }
 
@@ -57,15 +62,28 @@ class WhatsNewViewModel(
 }
 
 @Composable
-fun WhatsNewAfterUpdate(versionName: String, onAllNotes: () -> Unit, vm: WhatsNewViewModel = koinViewModel()) {
+fun WhatsNewAfterUpdate(
+    versionName: String,
+    onAllNotes: () -> Unit,
+    onChecked: () -> Unit = {},
+    vm: WhatsNewViewModel = koinViewModel(),
+) {
     val entry by vm.entry.collectAsStateWithLifecycle()
+    val checked by vm.checked.collectAsStateWithLifecycle()
+    LaunchedEffect(checked, entry) {
+        if (checked && entry == null) onChecked()
+    }
+    fun close() {
+        vm.dismiss()
+        onChecked()
+    }
     entry?.let {
         WhatsNewDialog(
             versionName,
             it,
-            onDismiss = vm::dismiss,
+            onDismiss = ::close,
             onAllNotes = {
-                vm.dismiss()
+                close()
                 onAllNotes()
             },
         )
@@ -74,7 +92,7 @@ fun WhatsNewAfterUpdate(versionName: String, onAllNotes: () -> Unit, vm: WhatsNe
 
 @Composable
 fun WhatsNewDialog(versionName: String, entry: ChangelogEntry, onDismiss: () -> Unit = {}, onAllNotes: () -> Unit = {}) {
-    val uri = LocalUriHandler.current
+    val open = rememberOpenLink()
     val blocks = remember(entry) { Markdown.parse(entry.notes) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -85,7 +103,7 @@ fun WhatsNewDialog(versionName: String, entry: ChangelogEntry, onDismiss: () -> 
                 Modifier
                     .heightIn(max = 420.dp)
                     .verticalScroll(rememberScrollState()),
-                onLink = { runCatching { uri.openUri(Markdown.resolve(it, "")) } },
+                onLink = { open(Markdown.resolve(it, "")) },
             )
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_done)) } },

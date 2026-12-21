@@ -119,6 +119,7 @@ class PrivacyManager(
             updates.reset()
             profile.reset()
             settings.reset(request.resetSettings())
+            context.getSharedPreferences("notification_prompt", 0).edit().clear().apply()
             Reminders.sync(context, request.resetSettings().copy(weeklySummary = false, calibrationReminder = false))
             notifications.cancelAll()
         }

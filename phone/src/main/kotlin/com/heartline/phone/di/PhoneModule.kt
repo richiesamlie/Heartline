@@ -376,22 +376,14 @@ val phoneModule = module {
     viewModel {
         val ctx = androidContext()
         SettingsViewModel(
-            get(),
-            get(),
-            get(),
-            get(),
-            get(),
+            repository = get(),
+            heart = get(),
+            privacy = get(),
+            settings = get(),
+            sync = get(),
             exporter = get(),
             quickTileMetricFlow = com.heartline.phone.qs.QuickTilePrefs.metric(ctx),
             onQuickTileMetric = { com.heartline.phone.qs.QuickTilePrefs.setMetric(ctx, it) },
-            onDeleteLocalFiles = {
-                kotlinx.coroutines.withContext(Dispatchers.IO) {
-                    java.io.File(ctx.cacheDir, "reports").deleteRecursively()
-                    java.io.File(ctx.cacheDir, "exports").deleteRecursively()
-                    HLog.clear()
-                    get<WatchLogArchive>().clear()
-                }
-            },
         ) { Reminders.sync(ctx, it) }
     }
     viewModel {
