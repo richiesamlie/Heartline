@@ -84,7 +84,7 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
     /** A change made on the watch, stamped now so it wins over the phone's older copy. */
     @Synchronized
     fun change(transform: (MonitorSettings) -> MonitorSettings): MonitorSettings =
-        transform(mutable.value).copy(updatedAtMs = now()).also(::update)
+        transform(mutable.value).copy(updatedAtMs = maxOf(now(), mutable.value.updatedAtMs + 1)).also(::update)
 
     /** Latest background heart rate, for the complication and tile. */
     var latestHeartRate: Int?

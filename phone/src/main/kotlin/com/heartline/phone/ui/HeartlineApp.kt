@@ -212,8 +212,8 @@ internal fun resolvePhoneDeepLink(raw: String, trusted: Boolean): ResolvedPhoneL
     val route = link.route
     val target = when {
         route == PhoneRoutes.PROFILE -> Routes.PROFILE
-        route == PhoneRoutes.BP_CALIBRATION -> Routes.BP_CALIBRATION
-        route == PhoneRoutes.DEV_MODE_HELP -> Routes.DEV_MODE_HELP
+        route == PhoneRoutes.BP_CALIBRATION || route == Routes.BP_CALIBRATION -> Routes.BP_CALIBRATION
+        route == PhoneRoutes.DEV_MODE_HELP || route == Routes.DEV_MODE_HELP -> Routes.DEV_MODE_HELP
         route == PhoneRoutes.SETTINGS -> Routes.SETTINGS
         route == Routes.UPDATES -> Routes.UPDATES
         route == PhoneNav.UPDATES_INSTALL_ROUTE -> if (trusted) route else Routes.UPDATES

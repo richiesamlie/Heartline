@@ -101,7 +101,7 @@ sequenceDiagram
   participant SW as SyncWorker + WatchSyncEngine
   participant PE as PhoneSyncService + PhoneSyncEngine
   participant RIC as RecordIngestionCoordinator
-  participant DB as HeartlineDatabase (v16) + WaveStore
+  participant DB as HeartlineDatabase (v17) + WaveStore
   participant AI as RecordEnrichmentWorker (WorkManager)
 
   S->>Out: add(RecordMeta, wave?) → Room records + outbox/<id>.bin (HLW1)
@@ -197,7 +197,7 @@ flowchart TD
 | **Watch (`:wear`)** | `WatchDatabase` | Room v3 (`records`, `messages` with indices) | Pending + recent measurement metadata (pruned to newest 300 delivered); outbound `HrBatch` (7-day TTL) & `HealthAlert` (30-day TTL). |
 | **Watch (`:wear`)** | Files (`filesDir`) | Binary `HLW1` (`outbox/`), gzip `HLBP` (`bp-sessions/`), gzip `SegmentedLog` (`logs/`, `raw/`) | Unacknowledged waveforms (deleted on ack); raw BP sessions (64 MB cap); `HLog` (20 MB) + `RawCapture` (30 MB) = 50 MB total watch diagnostic budget, offloaded to phone. |
 | **Watch (`:wear`)** | SharedPreferences / stores | `WatchSettingsStore`, `WatchBpStore`, `WatchProfileStore`, `WatchLinkStore`, `PeerBackoff`, `LauncherPrefs` (`wear/data/`) | Synced `MonitorSettings`, active `BpCalibration`, `UserProfile`, `PhoneStatus`, Data Layer backoff timers, and launcher/tile state. |
-| **Phone (`:phone`)** | `HeartlineDatabase` | Room v16 (**15 tables**) | `records`, `deleted_records` (tombstones), `hr_minutes`, `alerts`, `spo2_samples`, `skin_temp_samples`, `stress_samples`, `bp_calibrations`, `bp_validations`, `spo2_attempts`, `stand_probes`, `rise_symptoms`, `activity_changes`, `sleep_epochs`, `sleep_stages`. |
+| **Phone (`:phone`)** | `HeartlineDatabase` | Room v17 (**15 tables**) | `records`, `deleted_records` (tombstones), `hr_minutes`, `alerts`, `spo2_samples`, `skin_temp_samples`, `stress_samples`, `bp_calibrations`, `bp_validations`, `spo2_attempts`, `stand_probes`, `rise_symptoms`, `activity_changes`, `sleep_epochs`, `sleep_stages`. |
 | **Phone (`:phone`)** | Files (`filesDir`) | `WaveStore` (`waves/*.bin`), `bp-sessions/*.hlbp`, `watch-logs/` (300 MB), `logs/` (150 MB), `updates/` | Decoded/raw measurement waveforms (`HLW1`), archived raw BP logs, offloaded watch logs, phone `HLog`, and SHA-256 verified update APKs. |
 | **Phone (`:phone`)** | Preferences DataStore | `SettingsRepository`, `ProfileRepository`, `UpdateRepository`, `QuickTilePrefs` | Monitoring settings (phone is source of truth), user profile, AI share consent, update track (`stable`/`beta`/`dev`), and Quick Tile metric choice. |
 

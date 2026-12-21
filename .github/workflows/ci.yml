@@ -57,6 +57,9 @@ jobs:
       - name: Lint and unit tests
         run: ./gradlew --console=plain ktlintCheck test
 
+      - name: Release lint for phone and watch
+        run: ./gradlew --console=plain :phone:lintVitalRelease :wear:lintVitalRelease
+
       - name: Check if UI or screenshots changed
         id: ui_changes
         env:
