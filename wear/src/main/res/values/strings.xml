@@ -516,7 +516,7 @@
     <string name="help_trigger_high">High heart rate</string>
     <string name="help_trigger_low">Low heart rate</string>
     <string name="help_trigger_oxygen">Low oxygen</string>
-    <string name="help_trigger_pressure">Low estimated pressure</string>
+    <string name="help_trigger_pressure">Blood pressure alert</string>
     <string name="help_trigger_sos">Manual SOS</string>
     <string name="help_trigger_safe">I\'m okay</string>
     <string name="help_trigger_test">Test message</string>

@@ -614,19 +614,38 @@ class EmergencyCenter(
         val args = command.split('|')
         val id = args.getOrNull(1) ?: return
         if (id.startsWith("practice-")) {
-            finishPractice(id)
+            if (practice.value != null) {
+                finishPractice(id)
+            } else {
+                watch("end|$id|${EmergencyPhase.PRACTICE_COMPLETE}|5")
+            }
             return
         }
         when (args.first()) {
             "status" -> repository.event(id)?.let {
-                if (it.phase == EmergencyPhase.COUNTDOWN) announce(it) else publish(it)
+                when (it.phase) {
+                    EmergencyPhase.COUNTDOWN -> announce(it)
+                    EmergencyPhase.SUBMITTING -> watch("end|${it.id}|${EmergencyPhase.SUBMITTING}|1")
+                    else -> publish(it)
+                }
             } ?: watch("end|$id|${EmergencyPhase.UNAVAILABLE}|0")
             "cancel" -> cancel(id)
-            "now" -> expire(id, true)
+            "now" -> {
+                expire(id, true)
+                val current = repository.event(id)
+                when {
+                    current == null -> watch("end|$id|${EmergencyPhase.TOO_LATE}|5")
+                    current.phase == EmergencyPhase.SUBMITTING -> watch("end|${current.id}|${EmergencyPhase.SUBMITTING}|1")
+                    current.phase != EmergencyPhase.COUNTDOWN -> publish(current)
+                }
+            }
             "sos" -> {
                 if (runCatching { UUID.fromString(id) }.isFailure) return
                 val sentAt = args.getOrNull(2)?.toLongOrNull() ?: return
-                if (System.currentTimeMillis() - sentAt !in -2_000L..10_000L) return
+                if (System.currentTimeMillis() - sentAt !in -10_000L..30_000L) {
+                    watch("end|$id|${EmergencyPhase.EXPIRED}|5")
+                    return
+                }
                 val p = config()
                 val point = if (
                     p.ready &&

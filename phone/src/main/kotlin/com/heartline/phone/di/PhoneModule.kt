@@ -99,7 +99,6 @@ val phoneModule = module {
     single { SyncMessageQueue(get(APP_SCOPE)) { HLog.w("Heartline/Sync", "queued message failed", it) } }
     single { HeartlineDatabase.create(androidContext()) }
     single { ErasureQueue(androidContext()) }
-    single { get<HeartlineDatabase>().emergency() }
     single { com.heartline.phone.data.EmergencyRepository(get<HeartlineDatabase>()) }
     single {
         com.heartline.phone.emergency.EmergencyIntents.openHelpFactory = { ctx, history ->
@@ -132,6 +131,7 @@ val phoneModule = module {
             sync = { get() },
             onDeleteEmergencyReading = { id -> get<com.heartline.phone.emergency.EmergencyCenter>().removeReading(id) },
             onEraseEmergency = { reset -> get<com.heartline.phone.emergency.EmergencyCenter>().erase(reset) },
+            onClearSleepCache = { get<com.heartline.phone.sleep.SleepMlEvaluator>().clearCache() },
         )
     }
     single { get<HeartlineDatabase>().records() }

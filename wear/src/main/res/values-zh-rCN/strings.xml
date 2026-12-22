@@ -516,7 +516,7 @@
     <string name="help_trigger_high">心率偏高</string>
     <string name="help_trigger_low">心率偏低</string>
     <string name="help_trigger_oxygen">血氧偏低</string>
-    <string name="help_trigger_pressure">估算血压偏低</string>
+    <string name="help_trigger_pressure">血压提醒</string>
     <string name="help_trigger_sos">手动 SOS</string>
     <string name="help_trigger_safe">我没事</string>
     <string name="help_trigger_test">测试短信</string>

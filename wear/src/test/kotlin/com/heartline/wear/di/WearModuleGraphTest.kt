@@ -145,6 +145,7 @@ class WearModuleGraphTest {
             assertNotNull(koin.get<EcgMeasureViewModel>())
             assertNotNull(koin.get<RemoteMeasureViewModel>())
             assertNotNull(koin.get<WatchUpdatesViewModel>())
+            assertNotNull(koin.get<com.heartline.wear.ui.heart.AlertViewModel>())
         } finally {
             runCatching { koin.get<CoroutineScope>(APP_SCOPE).cancel() }
             runCatching { koin.get<WatchDatabase>().close() }

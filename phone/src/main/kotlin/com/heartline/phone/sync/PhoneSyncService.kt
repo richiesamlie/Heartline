@@ -34,12 +34,21 @@ class PhoneSyncService : WearableListenerService() {
     override fun onMessageReceived(event: MessageEvent) {
         if (event.path == com.heartline.phone.emergency.EmergencyCenter.HELP_PATH) {
             val command = event.data.decodeToString()
+            val wake = runCatching {
+                getSystemService(android.os.PowerManager::class.java)
+                    ?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Heartline:WatchHelp")
+                    ?.apply { acquire(15_000L) }
+            }.getOrNull()
             scope.launch {
-                runCatching { emergency.command(command) }
-                    .onFailure { e ->
-                        if (e is CancellationException) throw e
-                        HLog.w("Heartline/Help", "watch help command failed", e)
-                    }
+                try {
+                    runCatching { emergency.command(command) }
+                        .onFailure { e ->
+                            if (e is CancellationException) throw e
+                            HLog.w("Heartline/Help", "watch help command failed", e)
+                        }
+                } finally {
+                    runCatching { if (wake?.isHeld == true) wake.release() }
+                }
             }
             return
         }

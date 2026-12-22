@@ -103,6 +103,7 @@
     <string name="emergency_allow_sms">允许短信权限</string>
     <string name="emergency_choose_default_sim">请在 Android 设置中选择默认短信 SIM 卡。</string>
     <string name="emergency_send_direct_sim">使用 SIM 卡 %1$d 直接发送</string>
+    <string name="emergency_disable_direct_sms">改为逐条确认短信</string>
     <string name="emergency_exact_alarm_hint">需要精准闹钟权限以确保取消倒计时准确触发。</string>
     <string name="emergency_allow_alarms">允许闹钟权限</string>
     <string name="emergency_bg_location_hint">触发自动提醒时，即使 Heartline 已关闭也可附带位置。不会持续定位。</string>

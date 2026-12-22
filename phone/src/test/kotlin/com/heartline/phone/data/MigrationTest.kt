@@ -296,13 +296,90 @@ class MigrationTest {
 
     @Test
     fun migrate17To18StartsWithNoContacts() {
-        helper.createDatabase(DB, 17).close()
+        helper.createDatabase(DB, 17).use { db ->
+            db.execSQL(
+                "INSERT INTO records (id, kind, startedAtMs, durationMs, sampleRateHz, sampleCount, summaryJson, wavePath, note, receivedAtMs) " +
+                    "VALUES ('r1', 'ECG', 1000, 30000, 500, 0, '{}', NULL, NULL, 2000)",
+            )
+            db.execSQL(
+                "INSERT INTO alerts (id, kind, atMs, bpm, windowCount, read, bpRecordId, bpSystolic, bpDiastolic, watchPosted, phonePosted, pendingSinceMs) " +
+                    "VALUES ('a1', 'HIGH_HEART_RATE', 5000, 140, 2, 0, NULL, NULL, NULL, 1, 1, NULL)",
+            )
+            db.execSQL(
+                "INSERT INTO sleep_epochs (epochStartMs, nMot, enmoMean, enmoStd, enmoP90, enmoMax, vmStd, madVm, " +
+                    "axisStdSum, anglezMean, anglezStd, nHr, hrMean, hrStd, hrMin, hrMax, hrRmssdProxy) " +
+                    "VALUES (30000, 600, 0.01, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 30, 56.0, NULL, NULL, NULL, NULL)",
+            )
+            db.execSQL(
+                "INSERT INTO sleep_stages (epochStartMs, sleepDay, stage, wakeProb, lightProb, deepProb, remProb) " +
+                    "VALUES (30000, 20000, 'DEEP', 0.05, 0.15, 0.75, 0.05)",
+            )
+        }
         helper.runMigrationsAndValidate(DB, 18, true, HeartlineDatabase.MIGRATION_17_18).use { db ->
             listOf("emergency_contacts", "emergency_events", "emergency_delivery").forEach { table ->
                 db.query("SELECT COUNT(*) FROM $table").use { c ->
                     c.moveToFirst()
                     assertEquals(0, c.getInt(0))
                 }
+            }
+            listOf("records", "alerts", "sleep_epochs", "sleep_stages").forEach { table ->
+                db.query("SELECT COUNT(*) FROM $table").use { c ->
+                    c.moveToFirst()
+                    assertEquals(1, c.getInt(0))
+                }
+            }
+            db.execSQL("INSERT INTO emergency_contacts (id, payload) VALUES (1, X'0102')")
+            db.execSQL(
+                "INSERT INTO emergency_events (id, at, signals, phase, revision, due, boot, origin) " +
+                    "VALUES ('ev1', 1000, '[]', 'Cancelled', 'rev1', 0, 1, 'Health alert')",
+            )
+            db.execSQL(
+                "INSERT INTO emergency_delivery (event, person, part, status) VALUES ('ev1', 'c1', 0, 'Sent')",
+            )
+            db.query("SELECT status FROM emergency_delivery WHERE event = 'ev1'").use { c ->
+                c.moveToFirst()
+                assertEquals("Sent", c.getString(0))
+            }
+        }
+    }
+
+    @Test
+    fun migrate16To18PreservesDataAcrossChain() {
+        helper.createDatabase(DB, 16).use { db ->
+            db.execSQL(
+                "INSERT INTO records (id, kind, startedAtMs, durationMs, sampleRateHz, sampleCount, summaryJson, wavePath, note, receivedAtMs) " +
+                    "VALUES ('r16', 'BLOOD_PRESSURE', 1000, 30000, 100, 0, '{}', NULL, NULL, 2000)",
+            )
+            db.execSQL(
+                "INSERT INTO alerts (id, kind, atMs, bpm, windowCount, read) VALUES ('a16', 'HIGH_HEART_RATE', 5000, 145, 3, 0)",
+            )
+            db.execSQL(
+                "INSERT INTO sleep_stages (epochStartMs, sleepDay, stage, wakeProb, lightProb, deepProb, remProb) " +
+                    "VALUES (60000, 20001, 'REM', 0.05, 0.10, 0.10, 0.75)",
+            )
+        }
+        helper.runMigrationsAndValidate(
+            DB,
+            18,
+            true,
+            HeartlineDatabase.MIGRATION_16_17,
+            HeartlineDatabase.MIGRATION_17_18,
+        ).use { db ->
+            db.query("SELECT COUNT(*) FROM records WHERE id = 'r16'").use { c ->
+                c.moveToFirst()
+                assertEquals(1, c.getInt(0))
+            }
+            db.query("SELECT bpRecordId FROM alerts WHERE id = 'a16'").use { c ->
+                c.moveToFirst()
+                assertEquals(true, c.isNull(0))
+            }
+            db.query("SELECT stage FROM sleep_stages WHERE sleepDay = 20001").use { c ->
+                c.moveToFirst()
+                assertEquals("REM", c.getString(0))
+            }
+            db.query("SELECT COUNT(*) FROM emergency_events").use { c ->
+                c.moveToFirst()
+                assertEquals(0, c.getInt(0))
             }
         }
     }

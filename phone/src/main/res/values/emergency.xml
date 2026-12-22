@@ -103,6 +103,7 @@
     <string name="emergency_allow_sms">Allow SMS</string>
     <string name="emergency_choose_default_sim">Choose a default SIM in Android settings.</string>
     <string name="emergency_send_direct_sim">Send directly using SIM subscription %1$d</string>
+    <string name="emergency_disable_direct_sms">Switch to confirm each message</string>
     <string name="emergency_exact_alarm_hint">Precise timing is needed to honor the cancellation window.</string>
     <string name="emergency_allow_alarms">Allow alarms</string>
     <string name="emergency_bg_location_hint">During an automatic alert, location can be included even when Heartline is closed. No continuous tracking.</string>

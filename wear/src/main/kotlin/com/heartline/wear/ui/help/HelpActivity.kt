@@ -51,17 +51,29 @@ class HelpActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
     }
 
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        val nextId = intent.getStringExtra(WatchHelpStore.EXTRA_CANCEL_ID)
+        if (nextId != null && nextId != currentRequest) {
+            setIntent(intent)
+            recreate()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val initialDue = helpStore.activeDueMs()
-        val active = initialDue > System.currentTimeMillis()
-        val id = intent.getStringExtra(WatchHelpStore.EXTRA_CANCEL_ID)
-            ?: savedInstanceState?.getString(STATE_REQUEST)
-            ?: if (active) helpStore.currentId() else UUID.randomUUID().toString()
-        currentRequest = id
-        val practice = id.startsWith("practice-")
-        val fromNotice = intent.hasExtra(WatchHelpStore.EXTRA_CANCEL_ID)
+        val storeDue = helpStore.activeDueMs()
+        val storeId = helpStore.currentId()
+        val storeActive = storeDue > System.currentTimeMillis() && storeId.isNotEmpty()
         val cancelTarget = intent.getStringExtra(WatchHelpStore.EXTRA_CANCEL_ID)
+        val fromNotice = cancelTarget != null
+        val id = cancelTarget
+            ?: savedInstanceState?.getString(STATE_REQUEST)
+            ?: if (storeActive) storeId else UUID.randomUUID().toString()
+        currentRequest = id
+        val active = storeActive && id == storeId
+        val initialDue = if (active) storeDue else 0L
+        val practice = id.startsWith("practice-")
         setContent {
             HeartlineWearTheme {
                 var confirm by remember { mutableStateOf(false) }
@@ -69,6 +81,9 @@ class HelpActivity : ComponentActivity() {
                 var busy by remember { mutableStateOf(helpStore.isSubmitted(id)) }
                 var status by remember { mutableStateOf("") }
                 var statusCode by remember { mutableStateOf("") }
+                var checkingStatus by remember { mutableStateOf(false) }
+                var checkBeforeCode by remember { mutableStateOf("") }
+                var checkBeforeReceived by remember { mutableLongStateOf(0L) }
                 var unconfirmed by remember { mutableStateOf(false) }
                 var left by remember { mutableLongStateOf(initialDue - System.currentTimeMillis()) }
                 val scope = rememberCoroutineScope()
@@ -81,6 +96,11 @@ class HelpActivity : ComponentActivity() {
                     if (busy && action != "status") return
                     busy = true
                     unconfirmed = false
+                    if (action == "status") {
+                        checkingStatus = true
+                        checkBeforeCode = statusCode
+                        checkBeforeReceived = helpStore.resultReceivedAt(id)
+                    }
                     if (action == "sos" || action == "now") helpStore.markSubmitted(id)
                     status = if (action == "cancel") cancellingText else contactingText
                     scope.launch {
@@ -96,6 +116,7 @@ class HelpActivity : ComponentActivity() {
                             )
                         }.getOrDefault(false)
                         delay(if (sent) 7_000L else 0L)
+                        if (action == "status") checkingStatus = false
                         if (!helpStore.hasResult(id)) {
                             unconfirmed = true
                             status = unconfirmedText
@@ -110,12 +131,15 @@ class HelpActivity : ComponentActivity() {
                         left = initialDue - System.currentTimeMillis()
                         if (helpStore.hasResult(id)) {
                             val code = helpStore.resultCode(id)
-                            statusCode = code
-                            unconfirmed = false
-                            status = helpStore.statusText(code)
-                            offerDialer = !practice && helpStore.shouldOfferDialer(code)
-                            busy = true
-                            if (helpStore.isTerminalStatus(code)) break
+                            if (!checkingStatus || code != checkBeforeCode || helpStore.resultReceivedAt(id) > checkBeforeReceived) {
+                                checkingStatus = false
+                                statusCode = code
+                                unconfirmed = false
+                                status = helpStore.statusText(code)
+                                offerDialer = !practice && helpStore.shouldOfferDialer(code)
+                                busy = true
+                                if (helpStore.isTerminalStatus(code)) break
+                            }
                         }
                         if (!practice && (busy || (active && left <= 0L)) && ++retries % 40 == 0 && retries <= 240) {
                             launch {
@@ -131,7 +155,7 @@ class HelpActivity : ComponentActivity() {
                     }
                 }
 
-                val expired = (active && left <= 0L) || (fromNotice && (!active || id != cancelTarget))
+                val expired = (active && left <= 0L) || (fromNotice && !active)
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     if (active && !expired) {
                         Canvas(Modifier.fillMaxSize().padding(4.dp)) {

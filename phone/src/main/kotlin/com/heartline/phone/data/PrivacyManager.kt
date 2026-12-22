@@ -42,6 +42,7 @@ class PrivacyManager(
     private val sync: () -> PhoneSyncEngine,
     private val onDeleteEmergencyReading: suspend (String) -> Unit = {},
     private val onEraseEmergency: suspend (Boolean) -> Unit = {},
+    private val onClearSleepCache: suspend () -> Unit = {},
 ) {
     enum class State { IDLE, BUSY, CLEARED, FAILED }
 
@@ -106,6 +107,7 @@ class PrivacyManager(
         records.deleteAll()
         bp.deleteAll()
         heart.deleteAll()
+        onClearSleepCache()
         settings.clearLimits()
         for (alert in alerts) {
             notifications.cancel(alert.id, 0)

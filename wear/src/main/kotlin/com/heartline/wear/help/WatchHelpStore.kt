@@ -39,6 +39,8 @@ class WatchHelpStore(
 
     fun resultCode(id: String): String = prefs.getString("$PREFIX_RESULT$id", "").orEmpty()
 
+    fun resultReceivedAt(id: String): Long = prefs.getLong("$PREFIX_RECEIVED$id", 0L)
+
     fun isSubmitted(id: String): Boolean = prefs.getString(KEY_SUBMITTED, null) == id
 
     fun markSubmitted(id: String) {
@@ -104,11 +106,14 @@ class WatchHelpStore(
                     return
                 }
                 val due = parts[2].toLongOrNull() ?: return
-                val left = due - System.currentTimeMillis()
-                if (left !in 1L..62_000L) return
+                val now = System.currentTimeMillis()
+                val left = due - now
+                if (left !in 1L..70_000L) return
+                val clampedLeft = minOf(left, 60_000L)
+                val clampedDue = now + clampedLeft
                 prefs.edit()
                     .putString(KEY_ID, parts[1])
-                    .putLong(KEY_DUE, due)
+                    .putLong(KEY_DUE, clampedDue)
                     .apply()
                 notifications.createNotificationChannel(
                     NotificationChannel(
@@ -133,9 +138,9 @@ class WatchHelpStore(
                         .setLocalOnly(true)
                         .setContentIntent(open)
                         .setUsesChronometer(true)
-                        .setWhen(due)
+                        .setWhen(clampedDue)
                         .setChronometerCountDown(true)
-                        .setTimeoutAfter(left)
+                        .setTimeoutAfter(clampedLeft)
                         .setVisibility(NotificationCompat.VISIBILITY_SECRET)
                         .build(),
                 )
@@ -196,6 +201,23 @@ class WatchHelpStore(
     /** True when the typed wire status code means SMS help did not go through and calling directly may help. */
     fun shouldOfferDialer(statusCode: String): Boolean = statusCode in DIALER_CODES
 
+    /** Clears emergency event history and active countdowns while keeping guide onboarding flags. */
+    fun clearHistory() {
+        notifications.cancel(NOTICE_ID)
+        val edit = prefs.edit()
+            .remove(KEY_ID)
+            .remove(KEY_DUE)
+            .remove(KEY_REPLY)
+            .remove(KEY_STATUS)
+            .remove(KEY_SUBMITTED)
+        for (key in prefs.all.keys) {
+            if (key.startsWith(PREFIX_RESULT) || key.startsWith(PREFIX_RANK) || key.startsWith(PREFIX_RECEIVED)) {
+                edit.remove(key)
+            }
+        }
+        edit.apply()
+    }
+
     fun clear() {
         notifications.cancel(NOTICE_ID)
         prefs.edit().clear().apply()
@@ -214,9 +236,9 @@ class WatchHelpStore(
         const val KEY_SUBMITTED = "submitted"
         const val EXTRA_CANCEL_ID = "cancelId"
         const val NOTICE_ID = 7198
-        private const val PREFIX_RESULT = "result:"
-        private const val PREFIX_RANK = "rank:"
-        private const val PREFIX_RECEIVED = "received:"
+        const val PREFIX_RESULT = "result:"
+        const val PREFIX_RANK = "rank:"
+        const val PREFIX_RECEIVED = "received:"
         private const val STALE_RESULT_MS = 86_400_000L
         private const val CHANNEL_ID = "help"
         private const val PRACTICE_PREFIX = "practice-"
@@ -237,11 +259,28 @@ class WatchHelpStore(
             "Cancelled",
             "Failed",
             "Practice complete",
+            "Expired",
+            "Replaced by SOS",
+            "Too late",
+            "Review contacts",
+            "Finish setup",
+            "No active contacts",
+            "Already requested",
+            "Confirm on phone",
         )
         private val FINAL_RECEIPT_CODES = setOf(
             "Delivered",
             "Failed",
             "Cancelled",
+            "Expired",
+            "Replaced by SOS",
+            "Too late",
+            "Practice complete",
+            "Review contacts",
+            "Finish setup",
+            "No active contacts",
+            "Already requested",
+            "Confirm on phone",
         )
     }
 }

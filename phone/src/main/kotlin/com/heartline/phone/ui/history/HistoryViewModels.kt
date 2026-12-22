@@ -29,7 +29,7 @@ import com.heartline.shared.model.Metric
 import com.heartline.shared.pots.OrthostaticEventDetector
 import com.heartline.shared.profile.UserProfile
 import com.heartline.shared.sleep.SleepAnalyzer
-import com.heartline.shared.sync.PhoneSyncSender
+import com.heartline.shared.sync.PhoneSyncEngine
 import com.heartline.shared.vitals.VitalsLimits
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -267,7 +267,7 @@ class RecordViewModel(
 
 class AppShellViewModel(
     private val session: MeasureSessionManager,
-    private val sync: PhoneSyncSender,
+    private val sync: PhoneSyncEngine,
     settings: SettingsRepository,
     private val ecgReports: EcgReportBuilder,
     private val posturalReports: PosturalReportBuilder,
