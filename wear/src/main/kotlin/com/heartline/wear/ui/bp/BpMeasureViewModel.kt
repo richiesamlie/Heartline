@@ -177,7 +177,7 @@ class BpMeasureViewModel(
     private val mutable = MutableStateFlow<BpState>(BpState.Idle)
     val state: StateFlow<BpState> = mutable.asStateFlow()
     private var job: Job? = null
-    private var activeRelease: (() -> Unit)? = null
+    @Volatile private var activeRelease: (() -> Unit)? = null
 
     val lastRecord: RecordMeta? get() = runner.lastRecord
 
@@ -206,22 +206,26 @@ class BpMeasureViewModel(
         mutable.value = BpState.Preparing
         coordinator?.recording(true, remoteSessionId)
         val released = java.util.concurrent.atomic.AtomicBoolean(false)
-        val release: () -> Unit = {
+        lateinit var release: () -> Unit
+        release = {
             if (released.compareAndSet(false, true)) coordinator?.recording(false, remoteSessionId)
+            if (activeRelease === release) activeRelease = null
         }
         activeRelease = release
         job = try {
             viewModelScope.launch {
                 try {
-                    runner.run(session) { mutable.value = it.toUi() }
+                    runner.run(session) {
+                        val ui = it.toUi()
+                        if (ui !is BpState.Preparing && ui !is BpState.Measuring) release()
+                        mutable.value = ui
+                    }
                 } finally {
                     release()
-                    if (activeRelease === release) activeRelease = null
                 }
             }
         } catch (t: Throwable) {
             release()
-            if (activeRelease === release) activeRelease = null
             throw t
         }
     }
