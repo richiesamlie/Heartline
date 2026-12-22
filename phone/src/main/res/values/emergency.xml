@@ -229,4 +229,41 @@
     <string name="emergency_err_save_conflict">Settings changed or this number is already listed. Review the contacts and retry.</string>
     <string name="emergency_err_save_pending">Resolve any active countdown and review the settings before retrying.</string>
     <string name="emergency_err_message_unavailable">Message unavailable. Check your emergency settings.</string>
+
+    <!-- Granular readiness states -->
+    <string name="emergency_status_action_sms">Action required · Allow SMS</string>
+    <string name="emergency_status_action_sim">Action required · Review SIM</string>
+    <string name="emergency_status_action_sms_unavailable">Action required · SMS unavailable</string>
+    <string name="emergency_status_action_notifications">Action required · Allow notifications</string>
+    <string name="emergency_status_action_alarms">Action required · Allow exact alarms</string>
+    <string name="emergency_status_configured_finish_setup">Configured · Finish setup to enable</string>
+    <string name="emergency_status_review_settings">Review emergency settings</string>
+
+    <!-- Additional phases & delivery states -->
+    <string name="emergency_phase_detected">Detected</string>
+    <string name="emergency_phase_checking">Checking</string>
+    <string name="emergency_phase_sent">Sent</string>
+    <string name="emergency_phase_delivered">Delivered</string>
+    <string name="emergency_phase_failed">Failed</string>
+    <string name="emergency_phase_partial">Partial</string>
+    <string name="emergency_phase_unknown">Unknown</string>
+    <string name="emergency_delivery_submitted">Submitted</string>
+
+    <!-- Recovery notifications, overlay actions & hub checklist -->
+    <string name="emergency_notify_auto_unavailable_title">Automatic alert unavailable</string>
+    <string name="emergency_notify_auto_unavailable_body">Open Heartline to review permissions and prepare messages manually.</string>
+    <string name="emergency_notify_check_title">Check emergency request</string>
+    <string name="emergency_notify_check_body">Open Heartline to review the latest request status.</string>
+    <string name="emergency_action_stop_practice">Stop practice</string>
+    <string name="emergency_action_safe_cancel">I\'m safe · Cancel</string>
+    <string name="emergency_pick_contact_error">Could not read this contact. Enter the details below.</string>
+    <string name="emergency_field_region">Country code (US, GB, ID…)</string>
+    <string name="emergency_field_sms_destination">SMS destination · %1$s</string>
+    <string name="emergency_request_changed">This request changed. Review recent activity.</string>
+    <string name="emergency_review_sim_permissions">Review SIM and permissions</string>
+    <string name="emergency_check_direct_sms">Direct SMS</string>
+    <string name="emergency_check_confirm_each">Confirm each SMS</string>
+    <string name="emergency_check_notifications">Emergency notifications</string>
+    <string name="emergency_check_auto_countdown">Automatic countdown</string>
+    <string name="emergency_check_off">%1$s · Off</string>
 </resources>

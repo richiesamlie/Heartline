@@ -16,6 +16,7 @@ import com.heartline.phone.ui.history.SleepTimelineNight
 import com.heartline.phone.ui.history.Source
 import com.heartline.phone.ui.history.Timeline
 import com.heartline.phone.ui.history.history
+import com.heartline.phone.ui.history.includesEmergency
 import com.heartline.phone.ui.history.withEvents
 import com.heartline.shared.hr.AlertKind
 import com.heartline.shared.hr.VitalAlert
@@ -30,6 +31,18 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 
 class HistoryEventsTest {
+    @Test
+    fun emergencyIsVisibleInAllAndInDedicatedHistoryOnly() {
+        val all = HistoryFilter(null, Source.ALL, ResultFilter.ALL)
+        assertEquals(true, all.includesEmergency)
+        assertEquals(true, all.copy(category = EventCategory.EMERGENCY).includesEmergency)
+        assertEquals(false, all.copy(sleepOnly = true).includesEmergency)
+        assertEquals(false, all.copy(metric = Metric.ECG).includesEmergency)
+        assertEquals(false, all.copy(source = Source.AUTOMATIC).includesEmergency)
+        assertEquals(false, all.copy(alertsOnly = true).includesEmergency)
+        assertEquals(false, all.copy(category = EventCategory.READINGS).includesEmergency)
+    }
+
     @Test
     fun metricChangesPreserveCompatibleFiltersOnly() {
         val ecg = HistoryFilter(Metric.ECG, Source.MANUAL, ResultFilter.SINUS)

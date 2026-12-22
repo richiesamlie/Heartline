@@ -288,7 +288,7 @@ fun rememberShareSheet(vm: ShareViewModel = koinViewModel(), assistants: List<Ai
         pendingPath = null
         when {
             result.resultCode != Activity.RESULT_OK -> context.feedback(R.string.review_cancelled)
-            file == null || uri == null -> context.feedback(R.string.review_save_error)
+            file == null || file != vm.preview?.file || !file.isFile || uri == null -> context.feedback(R.string.review_save_error)
             else -> vm.save(app, uri, file)
         }
     }
@@ -328,6 +328,11 @@ fun rememberShareSheet(vm: ShareViewModel = koinViewModel(), assistants: List<Ai
         fun handOff(target: AiTarget, report: PreparedReport) {
             if (vm.busy || pendingPath != null || vm.preview !== report || target !in targets) return
             if (asText) return sendText(target)
+            if (!report.file.isFile) {
+                vm.edit()
+                context.feedback(R.string.review_no_data)
+                return
+            }
             if (!readyToSend()) return
             launch {
                 check(target.acceptsPdf && report.mime == "application/pdf" && report.aiText.isNotBlank())
@@ -420,6 +425,11 @@ fun rememberShareSheet(vm: ShareViewModel = koinViewModel(), assistants: List<Ai
                             onShare = shareAction@{
                                 if (pendingPath != null || vm.busy || vm.preview !== preview) return@shareAction
                                 launch {
+                                    if (!preview.file.isFile) {
+                                        vm.edit()
+                                        context.feedback(R.string.review_no_data)
+                                        return@launch
+                                    }
                                     context.startActivity(preview.intent(context))
                                     vm.shared()
                                 }

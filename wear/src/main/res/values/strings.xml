@@ -536,4 +536,12 @@
     <string name="help_phase_confirm_on_phone">Confirm on phone</string>
     <string name="help_action_open_dialer">Open dialer</string>
     <string name="help_status_dialer_unavailable">Dialer unavailable. Use another phone to call for help.</string>
+    <string name="help_phase_submitting">Submitting</string>
+    <string name="help_phase_sent">Sent</string>
+    <string name="help_phase_delivered">Delivered</string>
+    <string name="help_phase_failed">Failed</string>
+    <string name="help_phase_partial">Partial</string>
+    <string name="help_phase_unknown">Unknown</string>
+    <string name="help_action_retry_cancel">Retry cancel</string>
+    <string name="help_action_check_status">Check status</string>
 </resources>

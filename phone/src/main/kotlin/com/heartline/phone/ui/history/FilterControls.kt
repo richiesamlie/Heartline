@@ -309,7 +309,7 @@ internal fun FilterPanel(selection: FilterSelection, today: LocalDate, apply: (F
                         }
                     }
                 }
-                if (!filter.sleepOnly) {
+                if (!filter.sleepOnly && filter.category != EventCategory.EMERGENCY) {
                     Row(
                         Modifier.fillMaxWidth().toggleable(filter.alertsOnly, role = Role.Switch) {
                             update(draft.copy(history = HistoryFilter(filter.metric, Source.ALL, ResultFilter.ALL, it)))

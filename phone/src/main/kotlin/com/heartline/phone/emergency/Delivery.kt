@@ -172,7 +172,11 @@ internal fun Context.notifyHelp(
     val open = PendingIntent.getActivity(
         this,
         0,
-        EmergencyIntents.openHelp(this),
+        if (countdown) {
+            EmergencyIntents.openHelp(this)
+        } else {
+            EmergencyIntents.openHelp(this, history = true).putExtra("event", e.id)
+        },
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
     val builder = NotificationCompat.Builder(this, EMERGENCY_CHANNEL)
@@ -272,11 +276,11 @@ class HelpReceiver : BroadcastReceiver() {
                         val format = intent.getStringExtra("format") ?: return@launch
                         val report = SmsMessage.createFromPdu(pdu, format) ?: return@launch
                         if (report.isStatusReportMessage && report.status == 0) {
-                            center.recordDelivery(args[0], args[1], args[2].toInt(), DeliveryState.DELIVERED)
+                            center.receipt(args[0], args[1], args[2].toInt(), DeliveryState.DELIVERED)
                         }
                     }
                     "sent" -> {
-                        center.recordDelivery(
+                        center.receipt(
                             args[0],
                             args[1],
                             args[2].toInt(),

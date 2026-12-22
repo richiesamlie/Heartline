@@ -9,6 +9,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.heartline.phone.data.BpRepository
 import com.heartline.phone.data.BpValidation
+import com.heartline.phone.data.EmergencyRepository
 import com.heartline.phone.data.HealthRecord
 import com.heartline.phone.data.HeartRepository
 import com.heartline.phone.data.ProfileRepository
@@ -66,7 +67,10 @@ class TodayViewModel(
             flowOf(null)
         } else {
             combine(records.observeRange(period.from, period.until), settings.monitor) { rows, prefs ->
-                val latest = rows.groupBy { it.kind.metric }.mapValues { (_, group) -> group.maxBy { it.startedAtMs } }
+                val latest = rows
+                    .filter { it.startedAtMs in period.from until period.until }
+                    .groupBy { it.kind.metric }
+                    .mapValues { (_, group) -> group.maxBy { it.startedAtMs } }
                 TodayUiState(prefs.dailyGoal.distinct(), latest, prefs.temperatureFahrenheit)
             }
         }
@@ -78,6 +82,7 @@ class HistoryViewModel(
     private val heart: HeartRepository,
     private val bp: BpRepository,
     private val settings: SettingsRepository,
+    private val emergency: EmergencyRepository,
 ) : ViewModel() {
     internal fun observe(period: Period, filter: HistoryFilter): Flow<Result<HistoryPage>> {
         val sleepFrom = period.from - 2 * 86_400_000L
@@ -100,30 +105,39 @@ class HistoryViewModel(
         ) { activities, minutes, stages, vitals ->
             SleepInputs(activities, minutes, stages, vitals?.tempBaseline)
         }
-        return combine(
-            measurements,
-            baseEvents,
-            sleepInputs,
-            records.previousReading(period.from),
-            settings.monitor,
-        ) { readings, events, sleep, prior, prefs ->
+        val emergencies = if (filter.includesEmergency) {
+            emergency.between(period.from, period.until)
+        } else {
+            flowOf(emptyList())
+        }
+        val base = combine(measurements, baseEvents, sleepInputs, records.previousReading(period.from)) { readings, events, sleep, prior ->
+            HistoryInputs(readings, events, sleep, prior)
+        }
+        return combine(base, emergencies, settings.monitor) { input, alerts, prefs ->
             val (nights, _) = buildSleepTimeline(
-                activities = sleep.activities,
-                minutes = sleep.minutes,
-                oxygen = readings.oxygen,
-                temperatures = readings.temperatures,
-                stress = readings.stress,
-                stagesByDay = sleep.stages,
+                activities = input.sleep.activities,
+                minutes = input.sleep.minutes,
+                oxygen = input.readings.oxygen,
+                temperatures = input.readings.temperatures,
+                stress = input.readings.stress,
+                stagesByDay = input.sleep.stages,
                 zone = period.zone,
                 nowMs = minOf(System.currentTimeMillis(), period.until),
                 hrvUnreadable = prefs.health.hrvUnreadable,
-                skinTempBaselineC = sleep.tempBaseline,
+                skinTempBaselineC = input.sleep.tempBaseline,
             )
-            val rows = readings.history(period, filter)
-                .withEvents(period, filter, events.alerts, events.attempts, events.probes, events.cuff, events.calibrations, nights)
-            Result.success(HistoryPage(rows, prior?.let(period::date), prefs.temperatureFahrenheit))
+            val rows = input.readings.history(period, filter)
+                .withEvents(period, filter, input.events.alerts, input.events.attempts, input.events.probes, input.events.cuff, input.events.calibrations, nights)
+            Result.success(HistoryPage(rows, input.prior?.let(period::date), prefs.temperatureFahrenheit, alerts))
         }.catch { emit(Result.failure(it)) }.flowOn(Dispatchers.Default)
     }
+
+    private data class HistoryInputs(
+        val readings: Timeline,
+        val events: HistoryEvents,
+        val sleep: SleepInputs,
+        val prior: Long?,
+    )
 
     private data class HistoryEvents(
         val alerts: List<com.heartline.phone.data.AlertRecord>,

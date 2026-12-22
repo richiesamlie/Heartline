@@ -46,6 +46,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.heartline.bubbles.icons.Bedtime
 import com.heartline.bubbles.icons.Insights
 import com.heartline.phone.R
+import com.heartline.phone.emergency.EmergencyEpisode
+import com.heartline.phone.emergency.EmergencyIntents
 import com.heartline.phone.format.label
 import com.heartline.phone.notify.PhoneNotifier
 import com.heartline.phone.ui.components.CardRow
@@ -57,6 +59,7 @@ import com.heartline.phone.ui.components.SectionHeader
 import com.heartline.phone.ui.components.TonalPillButton
 import com.heartline.phone.ui.components.gutter
 import com.heartline.phone.ui.components.icon
+import com.heartline.phone.ui.emergency.emergencyPhaseRes
 import com.heartline.phone.ui.sleep.SleepFormat
 import com.heartline.phone.ui.theme.HeartlineTheme
 import com.heartline.shared.model.Metric
@@ -84,7 +87,28 @@ internal data class HistoryPage(
     val rows: Map<LocalDate, List<TimelineEntry>>,
     val previous: LocalDate?,
     val fahrenheit: Boolean,
+    val emergency: List<EmergencyEpisode> = emptyList(),
 )
+
+internal val HistoryFilter.includesEmergency: Boolean
+    get() = !alertsOnly && !sleepOnly && metric == null &&
+        category in setOf(EventCategory.ALL, EventCategory.EMERGENCY) &&
+        source == Source.ALL && result == ResultFilter.ALL
+
+private data class HistoryItem(
+    val at: Long,
+    val key: String,
+    val row: TimelineEntry? = null,
+    val event: EmergencyEpisode? = null,
+)
+
+private fun HistoryPage.days(period: Period): Map<LocalDate, List<HistoryItem>> {
+    val all = rows.values.flatten().map { HistoryItem(it.at, it.key, row = it) } +
+        emergency.map { HistoryItem(it.at, "emergency-${it.id}", event = it) }
+    return all.sortedWith(compareBy<HistoryItem> { it.row?.attempts?.isNotEmpty() == true }.thenByDescending { it.at })
+        .groupBy { period.date(it.at) }
+        .toSortedMap(reverseOrder())
+}
 
 @Composable
 fun HistoryRoute(
@@ -161,6 +185,7 @@ internal fun HistoryScreen(
     val context = LocalContext.current
     val resources = context.resources
     val selection = FilterSelection(dates, filter)
+    val days = remember(period, page) { page?.days(period).orEmpty() }
     fun apply(next: FilterSelection) {
         onPeriod(next.dates)
         onFilter(requireNotNull(next.history))
@@ -188,9 +213,7 @@ internal fun HistoryScreen(
                 onSelectSleep = { onFilter(filter.copy(metric = null, sleepOnly = true, alertsOnly = false).compatible()) },
             )
         }
-        if (filter.category == EventCategory.EMERGENCY) {
-            item { com.heartline.phone.ui.emergency.EmergencyHistory(period.from, period.until) }
-        } else if (page == null) {
+        if (page == null) {
             item { LoadStatus(failed, onRetry) }
         } else {
             if (filter.alertsOnly && page.rows.values.any { day -> day.any { it.alert?.read == false } }) {
@@ -204,7 +227,7 @@ internal fun HistoryScreen(
                     )
                 }
             }
-            if (page.rows.isEmpty()) {
+            if (page.rows.isEmpty() && page.emergency.isEmpty()) {
                 item {
                     RoundedCard(Modifier.gutter()) {
                         Text(stringResource(R.string.timeline_empty), style = MaterialTheme.typography.titleMedium)
@@ -212,9 +235,24 @@ internal fun HistoryScreen(
                     }
                 }
             }
-            page.rows.forEach { (day, rows) ->
+            days.forEach { (day, rows) ->
                 item(key = day.toEpochDay()) { SectionHeader(day.displayDate()) }
-                items(rows, key = { it.key }) { row ->
+                items(rows, key = { it.key }) { item ->
+                    val event = item.event
+                    if (event != null) {
+                        RoundedCard(Modifier.animateItem().gutter(), contentPadding = 0.dp) {
+                            CardRow(
+                                title = stringResource(R.string.help_history),
+                                subtitle = displayTime(event.at, period.zone) + " · " + stringResource(emergencyPhaseRes(event.phase)),
+                                trailing = { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = colors.onSurfaceVariant) },
+                                onClick = {
+                                    context.startActivity(EmergencyIntents.openHelp(context, history = true).putExtra("event", event.id))
+                                },
+                            )
+                        }
+                        return@items
+                    }
+                    val row = requireNotNull(item.row)
                     val sleepNight = row.sleepNight
                     if (sleepNight != null) {
                         val range = "${displayTime(sleepNight.startMs, period.zone)}–${displayTime(sleepNight.endMs, period.zone)}"

@@ -4,12 +4,15 @@
 package com.heartline.phone.ui.diagnostics
 
 import android.net.Uri
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.heartline.logging.HLog
+import com.heartline.phone.R
 import com.heartline.phone.data.SettingsRepository
 import com.heartline.phone.diag.DiagnosticsRepository
 import com.heartline.phone.diag.PhoneLogExporter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -19,6 +22,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.IOException
 
 data class DiagnosticsUi(
     val enabled: Boolean = false,
@@ -28,6 +32,7 @@ data class DiagnosticsUi(
     val folder: String? = null,
     val progress: PhoneLogExporter.Progress? = null,
     val saved: PhoneLogExporter.Result? = null,
+    @param:StringRes val errorRes: Int? = null,
     val error: String? = null,
 ) {
     val exporting: Boolean get() = progress != null
@@ -45,7 +50,7 @@ class DiagnosticsViewModel(
             enabled = r.enabled,
             shouldAsk = r.shouldAsk,
             keptBytes = HLog.sizeBytes(),
-            folder = r.folder
+            folder = r.folder,
         )
     }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DiagnosticsUi())
 
@@ -56,11 +61,28 @@ class DiagnosticsViewModel(
         export.update { it.copy(saved = null) }
     }
 
-    fun export(folder: Uri) = viewModelScope.launch {
-        repository.rememberFolder(folder.toString())
-        export.update { it.copy(progress = PhoneLogExporter.Progress(PhoneLogExporter.Step.PHONE), saved = null, error = null) }
-        runCatching { exporter.export(folder) { p -> export.update { it.copy(progress = p) } } }
+    fun export(folder: Uri, phoneOnly: Boolean = false) = viewModelScope.launch {
+        if (export.value.exporting) return@launch
+        export.update {
+            it.copy(
+                progress = PhoneLogExporter.Progress(PhoneLogExporter.Step.PHONE),
+                saved = null,
+                errorRes = null,
+                error = null,
+            )
+        }
+        runCatching {
+            repository.rememberFolder(folder.toString())
+            exporter.export(folder, phoneOnly) { p -> export.update { it.copy(progress = p) } }
+        }
             .onSuccess { result -> export.update { it.copy(progress = null, saved = result) } }
-            .onFailure { e -> export.update { it.copy(progress = null, error = e.message ?: e.javaClass.simpleName) } }
+            .onFailure { e ->
+                if (e is CancellationException) throw e
+                when (e) {
+                    is SecurityException -> export.update { it.copy(progress = null, errorRes = R.string.diag_err_folder_access, error = null) }
+                    is IOException -> export.update { it.copy(progress = null, errorRes = R.string.diag_err_storage, error = null) }
+                    else -> export.update { it.copy(progress = null, errorRes = null, error = e.javaClass.simpleName) }
+                }
+            }
     }
 }

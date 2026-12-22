@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -56,6 +57,7 @@ import com.heartline.phone.ui.components.RoundedCard
 import com.heartline.phone.ui.components.TonalPillButton
 import com.heartline.phone.ui.components.WatchLinkCard
 import com.heartline.phone.ui.emergency.EmergencyViewModel
+import com.heartline.phone.ui.emergency.labelRes
 import com.heartline.phone.ui.profile.ProfileScreen
 import com.heartline.phone.ui.profile.ProfileViewModel
 import com.heartline.phone.ui.theme.HeartlineTheme
@@ -172,7 +174,7 @@ fun OnboardingFlow(step: Int, move: (Int) -> Unit, onFinished: () -> Unit) {
     LifecycleResumeEffect(step) {
         if (step >= 2) watch.refresh()
         notices = ctx.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
-        emergencyVm.refresh()
+        emergencyVm.refresh(setup = true)
         onPauseOrDispose {}
     }
     val setupDone by koinViewModel<OnboardingViewModel>().monitoringSetup.collectAsStateWithLifecycle()
@@ -198,7 +200,13 @@ fun OnboardingFlow(step: Int, move: (Int) -> Unit, onFinished: () -> Unit) {
                     onSave = { profileVm.save(it, next) },
                 )
                 2 -> ConnectWatchScreen(link, watch::refresh, watch::openWatchApp, next)
-                3 -> MonitoringSetupRoute(onDone = next, onBack = back, revisit = (setupDone ?: 0) > 0)
+                3 -> if (setupDone == null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                } else {
+                    MonitoringSetupRoute(onDone = next, onBack = back, revisit = (setupDone ?: 0) > 0)
+                }
                 4 -> Story(
                     Scene.CIRCLE,
                     stringResource(R.string.onboarding_contacts_title),
@@ -250,7 +258,13 @@ fun OnboardingFlow(step: Int, move: (Int) -> Unit, onFinished: () -> Unit) {
                             onFinished()
                         },
                     ) {
-                        SetupOverview(connected, current, notices, ready) { destination ->
+                        SetupOverview(
+                            connected,
+                            current,
+                            notices,
+                            ready,
+                            readinessText = stringResource(readiness.labelRes()),
+                        ) { destination ->
                             when (destination) {
                                 4 -> ctx.startActivity(EmergencyIntents.openHelp(ctx).setFlags(0))
                                 5 -> ctx.startActivity(
@@ -308,6 +322,7 @@ internal fun SetupOverview(
     current: MonitorSettings?,
     notices: Boolean,
     ready: Boolean,
+    readinessText: String? = null,
     edit: (Int) -> Unit,
 ) {
     val count = current?.run { listOf(heartActive, spo2Active, skinTempActive, stressActive).count { it } } ?: 0
@@ -323,9 +338,11 @@ internal fun SetupOverview(
         stringResource(R.string.onboarding_overview_notifications) to stringResource(
             if (notices) R.string.emergency_state_allowed else R.string.state_off,
         ),
-        stringResource(R.string.onboarding_overview_emergency) to stringResource(
-            if (ready) R.string.onboarding_overview_emergency_ready else R.string.onboarding_overview_emergency_off,
-        ),
+        stringResource(R.string.onboarding_overview_emergency) to (
+            readinessText ?: stringResource(
+                if (ready) R.string.onboarding_overview_emergency_ready else R.string.onboarding_overview_emergency_off,
+            )
+            ),
     )
     RoundedCard(contentPadding = 0.dp) {
         lines.forEachIndexed { index, (label, value) ->

@@ -973,6 +973,10 @@
     <string name="diag_saved">Saved %1$s with both logs. Keep this archive private.</string>
     <string name="diag_watch_unreachable">The watch didn\'t answer, so watch.log only says so. Open Heartline on the watch and export again.</string>
     <string name="diag_watch_missing">%1$d log parts were missing or incomplete. Available data was saved. Check phone.log and watch.log for details.</string>
+    <string name="diag_err_folder_access">Could not access the selected folder. Choose a folder again.</string>
+    <string name="diag_err_storage">Could not save the log archive. Check available storage and try again.</string>
+    <string name="diag_export_phone_only">Phone only</string>
+    <string name="diag_try_again">Try again</string>
     <string name="diag_failed">Couldn\'t save the logs: %1$s</string>
     <string name="diag_off_hint">Diagnostic logs are off, so the export only covers the last few minutes. Turn them on to capture problems that happened earlier.</string>
     <string name="diag_settings">Log settings</string>

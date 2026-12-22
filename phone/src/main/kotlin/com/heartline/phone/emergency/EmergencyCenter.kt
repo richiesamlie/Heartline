@@ -10,7 +10,6 @@ import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
 import android.os.SystemClock
-import com.heartline.datalayer.DataLayerTransport
 import com.heartline.logging.HLog
 import com.heartline.phone.BuildConfig
 import com.heartline.phone.R
@@ -18,6 +17,7 @@ import com.heartline.phone.data.EmergencyRepository
 import com.heartline.phone.data.ProfileRepository
 import com.heartline.phone.data.SettingsRepository
 import com.heartline.shared.hr.HealthAlert
+import com.heartline.shared.sync.SyncTransport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,17 +34,19 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 /**
- * Single owner of countdown deadlines, cancellation, and carrier SMS submissions on the phone.
- * Communicates typed status/trigger codes to the watch so each device renders copy in its own locale.
+ * Single owner of countdown deadlines, cancellation, receipt reconciliation, and carrier SMS
+ * submissions on the phone. Communicates typed status/trigger codes to the watch so each device
+ * renders copy in its own locale.
  */
 class EmergencyCenter(
     private val app: Context,
     private val repository: EmergencyRepository,
     private val profiles: ProfileRepository,
     private val settings: SettingsRepository,
-    private val transport: DataLayerTransport,
+    private val transport: SyncTransport,
     private val scope: CoroutineScope,
     private val overlay: CountdownOverlay = CountdownOverlay.NOOP,
+    private val readProtection: suspend (ByteArray?) -> Protection = Vault::open,
 ) {
     data class Practice(val id: String, val due: Long)
 
@@ -64,7 +66,7 @@ class EmergencyCenter(
 
     suspend fun config(): Protection = withContext(Dispatchers.IO) {
         try {
-            Vault.open(repository.loadDirectory())
+            readProtection(repository.loadDirectory())
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -73,6 +75,8 @@ class EmergencyCenter(
         }
     }
 
+    suspend fun event(id: String): EmergencyEpisode? = repository.event(id)
+
     private suspend fun authorized(): Boolean = settings.termsAccepted.first() && settings.onboarded.first()
 
     suspend fun setShortcut(show: Boolean) = settings.showEmergencyShortcut(show)
@@ -80,15 +84,22 @@ class EmergencyCenter(
     suspend fun recordDelivery(eventId: String, personId: String, part: Int, status: String) =
         repository.recordResult(eventId, personId, part, status)
 
-    suspend fun readiness(p: Protection): EmergencyReadiness = when {
+    suspend fun readiness(p: Protection, setup: Boolean = false): EmergencyReadiness = when {
         p.contacts.isEmpty() -> EmergencyReadiness.NOT_SET_UP
         !p.ready -> EmergencyReadiness.OFF
-        !authorized() -> EmergencyReadiness.FINISH_SETUP
-        p.direct && BuildConfig.DIRECT_SMS && !app.direct(p) -> EmergencyReadiness.ACTION_REQUIRED
-        p.triggers.isNotEmpty() && !app.alertable() -> EmergencyReadiness.ACTION_REQUIRED
+        !setup && !authorized() -> EmergencyReadiness.FINISH_SETUP
+        p.direct && BuildConfig.DIRECT_SMS && !app.allowed(Manifest.permission.SEND_SMS) ->
+            EmergencyReadiness.ACTION_REQUIRED_SMS
+        p.direct && BuildConfig.DIRECT_SMS && defaultSim() != p.sim ->
+            EmergencyReadiness.ACTION_REQUIRED_SIM
+        p.direct && BuildConfig.DIRECT_SMS && !app.direct(p) ->
+            EmergencyReadiness.ACTION_REQUIRED_SMS_UNAVAILABLE
+        p.triggers.isNotEmpty() && !app.alertable() ->
+            EmergencyReadiness.ACTION_REQUIRED_NOTIFICATIONS
         p.triggers.isEmpty() -> EmergencyReadiness.MANUAL_SOS
         !p.direct || !BuildConfig.DIRECT_SMS -> EmergencyReadiness.CONFIRM_EACH
-        !app.automatic(p) -> EmergencyReadiness.ACTION_REQUIRED
+        !app.automatic(p) -> EmergencyReadiness.ACTION_REQUIRED_ALARMS
+        setup -> EmergencyReadiness.CONFIGURED_FINISH_SETUP
         else -> EmergencyReadiness.AUTOMATIC_READY
     }
 
@@ -103,7 +114,7 @@ class EmergencyCenter(
                 enabled = next.enabled && next.active.isNotEmpty(),
             )
             val current = repository.loadDirectory()
-            require(current == null || Vault.open(current).revision == next.revision)
+            require(current == null || readProtection(current).revision == next.revision)
             check(repository.pending() == null) { app.getString(R.string.emergency_error_resolve_pending) }
             repository.saveDirectory(Vault.seal(p))
             watch(if (p.ready) "guide|setup|on" else "guide|setup|off")
@@ -151,7 +162,34 @@ class EmergencyCenter(
         runCatching { alarms.cancel(app.emergencyCommand("expire", e.id)) }
         runCatching { app.getSystemService(NotificationManager::class.java).cancel(EMERGENCY_NOTICE_ID) }
         fix = null
-        watch("end|${e.id}|$status")
+        HLog.i("Heartline/Emergency", "Countdown ended: $status")
+        if (status != EmergencyPhase.SUBMITTING) publish(e.copy(phase = status))
+    }
+
+    private fun publish(e: EmergencyEpisode) {
+        if (e.phase == EmergencyPhase.DETECTED || e.phase == EmergencyPhase.CHECKING || e.phase == EmergencyPhase.SUBMITTING) return
+        val order = when (e.phase) {
+            EmergencyPhase.SUBMITTED, EmergencyPhase.UNKNOWN, EmergencyPhase.CHECK_DELIVERY -> 2
+            EmergencyPhase.PARTIAL -> 3
+            EmergencyPhase.SENT, EmergencyPhase.FAILED -> 4
+            else -> 5
+        }
+        val status = if (e.phase == EmergencyPhase.MANUAL_ONLY) EmergencyPhase.CONFIRM_ON_PHONE else e.phase
+        watch("end|${e.id}|$status|$order")
+    }
+
+    private suspend fun manualFallback(e: EmergencyEpisode, reason: String) {
+        stop(e, EmergencyPhase.MANUAL_ONLY)
+        HLog.w("Heartline/Emergency", "Automatic dispatch stopped: $reason")
+        if (app.alertable()) {
+            runCatching {
+                app.notifyHelp(
+                    e,
+                    app.getString(R.string.emergency_notify_auto_unavailable_title),
+                    app.getString(R.string.emergency_notify_auto_unavailable_body),
+                )
+            }
+        }
     }
 
     suspend fun cancel(id: String) = lock.withLock {
@@ -160,7 +198,7 @@ class EmergencyCenter(
             stop(e, EmergencyPhase.CANCELLED)
             HLog.i("Heartline/Help", "countdown cancelled")
         } else {
-            watch("end|$id|${EmergencyPhase.TOO_LATE}")
+            repository.event(id)?.let(::publish) ?: watch("end|$id|${EmergencyPhase.TOO_LATE}")
         }
     }
 
@@ -178,18 +216,82 @@ class EmergencyCenter(
     }
 
     suspend fun removeReading(id: String) = lock.withLock {
-        repository.pending()
-            ?.takeIf { e -> e.signals.any { it.record == id } }
-            ?.let { stop(it, EmergencyPhase.CANCELLED) }
+        repository.removeReadingFromEpisodes(id)?.let { stop(it, EmergencyPhase.CANCELLED) }
+    }
+
+    @SuppressLint("ScheduleExactAlarm")
+    private fun schedule(e: EmergencyEpisode) {
+        alarms.setExactAndAllowWhileIdle(
+            AlarmManager.ELAPSED_REALTIME_WAKEUP,
+            e.due,
+            app.emergencyCommand("expire", e.id),
+        )
+        showCountdown(e)
+        announce(e)
+        // A live process can also finish the countdown. Both paths re-check the same locked row.
+        scope.launch {
+            delay((e.due - SystemClock.elapsedRealtime()).coerceAtLeast(1L))
+            try {
+                expire(e.id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                HLog.w("Heartline/Emergency", "Live deadline failed: ${error.javaClass.simpleName}")
+            }
+        }
+    }
+
+    private fun announce(e: EmergencyEpisode) {
+        val end = System.currentTimeMillis() + e.due - SystemClock.elapsedRealtime()
+        watch("start|${e.id}|$end|${e.signals.joinToString(",") { it.kind.name }}")
     }
 
     suspend fun recover() = lock.withLock {
         repository.pruneBefore(System.currentTimeMillis() - RETENTION_MS)
-        val e = repository.pending() ?: return@withLock
-        if (e.boot != app.boot() || SystemClock.elapsedRealtime() > e.due + GRACE_MS || !app.exact()) {
-            stop(e, EmergencyPhase.EXPIRED)
-        } else if (e.due > SystemClock.elapsedRealtime()) {
-            showCountdown(e)
+        val e = repository.pending()
+        if (e != null) {
+            val p = runCatching { config() }.getOrNull()
+            val left = e.due - SystemClock.elapsedRealtime()
+            when {
+                p == null || !e.eligible(p, app.boot()) || !app.automatic(p) || !authorized() ||
+                    left !in -LATE_GRACE_MS..COUNTDOWN_MS -> manualFallback(e, "recovery checks")
+                left <= 0L -> expireLocked(e.id, false)
+                else -> try {
+                    app.notifyHelp(
+                        e,
+                        app.getString(R.string.emergency_notify_public_title),
+                        app.getString(R.string.emergency_notify_countdown_body),
+                        countdown = true,
+                    )
+                    schedule(e)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    manualFallback(e, "alarm unavailable")
+                }
+            }
+        }
+        for (item in repository.unfinished()) {
+            if (item.phase == EmergencyPhase.SUBMITTING) {
+                // Never replay a carrier handoff whose outcome is uncertain.
+                val unknown = item.copy(phase = EmergencyPhase.UNKNOWN)
+                repository.update(unknown)
+                publish(unknown)
+            } else {
+                val p = runCatching { config() }.getOrNull()
+                if (
+                    p != null &&
+                    item.eligible(p, app.boot()) &&
+                    authorized() &&
+                    System.currentTimeMillis() - item.at in 0L..ALERT_MAX_AGE_MS
+                ) {
+                    val detected = item.copy(phase = EmergencyPhase.DETECTED)
+                    repository.update(detected)
+                    begin(detected, p)
+                } else {
+                    repository.update(item.copy(phase = EmergencyPhase.EXPIRED))
+                }
+            }
         }
     }
 
@@ -223,120 +325,128 @@ class EmergencyCenter(
         },
     )
 
-    @SuppressLint("ScheduleExactAlarm")
-    suspend fun observe(alert: HealthAlert) {
-        val now = System.currentTimeMillis()
-        val signal = alert.signal(now) ?: return
-        if (alert.id.startsWith("practice-") || alert.id.contains('|')) return
-        runCatching {
-            lock.withLock {
-                val p = config()
-                if (!p.ready || signal.kind !in p.triggers || !authorized()) return
-                val recent = repository.recent(now - DEDUP_WINDOW_MS)
-                if (recent.any { e -> e.signals.any { it.kind == signal.kind } }) return
-                val pending = repository.pending()
-                if (pending != null && pending.due > SystemClock.elapsedRealtime() && pending.boot == app.boot()) {
-                    repository.update(pending.copy(signals = pending.signals + signal))
-                    return
-                }
-                if (pending != null) stop(pending, EmergencyPhase.EXPIRED)
-                val auto = app.automatic(p)
-                val e = episode(
-                    alert.id,
-                    alert.atMs,
-                    signal,
-                    p,
-                    if (auto) EmergencyPhase.COUNTDOWN else EmergencyPhase.MANUAL_ONLY,
-                    EmergencyOrigin.HEALTH_ALERT,
-                )
-                if (repository.insert(e) == -1L) return
-                if (!auto) {
-                    if (app.alertable()) {
-                        app.notifyHelp(e, triggerLabel(signal.kind), app.getString(R.string.emergency_notify_manual_body))
-                    }
-                    return
-                }
-                try {
-                    finishPractice()
-                    app.notifyHelp(
-                        e,
-                        triggerLabel(signal.kind),
-                        app.getString(R.string.emergency_notify_countdown_body),
-                        countdown = true,
-                    )
-                    val notices = app.getSystemService(NotificationManager::class.java)
-                    val posted = withTimeoutOrNull(1_500) {
-                        while (
-                            notices.activeNotifications.none {
-                                it.id == EMERGENCY_NOTICE_ID &&
-                                    it.notification.channelId == EMERGENCY_CHANNEL &&
-                                    it.isOngoing
-                            }
-                        ) {
-                            delay(50)
-                        }
-                        true
-                    }
-                    if (posted != true) {
-                        stop(e, EmergencyPhase.UNAVAILABLE)
-                        return
-                    }
-                    val confirmed = e.copy(due = SystemClock.elapsedRealtime() + COUNTDOWN_MS)
-                    repository.update(confirmed)
-                    app.notifyHelp(
-                        confirmed,
-                        triggerLabel(signal.kind),
-                        app.getString(R.string.emergency_notify_countdown_body),
-                        countdown = true,
-                    )
-                    alarms.setExactAndAllowWhileIdle(
-                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                        confirmed.due,
-                        app.emergencyCommand("expire", e.id),
-                    )
-                    showCountdown(confirmed)
-                    watch("start|${e.id}|${System.currentTimeMillis() + COUNTDOWN_MS}|${signal.kind.name}")
-                    if (
-                        p.backgroundLocation &&
-                        p.active.any { (it.fields ?: p.defaults).needsLocation } &&
-                        (Build.VERSION.SDK_INT < 29 || app.allowed(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
-                    ) {
-                        scope.launch {
-                            val point = app.position() ?: return@launch
-                            lock.withLock { if (repository.pending()?.id == e.id) fix = e.id to point }
-                        }
-                    }
-                } catch (err: Exception) {
-                    HLog.w("Heartline/Help", "failed to arm countdown", err)
-                    stop(e, EmergencyPhase.UNAVAILABLE)
-                }
+    /** The alert and its durable dispatch intent commit together, including on a watch resend. */
+    suspend fun store(alert: HealthAlert, insertAlert: suspend () -> Long): Long {
+        val signal = alert.signal(System.currentTimeMillis())
+        if (signal == null || alert.id.startsWith("practice-") || '|' in alert.id) return insertAlert()
+        return lock.withLock {
+            val p = try {
+                config()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
             }
-        }.onFailure { err ->
-            HLog.w("Heartline/Help", "observe alert failed", err)
+            if (p == null || !p.ready || signal.kind !in p.triggers || !authorized()) {
+                return@withLock insertAlert()
+            }
+            val item = episode(alert.id, alert.atMs, signal, p, EmergencyPhase.DETECTED, EmergencyOrigin.HEALTH_ALERT)
+            val (result, shouldBegin) = repository.insertAlertWithEpisode(insertAlert, item)
+            if (shouldBegin) begin(item, p)
+            result
         }
     }
 
-    suspend fun expire(id: String, early: Boolean = false) = lock.withLock {
-        val e = repository.pending()?.takeIf { it.id == id } ?: return@withLock
+    private suspend fun begin(item: EpisodeWithSignal, p: Protection) {
+        val signal = item.signals.first()
+        val pending = repository.pending()
+        if (pending != null && pending.due <= SystemClock.elapsedRealtime()) expireLocked(pending.id, false)
+        val recent = repository.recent(System.currentTimeMillis() - DEDUP_WINDOW_MS)
+        if (recent.any { it.blocks(signal.kind) }) {
+            repository.discard(item.id)
+            return
+        }
+        val current = repository.pending()
+        if (current != null && current.eligible(p, app.boot())) {
+            val merged = current.copy(signals = (current.signals + signal).distinctBy { it.kind })
+            repository.mergePendingSignal(merged, item.id)
+            runCatching {
+                app.notifyHelp(
+                    merged,
+                    app.getString(R.string.emergency_notify_public_title),
+                    merged.signals.joinToString { triggerLabel(it.kind) },
+                    countdown = true,
+                )
+            }
+            announce(merged)
+            return
+        }
+        if (current != null) stop(current, EmergencyPhase.EXPIRED)
+        finishPractice()
+        val e = item.copy(phase = EmergencyPhase.CHECKING)
+        repository.update(e)
+        if (!app.automatic(p)) {
+            manualFallback(e, "manual confirmation needed")
+            return
+        }
+        try {
+            app.notifyHelp(
+                e,
+                triggerLabel(signal.kind),
+                app.getString(R.string.emergency_notify_countdown_body),
+                countdown = true,
+            )
+            val notices = app.getSystemService(NotificationManager::class.java)
+            val posted = withTimeoutOrNull(1_500L) {
+                while (
+                    notices.activeNotifications.none {
+                        it.id == EMERGENCY_NOTICE_ID &&
+                            it.notification.channelId == EMERGENCY_CHANNEL &&
+                            it.isOngoing
+                    }
+                ) {
+                    delay(50L)
+                }
+                true
+            }
+            if (posted != true) {
+                manualFallback(e, "notification or alarm unavailable")
+                return
+            }
+            val confirmed = e.copy(phase = EmergencyPhase.COUNTDOWN, due = SystemClock.elapsedRealtime() + COUNTDOWN_MS)
+            repository.update(confirmed)
+            app.notifyHelp(
+                confirmed,
+                triggerLabel(signal.kind),
+                app.getString(R.string.emergency_notify_countdown_body),
+                countdown = true,
+            )
+            schedule(confirmed)
+            if (
+                p.backgroundLocation &&
+                p.active.any { (it.fields ?: p.defaults).needsLocation } &&
+                (Build.VERSION.SDK_INT < 29 || app.allowed(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+            ) {
+                scope.launch {
+                    val point = app.position() ?: return@launch
+                    lock.withLock { if (repository.pending()?.id == e.id) fix = e.id to point }
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            manualFallback(e, "notification or alarm unavailable")
+        }
+    }
+
+    suspend fun expire(id: String, early: Boolean = false) = lock.withLock { expireLocked(id, early) }
+
+    private suspend fun expireLocked(id: String, early: Boolean) {
+        val e = repository.pending()?.takeIf { it.id == id } ?: return
         val p = runCatching { config() }.getOrNull()
-        val elapsed = SystemClock.elapsedRealtime() - e.due
         if (
-            e.signals.isEmpty() ||
-            !validDeadline(e.boot, app.boot(), -elapsed, early) ||
             p == null ||
-            !p.ready ||
-            !app.direct(p) ||
-            p.revision != e.revision ||
-            !app.alertable() ||
+            !e.eligible(p, app.boot()) ||
+            !app.automatic(p) ||
             !authorized() ||
-            !app.exact()
+            !validDeadline(e.boot, app.boot(), e.due - SystemClock.elapsedRealtime(), early)
         ) {
-            stop(e, EmergencyPhase.EXPIRED)
-            return@withLock
+            manualFallback(e, "deadline or permissions")
+            return
         }
         val point = fix?.takeIf {
             it.first == id &&
-                System.currentTimeMillis() - it.second.at in 0..300_000 &&
+                System.currentTimeMillis() - it.second.at in 0L..300_000L &&
                 app.allowed(Manifest.permission.ACCESS_COARSE_LOCATION) &&
                 (Build.VERSION.SDK_INT < 29 || app.allowed(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
         }?.second
@@ -385,7 +495,7 @@ class EmergencyCenter(
         )
         if (repository.insert(e) == -1L) return@withLock EmergencyPhase.ALREADY_REQUESTED
         if (!direct) {
-            if (app.alertable()) {
+            if (repository.pending() == null && app.alertable()) {
                 app.notifyHelp(
                     e,
                     app.getString(R.string.emergency_phase_confirm_on_phone),
@@ -394,7 +504,10 @@ class EmergencyCenter(
             }
             return@withLock EmergencyPhase.CONFIRM_ON_PHONE
         }
-        if (signal == Trigger.SOS) repository.pending()?.let { stop(it, EmergencyPhase.REPLACED_BY_SOS) }
+        if (signal == Trigger.SOS) {
+            finishPractice()
+            repository.pending()?.let { stop(it, EmergencyPhase.REPLACED_BY_SOS) }
+        }
         deliver(e, p, people, point)
     }
 
@@ -406,32 +519,83 @@ class EmergencyCenter(
         point: Point?,
     ): String {
         var count = 0
+        val expected = people.map { EmergencyReceipt(e.id, it.id, -1, DeliveryState.UNKNOWN) }
+        if (repository.claim(expected).any { it == -1L }) return EmergencyPhase.ALREADY_REQUESTED
         for (person in people) {
+            var handingOff = false
             runCatching {
                 if (!app.direct(p)) return@runCatching
                 val sms = app.sms(p.sim)
                 val parts = sms.divideMessage(text(e, p, person, point))
                 val rows = parts.indices.map { EmergencyReceipt(e.id, person.id, it, DeliveryState.UNKNOWN) }
-                if (rows.isEmpty() || repository.claim(rows).any { it == -1L }) return@runCatching
+                if (rows.isEmpty()) return@runCatching
+                check(repository.claimPartsReplacingPlaceholder(e.id, person.id, rows))
                 val sent = ArrayList(parts.indices.map { app.emergencyCommand("sent", e.id, person.id, it) })
                 val delivered = ArrayList(parts.indices.map { app.emergencyCommand("delivery", e.id, person.id, it) })
+                if (!app.direct(p)) return@runCatching
+                if (
+                    e.origin == EmergencyOrigin.HEALTH_ALERT &&
+                    (
+                        !app.automatic(p) ||
+                            !authorized() ||
+                            !validDeadline(e.boot, app.boot(), e.due - SystemClock.elapsedRealtime(), true)
+                        )
+                ) {
+                    return@runCatching
+                }
+                handingOff = true
                 sms.sendMultipartTextMessage(person.number, null, parts, sent, delivered)
                 count++
+                repository.updateParts(e.id, person.id, DeliveryState.SUBMITTED)
             }.onFailure { err ->
                 if (err is CancellationException) throw err
                 HLog.w("Heartline/Emergency", "SMS submission failed: ${err.javaClass.simpleName}")
             }
+            if (!handingOff) repository.updateParts(e.id, person.id, DeliveryState.FAILED)
         }
-        val result = if (count == people.size) EmergencyPhase.SUBMITTED else EmergencyPhase.CHECK_DELIVERY
-        repository.update(e.copy(phase = result))
-        HLog.i("Heartline/Help", "submitted $count/${people.size} result=$result")
-        if (app.alertable()) {
-            val title = app.getString(
-                if (result == EmergencyPhase.SUBMITTED) R.string.emergency_phase_submitted else R.string.emergency_phase_check_delivery,
-            )
-            app.notifyHelp(e, title, app.getString(R.string.emergency_notify_submitted_body, count, people.size))
+        val result = deliveryState(repository.parts(e.id))
+        HLog.i("Heartline/Emergency", "Handoff: $result, submitted=$count of ${people.size}")
+        val next = e.copy(phase = result)
+        repository.update(next)
+        publish(next)
+        if (repository.pending() == null && app.alertable()) {
+            runCatching {
+                app.notifyHelp(
+                    e,
+                    app.getString(deliveryPhaseTitleRes(result)),
+                    app.getString(R.string.emergency_notify_submitted_body, count, people.size),
+                )
+            }
         }
         return result
+    }
+
+    private fun deliveryPhaseTitleRes(phase: String): Int = when (phase) {
+        EmergencyPhase.SUBMITTED -> R.string.emergency_phase_submitted
+        EmergencyPhase.SENT -> R.string.emergency_phase_sent
+        EmergencyPhase.DELIVERED -> R.string.emergency_phase_delivered
+        EmergencyPhase.FAILED -> R.string.emergency_phase_failed
+        EmergencyPhase.PARTIAL -> R.string.emergency_phase_partial
+        EmergencyPhase.UNKNOWN -> R.string.emergency_phase_unknown
+        else -> R.string.emergency_phase_check_delivery
+    }
+
+    suspend fun receipt(id: String, person: String, index: Int, state: String) = lock.withLock {
+        if (index < 0) return@withLock
+        val updated = repository.recordReceiptAndUpdatePhase(id, person, index, state, ::deliveryState)
+            ?: return@withLock
+        publish(updated)
+        if (
+            updated.phase in setOf(EmergencyPhase.FAILED, EmergencyPhase.PARTIAL) &&
+            repository.pending() == null &&
+            app.alertable()
+        ) {
+            app.notifyHelp(
+                updated,
+                app.getString(R.string.emergency_notify_check_title),
+                app.getString(R.string.emergency_notify_check_body),
+            )
+        }
     }
 
     suspend fun command(command: String) {
@@ -454,6 +618,9 @@ class EmergencyCenter(
             return
         }
         when (args.first()) {
+            "status" -> repository.event(id)?.let {
+                if (it.phase == EmergencyPhase.COUNTDOWN) announce(it) else publish(it)
+            } ?: watch("end|$id|${EmergencyPhase.UNAVAILABLE}|0")
             "cancel" -> cancel(id)
             "now" -> expire(id, true)
             "sos" -> {
@@ -472,7 +639,7 @@ class EmergencyCenter(
                     null
                 }
                 val status = manual(p, Trigger.SOS, p.active.map { it.id }.toSet(), point, id, EmergencyOrigin.WATCH)
-                watch("end|$id|$status")
+                repository.event(id)?.let(::publish) ?: watch("end|$id|$status")
             }
         }
     }
@@ -480,8 +647,11 @@ class EmergencyCenter(
     companion object {
         const val HELP_PATH = "/hl/v1/help"
         private const val COUNTDOWN_MS = 60_000L
+        private const val LATE_GRACE_MS = 30_000L
+        private const val ALERT_MAX_AGE_MS = 120_000L
         private const val DEDUP_WINDOW_MS = 1_800_000L
         private const val RETENTION_MS = 30L * 86_400_000L
-        private const val GRACE_MS = 5_000L
     }
 }
+
+private typealias EpisodeWithSignal = EmergencyEpisode

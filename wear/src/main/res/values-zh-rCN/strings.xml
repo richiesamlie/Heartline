@@ -536,4 +536,12 @@
     <string name="help_phase_confirm_on_phone">请在手机上确认</string>
     <string name="help_action_open_dialer">打开拨号</string>
     <string name="help_status_dialer_unavailable">拨号不可用，请使用其他手机拨打求助电话。</string>
+    <string name="help_phase_submitting">正在提交</string>
+    <string name="help_phase_sent">已发送</string>
+    <string name="help_phase_delivered">已送达</string>
+    <string name="help_phase_failed">失败</string>
+    <string name="help_phase_partial">部分送达</string>
+    <string name="help_phase_unknown">未知</string>
+    <string name="help_action_retry_cancel">重试取消</string>
+    <string name="help_action_check_status">检查状态</string>
 </resources>

@@ -15,7 +15,7 @@ In software, a **fork** is an independent copy of a project that starts from the
 This fork (`richiesamlie/Heartline`) is built on top of the original **[Heartline](https://github.com/selin2005/heartline)** created by **Selin** and upstream contributors, to whom all credit goes for creating the app and its core science.
 
 - **Where this fork split from the original:** Version `0.0.2.282-beta.1` (commit `e5dc83b`, October 25, 2026)
-- **Current upstream sync point:** Synced through upstream commit `3e3b6fe` (December 21, 2026), automatic development release base `0.0.2.551`. Features added upstream up to that point are already included here, so **this document only describes where this fork differs from or improves upon current upstream Heartline**.
+- **Current upstream sync point:** Synced through upstream commit `9cc8fdb` (December 21, 2026), automatic development release base `0.0.2.551`. Features added upstream up to that point are already included here, so **this document only describes where this fork differs from or improves upon current upstream Heartline**.
 
 You do **not** need to be a programmer or technician to read this guide. Every section starts in plain, everyday language explaining **what changed** and **what you will actually notice** on your watch and phone. Whenever there is deeper math or code detail, it is tucked neatly inside an optional **"Behind the scenes"** dropdown so you can skip it or open it whenever you want.
 
@@ -41,7 +41,7 @@ You do **not** need to be a programmer or technician to read this guide. Every s
 
 ## At a Glance: Original vs. This Fork
 
-| Area | Original Heartline (through `3e3b6fe`) | This Fork (`0.0.2.551` dev base) |
+| Area | Original Heartline (through `9cc8fdb`) | This Fork (`0.0.2.551` dev base) |
 |---|---|---|
 | **Watch App Updates** | Updated via phone / `adb`; no standalone watch self-updater | **Watch can check, download, and install its own updates** directly from GitHub Releases (Stable / Beta / Dev), with ETag/Atom fallback and package/certificate verification before staging |
 | **Where Builds Come From** | Points to `selin2005/heartline` (with Telegram link); builds Google Play `.aab` bundles too | Points to **`richiesamlie/Heartline`** (no Telegram link), distributes via **GitHub Releases only** (Play bundles off by default), and publishes automatic **Dev** builds on every `main` update |
@@ -385,7 +385,7 @@ Despite all the upgrades under the hood, Heartline's core identity, promises, an
 | Term | Plain-English Meaning |
 |---|---|
 | **Fork** | A separate copy of an open-source project maintained independently from the original creator's repository. |
-| **Upstream / Original** | The original `selin2005/heartline` project that this fork started from (`0.0.2.282-beta.1`) and currently syncs through (`3e3b6fe`). |
+| **Upstream / Original** | The original `selin2005/heartline` project that this fork started from (`0.0.2.282-beta.1`) and currently syncs through (`9cc8fdb`). |
 | **APK** | The installation file format for Android phone and Wear OS watch apps (like `.exe` on Windows). |
 | **ECG (Electrocardiogram)** | An electrical recording of your heartbeat made by holding your finger on the watch button for 30 seconds. |
 | **PPG (Photoplethysmogram)** | The optical pulse wave measured by shining green, red, or infrared LEDs from the bottom of the watch into your wrist. |

@@ -66,6 +66,19 @@ class HeartRepositoryTest {
     fun tearDown() = db.close()
 
     @Test
+    fun duplicateAndOutOfOrderCarrierReceiptsCannotDowngradeDelivery() = runBlocking {
+        val dao = db.emergency()
+        val part = EmergencyReceiptEntity("event", "recipient", 0, "Submitted")
+        dao.claim(listOf(part))
+        assertEquals(-1L, dao.claim(listOf(part)).single())
+        assertEquals(1, dao.result("event", "recipient", 0, "Sent"))
+        assertEquals(0, dao.result("event", "recipient", 0, "Failed"))
+        assertEquals(1, dao.result("event", "recipient", 0, "Delivered"))
+        assertEquals(0, dao.result("event", "recipient", 0, "Sent"))
+        assertEquals("Delivered", dao.parts("event").single().status)
+    }
+
+    @Test
     fun batchesAndAlertsAreStoredIdempotently() = runBlocking {
         val now = 1_800_000_000_000L
         val batch = TestDemoData.heartBatch(now)
@@ -650,7 +663,7 @@ class HeartRepositoryTest {
 
     @Test
     fun onlyOneClaimPerSmsPartAndNoDeliveryDowngrade() = runBlocking {
-        val emergencyRepo = EmergencyRepository(db.emergency())
+        val emergencyRepo = EmergencyRepository(db)
         val rows = List(3) { com.heartline.phone.emergency.EmergencyReceipt("event", "person", it, com.heartline.phone.emergency.DeliveryState.UNKNOWN) }
         assertEquals(3, emergencyRepo.claim(rows).count { it != -1L })
         assertEquals(3, emergencyRepo.claim(rows).count { it == -1L })

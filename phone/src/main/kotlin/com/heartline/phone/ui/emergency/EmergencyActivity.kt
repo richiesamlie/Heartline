@@ -66,6 +66,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,9 +109,11 @@ import com.heartline.phone.emergency.boot
 import com.heartline.phone.emergency.combinedStatus
 import com.heartline.phone.emergency.contactFailureRes
 import com.heartline.phone.emergency.defaultSim
+import com.heartline.phone.emergency.deliveryPhases
 import com.heartline.phone.emergency.direct
 import com.heartline.phone.emergency.exact
 import com.heartline.phone.emergency.formatEmergencyMessage
+import com.heartline.phone.emergency.normalizeDigits
 import com.heartline.phone.emergency.position
 import com.heartline.phone.emergency.resolveSmsCopy
 import com.heartline.phone.ui.components.CardRow
@@ -126,9 +130,12 @@ import com.heartline.phone.ui.theme.AppTheme
 import com.heartline.phone.ui.theme.HeartlineTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.koin.androidx.compose.koinViewModel
 import java.text.DateFormat
 import java.util.Date
+import java.util.Locale
 
 class EmergencyActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -140,6 +147,7 @@ class EmergencyActivity : ComponentActivity() {
                 EmergencyScreen(
                     vm = vm,
                     initialHistory = intent.getBooleanExtra("history", false),
+                    eventId = intent.getStringExtra("event"),
                     finish = ::finish,
                 )
             }
@@ -173,17 +181,30 @@ internal fun EmergencyReadiness.labelRes(): Int = when (this) {
     EmergencyReadiness.NOT_SET_UP -> R.string.emergency_status_not_set_up
     EmergencyReadiness.OFF -> R.string.emergency_status_off
     EmergencyReadiness.FINISH_SETUP -> R.string.emergency_status_finish_setup
-    EmergencyReadiness.ACTION_REQUIRED -> R.string.emergency_status_action_required
+    EmergencyReadiness.ACTION_REQUIRED_SMS -> R.string.emergency_status_action_sms
+    EmergencyReadiness.ACTION_REQUIRED_SIM -> R.string.emergency_status_action_sim
+    EmergencyReadiness.ACTION_REQUIRED_SMS_UNAVAILABLE -> R.string.emergency_status_action_sms_unavailable
+    EmergencyReadiness.ACTION_REQUIRED_NOTIFICATIONS -> R.string.emergency_status_action_notifications
+    EmergencyReadiness.ACTION_REQUIRED_ALARMS -> R.string.emergency_status_action_alarms
     EmergencyReadiness.MANUAL_SOS -> R.string.emergency_status_manual_sos
     EmergencyReadiness.CONFIRM_EACH -> R.string.emergency_status_confirm_each
+    EmergencyReadiness.CONFIGURED_FINISH_SETUP -> R.string.emergency_status_configured_finish_setup
     EmergencyReadiness.AUTOMATIC_READY -> R.string.emergency_status_automatic_ready
+    EmergencyReadiness.REVIEW_SETTINGS -> R.string.emergency_status_review_settings
 }
 
 internal fun emergencyPhaseRes(phase: String): Int = when (phase) {
+    EmergencyPhase.DETECTED -> R.string.emergency_phase_detected
+    EmergencyPhase.CHECKING -> R.string.emergency_phase_checking
     EmergencyPhase.COUNTDOWN -> R.string.emergency_phase_countdown
     EmergencyPhase.MANUAL_ONLY -> R.string.emergency_phase_manual_only
     EmergencyPhase.SUBMITTING -> R.string.emergency_phase_submitting
     EmergencyPhase.SUBMITTED -> R.string.emergency_phase_submitted
+    EmergencyPhase.SENT -> R.string.emergency_phase_sent
+    EmergencyPhase.DELIVERED -> R.string.emergency_phase_delivered
+    EmergencyPhase.FAILED -> R.string.emergency_phase_failed
+    EmergencyPhase.PARTIAL -> R.string.emergency_phase_partial
+    EmergencyPhase.UNKNOWN -> R.string.emergency_phase_unknown
     EmergencyPhase.CHECK_DELIVERY -> R.string.emergency_phase_check_delivery
     EmergencyPhase.CANCELLED -> R.string.emergency_phase_cancelled
     EmergencyPhase.EXPIRED -> R.string.emergency_phase_expired
@@ -206,6 +227,7 @@ private fun originLabelRes(origin: String): Int = when (origin) {
 }
 
 private fun deliveryLabelRes(state: String): Int = when (state) {
+    DeliveryState.SUBMITTED -> R.string.emergency_delivery_submitted
     DeliveryState.DELIVERED -> R.string.emergency_delivery_delivered
     DeliveryState.SENT -> R.string.emergency_delivery_sent
     DeliveryState.FAILED -> R.string.emergency_delivery_failed
@@ -319,31 +341,51 @@ private fun FieldsEditor(f: Fields, smsLanguage: String, change: (Fields) -> Uni
     }
 }
 
+private val contactSaver = Saver<Contact, String>(
+    save = { Json.encodeToString(it) },
+    restore = { Json.decodeFromString<Contact>(it) },
+)
+
+private val fieldsSaver = Saver<Fields, String>(
+    save = { Json.encodeToString(it) },
+    restore = { Json.decodeFromString<Fields>(it) },
+)
+
 @Composable
 private fun EditContact(person: Contact, p: Protection, done: (Protection) -> Unit) {
     val ctx = LocalContext.current
-    var a by remember { mutableStateOf(person) }
+    var a by rememberSaveable(person.id, stateSaver = contactSaver) { mutableStateOf(person) }
+    var pickerError by remember { mutableStateOf(false) }
+    var region by rememberSaveable { mutableStateOf(Locale.getDefault().country) }
     var consent by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var pickLang by remember { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         result.data?.data?.let { uri ->
+            pickerError = true
             runCatching {
                 ctx.contentResolver
                     .query(uri, arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER), null, null, null)
                     ?.use {
                         if (it.moveToFirst()) {
+                            consent = false
+                            pickerError = false
                             a = a.copy(
                                 name = it.getString(0).orEmpty(),
-                                number = it.getString(1).orEmpty(),
+                                number = normalizeDigits(it.getString(1).orEmpty()),
                             )
                         }
                     }
             }
         }
     }
-    val number = PhoneNumberUtils.normalizeNumber(a.number)
-    val rawValid = a.number.trim().matches(Regex("[+][0-9 ()-]+"))
+    val digits = normalizeDigits(a.number.trim())
+    val number = if (digits.startsWith("+")) {
+        PhoneNumberUtils.normalizeNumber(digits)
+    } else {
+        runCatching { PhoneNumberUtils.formatNumberToE164(digits, region) }.getOrNull().orEmpty()
+    }
+    val rawValid = digits.matches(Regex("[+]?[0-9 ()-]+"))
     val valid = rawValid &&
         number.matches(Regex("[+][1-9][0-9]{7,14}")) &&
         !number.startsWith("+1900") &&
@@ -353,13 +395,22 @@ private fun EditContact(person: Contact, p: Protection, done: (Protection) -> Un
     Panel {
         TonalPillButton(
             stringResource(R.string.emergency_pick_contact),
-            { runCatching { pick.launch(Intent(Intent.ACTION_PICK, Phone.CONTENT_URI)) } },
+            { runCatching { pick.launch(Intent(Intent.ACTION_PICK, Phone.CONTENT_URI)) }.onFailure { pickerError = true } },
         )
+        if (pickerError) {
+            Text(stringResource(R.string.emergency_pick_contact_error))
+        }
         Entry(stringResource(R.string.emergency_field_name), a.name) { a = a.copy(name = it) }
         Entry(stringResource(R.string.emergency_field_number), a.number) {
-            a = a.copy(
-                number = it.map { ch -> ch.digitToIntOrNull()?.digitToChar() ?: ch }.joinToString(""),
-            )
+            consent = false
+            a = a.copy(number = normalizeDigits(it))
+        }
+        if (!digits.startsWith("+") && digits.isNotBlank()) {
+            Entry(stringResource(R.string.emergency_field_region), region) {
+                consent = false
+                region = it.uppercase(Locale.ROOT).filter(Char::isLetter).take(2)
+            }
+            if (valid) Text(stringResource(R.string.emergency_field_sms_destination, number))
         }
         if (!valid && a.number.isNotBlank()) {
             Text(stringResource(R.string.emergency_field_number_error))
@@ -411,6 +462,7 @@ internal fun ActivityLog(
     select: (EmergencyEpisode) -> Unit,
 ) {
     val ctx = LocalContext.current
+    val c = HeartlineTheme.colors
     if (events.isEmpty()) Text(stringResource(R.string.emergency_activity_empty))
     val removedLabel = stringResource(R.string.emergency_contact_removed)
     val unavailableLabel = stringResource(R.string.emergency_details_unavailable)
@@ -428,6 +480,16 @@ internal fun ActivityLog(
                     stringResource(originLabelRes(e.origin)),
                     stringResource(emergencyPhaseRes(e.phase)),
                 ),
+                color = when (e.phase) {
+                    EmergencyPhase.FAILED,
+                    EmergencyPhase.PARTIAL,
+                    EmergencyPhase.UNKNOWN,
+                    EmergencyPhase.MANUAL_ONLY,
+                    EmergencyPhase.EXPIRED,
+                    -> c.statusWarn
+                    EmergencyPhase.DELIVERED -> c.statusNormal
+                    else -> c.onSurfaceVariant
+                },
             )
             receipts
                 .filter { it.event == e.id }
@@ -485,6 +547,30 @@ internal fun EmergencyMenu(
             style = MaterialTheme.typography.bodySmall,
             color = c.onSurfaceVariant,
         )
+        if (actionRequired) {
+            TonalPillButton(stringResource(R.string.emergency_review_sim_permissions), { open(EmergencyPage.DELIVERY) })
+        }
+        if (p.ready) {
+            val ctx = LocalContext.current
+            val direct = ctx.direct(p)
+            val confirmEach = stringResource(R.string.emergency_check_confirm_each)
+            val checks = listOf(
+                Triple(stringResource(if (direct) R.string.emergency_check_direct_sms else R.string.emergency_check_confirm_each), direct, !direct),
+                Triple(stringResource(R.string.emergency_check_notifications), ctx.alertable(), false),
+                Triple(stringResource(R.string.emergency_check_auto_countdown), p.triggers.isNotEmpty() && ctx.automatic(p), false),
+            )
+            checks.forEach { (label, ok, neutral) ->
+                Text(
+                    when {
+                        ok -> "✓  $label"
+                        neutral -> confirmEach
+                        else -> stringResource(R.string.emergency_check_off, label)
+                    },
+                    color = if (ok) c.statusNormal else c.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
         if (p.active.isNotEmpty()) {
             SwitchRow(stringResource(R.string.emergency_enable_requests), p.enabled, { onToggleEnabled() })
         }
@@ -522,16 +608,21 @@ internal fun EmergencyMenu(
 }
 
 @Composable
-private fun EmergencyScreen(vm: EmergencyViewModel, initialHistory: Boolean, finish: () -> Unit) {
+private fun EmergencyScreen(
+    vm: EmergencyViewModel,
+    initialHistory: Boolean,
+    eventId: String?,
+    finish: () -> Unit,
+) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val c = HeartlineTheme.colors
     var config by remember { mutableStateOf<Protection?>(null) }
     var status by remember { mutableStateOf("") }
     var loadFailure by remember { mutableStateOf<Int?>(null) }
-    var page by remember { mutableStateOf(if (initialHistory) EmergencyPage.ACTIVITY else EmergencyPage.HUB) }
-    var editor by remember { mutableStateOf(Contact()) }
-    var defaults by remember { mutableStateOf(Fields()) }
+    var page by rememberSaveable { mutableStateOf(if (initialHistory) EmergencyPage.ACTIVITY else EmergencyPage.HUB) }
+    var editor by rememberSaveable(stateSaver = contactSaver) { mutableStateOf(Contact()) }
+    var defaults by rememberSaveable(stateSaver = fieldsSaver) { mutableStateOf(Fields()) }
     var wasPracticing by remember { mutableStateOf(false) }
     var confirmingId by remember { mutableStateOf<String?>(null) }
     val practice by vm.practice.collectAsState()
@@ -573,11 +664,21 @@ private fun EmergencyScreen(vm: EmergencyViewModel, initialHistory: Boolean, fin
         try {
             val loaded = vm.loadConfig()
             config = loaded
-            defaults = loaded.defaults
-            readiness = runCatching { vm.computeReadiness(loaded) }.getOrNull()
+            if (page != EmergencyPage.CONTENTS) defaults = loaded.defaults
+            readiness = runCatching { vm.computeReadiness(loaded) }.getOrDefault(EmergencyReadiness.REVIEW_SETTINGS)
         } catch (failure: Exception) {
             loadFailure = contactFailureRes(failure)
             config = null
+        }
+    }
+    var openedEvent by rememberSaveable { mutableStateOf(false) }
+    val focused = eventId
+    LaunchedEffect(eventId, config, events) {
+        val selected = events.find { it.id == eventId }
+        val loaded = config
+        if (!openedEvent && selected != null && loaded != null) {
+            openedEvent = true
+            page = EmergencyPage.ACTIVITY
         }
     }
     fun save(next: Protection) {
@@ -588,7 +689,7 @@ private fun EmergencyScreen(vm: EmergencyViewModel, initialHistory: Boolean, fin
                 .onSuccess {
                     config = it
                     defaults = it.defaults
-                    readiness = runCatching { vm.computeReadiness(it) }.getOrNull()
+                    readiness = runCatching { vm.computeReadiness(it) }.getOrDefault(EmergencyReadiness.REVIEW_SETTINGS)
                     page = when (page) {
                         EmergencyPage.CONTACT -> EmergencyPage.CONTACTS
                         EmergencyPage.CONTENTS -> EmergencyPage.HUB
@@ -612,6 +713,7 @@ private fun EmergencyScreen(vm: EmergencyViewModel, initialHistory: Boolean, fin
         when {
             simulation > 0L -> vm.finishPractice(practice?.id)
             manual != null -> manual = null
+            focused != null && page == EmergencyPage.ACTIVITY -> finish()
             page == EmergencyPage.CONTACT -> page = EmergencyPage.CONTACTS
             page != EmergencyPage.HUB -> page = EmergencyPage.HUB
             else -> finish()
@@ -698,12 +800,16 @@ private fun EmergencyScreen(vm: EmergencyViewModel, initialHistory: Boolean, fin
                     val auto = ctx.automatic(p)
                     val needsLocation = p.active.any { (it.fields ?: p.defaults).needsLocation }
                     val last = events.firstOrNull {
-                        it.phase in listOf(EmergencyPhase.SUBMITTED, EmergencyPhase.CHECK_DELIVERY) &&
+                        it.phase in deliveryPhases &&
                             it.canPrepare()
                     }
                     when {
                         manual != null -> {
                             val ep = manual!!
+                            if (ep.revision != p.revision || !p.ready || !ep.canPrepare() || ep !in events) {
+                                Text(stringResource(R.string.emergency_request_changed))
+                                return@Column
+                            }
                             Panel {
                                 Heading(stringResource(R.string.emergency_manual_draft_title))
                                 Text(stringResource(R.string.emergency_manual_draft_body))
@@ -714,6 +820,7 @@ private fun EmergencyScreen(vm: EmergencyViewModel, initialHistory: Boolean, fin
                                             scope.launch {
                                                 val point = if (needsLocation) ctx.position() else null
                                                 val body = try {
+                                                    check(vm.verifyEpisodeCurrent(ep))
                                                     vm.previewText(ep, p, person, point)
                                                 } catch (error: Exception) {
                                                     if (error is CancellationException) throw error
@@ -737,7 +844,7 @@ private fun EmergencyScreen(vm: EmergencyViewModel, initialHistory: Boolean, fin
                             EmergencyMenu(
                                 p = p,
                                 stateLabel = stateText,
-                                actionRequired = readiness == EmergencyReadiness.ACTION_REQUIRED,
+                                actionRequired = readiness?.isActionRequired == true,
                                 shortcut = shortcut,
                                 toggleShortcut = vm::setShortcut,
                                 onToggleEnabled = { save(p.copy(enabled = !p.enabled)) },
@@ -747,15 +854,30 @@ private fun EmergencyScreen(vm: EmergencyViewModel, initialHistory: Boolean, fin
                                 },
                             )
                             if (p.ready) {
-                                RequestButton { confirm = Trigger.SOS }
-                                if (last != null) {
+                                RequestButton {
+                                    confirmingId = null
+                                    confirm = Trigger.SOS
+                                }
+                                if (
+                                    last != null &&
+                                    direct &&
+                                    last.revision == p.revision &&
+                                    receipts.filter { it.event == last.id }
+                                        .groupBy { it.person }
+                                        .values
+                                        .any { combinedStatus(it) in listOf(DeliveryState.SENT, DeliveryState.DELIVERED) }
+                                ) {
                                     TonalPillButton(
                                         stringResource(R.string.emergency_action_send_safe),
-                                        onClick = { confirm = Trigger.SAFE },
+                                        onClick = {
+                                            confirmingId = null
+                                            confirm = Trigger.SAFE
+                                        },
                                     )
                                 }
                             }
                             if (
+                                p.ready &&
                                 events.firstOrNull()?.phase == EmergencyPhase.MANUAL_ONLY &&
                                 events.firstOrNull()?.canPrepare() == true &&
                                 events.firstOrNull()?.revision == p.revision
@@ -828,6 +950,10 @@ private fun EmergencyScreen(vm: EmergencyViewModel, initialHistory: Boolean, fin
                             }
                             Panel {
                                 Heading(stringResource(R.string.emergency_delivery_title))
+                                Text(
+                                    stringResource(readiness?.labelRes() ?: R.string.emergency_status_checking),
+                                    color = if (readiness?.isActionRequired == true) c.statusWarn else c.onSurfaceVariant,
+                                )
                                 OverlayOption()
                                 if (BuildConfig.DIRECT_SMS) {
                                     Text(
@@ -918,6 +1044,10 @@ private fun EmergencyScreen(vm: EmergencyViewModel, initialHistory: Boolean, fin
                             Panel { OverlayOption() }
                             Panel {
                                 Text(stringResource(R.string.emergency_practice_intro))
+                                Text(
+                                    stringResource(readiness?.labelRes() ?: R.string.emergency_status_checking),
+                                    color = if (readiness?.isActionRequired == true) c.statusWarn else c.onSurfaceVariant,
+                                )
                                 TonalPillButton(
                                     stringResource(R.string.emergency_try_simulation),
                                     onClick = { vm.rehearse() },
@@ -925,7 +1055,10 @@ private fun EmergencyScreen(vm: EmergencyViewModel, initialHistory: Boolean, fin
                                 if (p.ready) {
                                     TonalPillButton(
                                         stringResource(R.string.emergency_send_test),
-                                        onClick = { confirm = Trigger.TEST },
+                                        onClick = {
+                                            confirmingId = null
+                                            confirm = Trigger.TEST
+                                        },
                                     )
                                 }
                                 TonalPillButton(
@@ -935,7 +1068,11 @@ private fun EmergencyScreen(vm: EmergencyViewModel, initialHistory: Boolean, fin
                             }
                         }
                         page == EmergencyPage.ACTIVITY -> {
-                            ActivityLog(events, receipts, p) { manual = it }
+                            ActivityLog(
+                                if (focused == null) events else events.filter { it.id == focused },
+                                receipts,
+                                p,
+                            ) { manual = it }
                         }
                         page == EmergencyPage.EXPLORE -> Unit
                     }
@@ -953,7 +1090,7 @@ private fun EmergencyScreen(vm: EmergencyViewModel, initialHistory: Boolean, fin
         val p = config ?: return@let
         val ids = if (t == Trigger.SAFE) {
             val lastEmergency = events.firstOrNull {
-                it.phase in listOf(EmergencyPhase.SUBMITTED, EmergencyPhase.CHECK_DELIVERY) &&
+                it.phase in deliveryPhases &&
                     it.canPrepare()
             }
             receipts
@@ -1007,28 +1144,13 @@ private fun EmergencyScreen(vm: EmergencyViewModel, initialHistory: Boolean, fin
 }
 
 @Composable
-internal fun EmergencyHistory(from: Long, until: Long) {
-    val ctx = LocalContext.current
-    val vm: EmergencyViewModel = koinViewModel()
-    val events by remember(vm) { vm.history }.collectAsState(emptyList())
-    val receipts by remember(vm) { vm.receipts }.collectAsState(emptyList())
-    val p by vm.config.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { vm.refresh() }
-    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        ActivityLog(events.filter { it.at in from until until }, receipts, p ?: Protection()) {
-            ctx.startActivity(EmergencyIntents.openHelp(ctx, history = true))
-        }
-    }
-}
-
-@Composable
 internal fun ContactReminder() {
     val context = LocalContext.current
     val vm: EmergencyViewModel = koinViewModel()
     val prefs = remember { context.getSharedPreferences("introduction", 0) }
     var seen by remember { mutableStateOf(prefs.getBoolean("seen", false)) }
     val readiness by vm.readiness.collectAsStateWithLifecycle()
-    val issue = readiness == EmergencyReadiness.ACTION_REQUIRED
+    val issue = readiness.isActionRequired
     LifecycleResumeEffect(Unit) {
         vm.refresh()
         onPauseOrDispose {}
