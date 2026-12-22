@@ -108,6 +108,8 @@ class PhoneModuleGraphTest {
         try {
             assertNotNull(koin.get<CoroutineScope>(APP_SCOPE))
             assertNotNull(koin.get<HeartlineDatabase>())
+            assertNotNull(koin.get<com.heartline.phone.data.ErasureQueue>())
+            assertNotNull(koin.get<com.heartline.phone.data.PrivacyManager>())
             assertNotNull(koin.get<com.heartline.phone.data.EmergencyRepository>())
             assertNotNull(koin.get<com.heartline.phone.emergency.EmergencyCenter>())
             assertNotNull(koin.get<WaveStore>())

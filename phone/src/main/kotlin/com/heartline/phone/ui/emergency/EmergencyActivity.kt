@@ -502,7 +502,7 @@ internal fun ActivityLog(
             if (
                 e.phase == EmergencyPhase.MANUAL_ONLY &&
                 e.revision == p.revision &&
-                e.canPrepare()
+                e.canDraft()
             ) {
                 TonalPillButton(stringResource(R.string.emergency_action_prepare_individual), { select(e) })
             }
@@ -806,7 +806,7 @@ private fun EmergencyScreen(
                     when {
                         manual != null -> {
                             val ep = manual!!
-                            if (ep.revision != p.revision || !p.ready || !ep.canPrepare() || ep !in events) {
+                            if (ep.revision != p.revision || !p.ready || !ep.canDraft() || ep !in events) {
                                 Text(stringResource(R.string.emergency_request_changed))
                                 return@Column
                             }
@@ -1008,6 +1008,12 @@ private fun EmergencyScreen(
                                             save(p.copy(direct = it, sim = defaultSim()))
                                         }
                                     }
+                                    if (p.direct && !direct) {
+                                        TonalPillButton(
+                                            stringResource(R.string.emergency_disable_direct_sms),
+                                            onClick = { save(p.copy(direct = false, sim = -1)) },
+                                        )
+                                    }
                                     if (!ctx.exact() && Build.VERSION.SDK_INT >= 31) {
                                         Text(stringResource(R.string.emergency_exact_alarm_hint))
                                         TonalPillButton(
@@ -1124,9 +1130,15 @@ private fun EmergencyScreen(
                                     } else {
                                         null
                                     }
-                                    val resultCode = vm.manual(p, t, ids, point)
+                                    val newId = java.util.UUID.randomUUID().toString()
+                                    val resultCode = vm.manual(p, t, ids, point, id = newId)
                                     status = ctx.getString(emergencyPhaseRes(resultCode))
+                                    if (resultCode == EmergencyPhase.CONFIRM_ON_PHONE) {
+                                        vm.event(newId)?.let { manual = it }
+                                    }
                                 }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
                             } catch (_: Exception) {
                                 status = submitError
                             } finally {
@@ -1196,7 +1208,7 @@ private fun RequestButton(confirm: () -> Unit) {
         }
     }
     Button(
-        onClick = { if (!completed) confirm() },
+        onClick = { if (completed) completed = false else confirm() },
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
         interactionSource = source,
         colors = ButtonDefaults.buttonColors(containerColor = HeartlineTheme.colors.statusAlert),

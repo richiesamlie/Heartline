@@ -413,6 +413,10 @@ class SleepMlEvaluatorTest {
             override fun put(sleepDay: Long, signature: String, pruneBeforeDay: Long) {
                 persisted[sleepDay] = signature
             }
+
+            override fun clear() {
+                persisted.clear()
+            }
         }
 
         // Initial arrival: 60 HR + 30 motion epochs (valid coverage >= 25%).

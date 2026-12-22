@@ -3,7 +3,7 @@
     <string name="limit_fast">此心率高于标准窦性心律分类的 100 次/分上限。信号质量与心律分类是彼此独立的指标。</string>
     <string name="unknown_rhythm">本次记录未满足特定心律的判定标准。仅凭记录信息无法确定原因。</string>
     <string name="ecg_review_advice">请与医生讨论此心电图，尤其是反复出现或伴有不适症状时。</string>
-    <string name="ecg_rate_advice">如果刚进行过运动，请先休息再重新测量。若静息时心率持续偏高或感到不适，请寻求医疗建议。</string>
+    <string name="ecg_rate_advice">如果刚进行过运动，请先休息再重新测量。若静息时心率持续异常或感到不适，请寻求医疗建议。</string>
     <string name="ecg_noise_advice">请在保持静止并确保电极接触稳定的情况下重新测量。</string>
     <string name="ecg_disagreement">手机端模型给出了不同的分类结果。这两种分析均不构成诊断。</string>
     <string name="ecg_pr_notice">估算的 PR 间期偏长。该单导联估算结果需要临床确认。</string>

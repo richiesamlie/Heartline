@@ -70,12 +70,25 @@ class WatchErasureTest {
             val launcher = LauncherPrefs(context)
             val tiles = TileUpdates(context, records, bp, settings)
             val heart = BackgroundHeart(noopOutput) { settings.settings.value }
+            val helpStore = com.heartline.wear.help.WatchHelpStore(context, android.app.Activity::class.java)
             var synced: MonitorSettings? = null
-            val erasure = WatchErasure(context, records, heart, settings, sleepCollector, bp, profile, link, launcher, tiles) { synced = it }
+            val erasure = WatchErasure(context, records, heart, settings, sleepCollector, bp, profile, link, launcher, tiles, help = helpStore) { synced = it }
 
             val updatesPrefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
             updatesPrefs.edit().putString("track", "beta").putString("version", "1.2.3").commit()
             context.getSharedPreferences("watch_alerts", Context.MODE_PRIVATE).edit().putString("a1", "payload").commit()
+            val helpPrefs = context.getSharedPreferences(com.heartline.wear.help.WatchHelpStore.PREFS_NAME, Context.MODE_PRIVATE)
+            helpPrefs.edit()
+                .putBoolean(com.heartline.wear.help.WatchHelpStore.KEY_GUIDE, true)
+                .putBoolean(com.heartline.wear.help.WatchHelpStore.KEY_LEARNED, true)
+                .putString(com.heartline.wear.help.WatchHelpStore.KEY_ID, "e1")
+                .putLong(com.heartline.wear.help.WatchHelpStore.KEY_DUE, System.currentTimeMillis() + 30_000L)
+                .putString(com.heartline.wear.help.WatchHelpStore.KEY_REPLY, "e1")
+                .putString(com.heartline.wear.help.WatchHelpStore.KEY_STATUS, "Delivered")
+                .putString("${com.heartline.wear.help.WatchHelpStore.PREFIX_RESULT}e1", "Delivered")
+                .putInt("${com.heartline.wear.help.WatchHelpStore.PREFIX_RANK}e1", 5)
+                .putLong("${com.heartline.wear.help.WatchHelpStore.PREFIX_RECEIVED}e1", 1000L)
+                .commit()
 
             val nowMs = 1_750_000_000_000L
             records.add(
@@ -100,6 +113,13 @@ class WatchErasureTest {
             assertTrue(sleepCollector.drainCompleted(cutoffMs = 120_000L).isEmpty())
             assertTrue(context.getSharedPreferences("watch_alerts", Context.MODE_PRIVATE).all.isEmpty())
             assertNull(synced)
+
+            // History erasure clears help event history while preserving onboarding guide flags.
+            assertFalse(helpPrefs.contains(com.heartline.wear.help.WatchHelpStore.KEY_ID))
+            assertFalse(helpPrefs.contains(com.heartline.wear.help.WatchHelpStore.KEY_DUE))
+            assertFalse(helpPrefs.contains("${com.heartline.wear.help.WatchHelpStore.PREFIX_RESULT}e1"))
+            assertTrue(helpPrefs.getBoolean(com.heartline.wear.help.WatchHelpStore.KEY_GUIDE, false))
+            assertTrue(helpPrefs.getBoolean(com.heartline.wear.help.WatchHelpStore.KEY_LEARNED, false))
 
             // History erasure keeps user preferences, profile, launcher pins, and updater prefs.
             assertFalse(settings.settings.value.haptics)
@@ -163,6 +183,62 @@ class WatchErasureTest {
             // Updater state must survive full reset.
             assertEquals("stable", updatesPrefs.getString("track", null))
             assertTrue(updatesPrefs.getBoolean("auto_check", false))
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun recordLogsReplayAndThroughMsBoundaryWorkCorrectly() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val db = WatchDatabase.inMemory(context)
+        try {
+            val dir = File(context.cacheDir, "erasure-scopes-test").apply { deleteRecursively() }
+            val records = WatchRecordStore(db.records(), dir, db.messages())
+            val settings = WatchSettingsStore(context)
+            val sleepCollector = SleepEpochCollector()
+            val bp = WatchBpStore(context)
+            val profile = WatchProfileStore(context)
+            val link = WatchLinkStore(context)
+            val launcher = LauncherPrefs(context)
+            val tiles = TileUpdates(context, records, bp, settings)
+            val heart = BackgroundHeart(noopOutput) { settings.settings.value }
+            context.getSharedPreferences("erasure", Context.MODE_PRIVATE).edit().clear().commit()
+            val erasure = WatchErasure(context, records, heart, settings, sleepCollector, bp, profile, link, launcher, tiles)
+
+            val cutoff = 1_750_000_000_000L
+            records.add(
+                RecordMeta("old-1", RecordKind.ECG, cutoff - 1_000L, 30_000, 500, 0, RecordSummary.Ecg(64, EcgResult.SINUS_RHYTHM, 0f)),
+                null,
+            )
+            records.add(
+                RecordMeta("new-1", RecordKind.ECG, cutoff + 1_000L, 30_000, 500, 0, RecordSummary.Ecg(70, EcgResult.SINUS_RHYTHM, 0f)),
+                null,
+            )
+            records.add(
+                RecordMeta("del-1", RecordKind.ECG, cutoff + 2_000L, 30_000, 500, 0, RecordSummary.Ecg(72, EcgResult.SINUS_RHYTHM, 0f)),
+                null,
+            )
+            val logFile = File(context.cacheDir, "logcat.log.gz").apply { writeText("logs") }
+
+            erasure.apply(Erasure(token = "tok-rec", scope = EraseScope.RECORD, throughMs = cutoff, recordId = "del-1"))
+            assertEquals(listOf("new-1", "old-1"), records.historyOnce().map { it.id }.sorted())
+            assertTrue(logFile.exists())
+
+            erasure.apply(Erasure(token = "tok-logs", scope = EraseScope.LOGS, throughMs = cutoff))
+            assertFalse(logFile.exists())
+            assertEquals(listOf("new-1", "old-1"), records.historyOnce().map { it.id }.sorted())
+
+            erasure.apply(Erasure(token = "tok-cut", scope = EraseScope.HISTORY, throughMs = cutoff))
+            assertEquals(listOf("new-1"), records.historyOnce().map { it.id })
+
+            // Replaying the same token after inserting an older record is a no-op.
+            records.add(
+                RecordMeta("old-2", RecordKind.ECG, cutoff - 500L, 30_000, 500, 0, RecordSummary.Ecg(66, EcgResult.SINUS_RHYTHM, 0f)),
+                null,
+            )
+            erasure.apply(Erasure(token = "tok-cut", scope = EraseScope.HISTORY, throughMs = cutoff))
+            assertEquals(listOf("new-1", "old-2"), records.historyOnce().map { it.id }.sorted())
         } finally {
             db.close()
         }

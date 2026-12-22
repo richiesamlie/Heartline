@@ -167,6 +167,9 @@ data class EmergencyEpisode(
     val origin: String,
 ) {
     fun canPrepare(): Boolean = signals.firstOrNull()?.kind?.let { it != Trigger.SAFE && it != Trigger.TEST } == true
+
+    /** Whether a manual SMS draft can be prepared (allows TEST messages while keeping SAFE excluded). */
+    fun canDraft(): Boolean = signals.firstOrNull()?.kind?.let { it != Trigger.SAFE } == true
 }
 
 internal class MissingContactKey : java.security.GeneralSecurityException()
@@ -198,7 +201,7 @@ data class EmergencyReceipt(
 )
 
 fun HealthAlert.signal(now: Long): Signal? {
-    if (now - atMs !in 0L..120_000L || trend != null) return null
+    if (now - atMs !in -10_000L..120_000L || trend != null) return null
     if (bpRecordId != null) {
         if (bpSystolic == null || bpDiastolic == null || vital != null) return null
         return Signal(Trigger.PRESSURE, "$bpSystolic/$bpDiastolic mmHg", bpRecordId)

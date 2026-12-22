@@ -13,7 +13,7 @@ import com.heartline.shared.model.EcgMetrics
 import com.heartline.shared.model.EcgResult
 import com.heartline.shared.model.RecordKind
 import com.heartline.shared.model.Symptom
-import com.heartline.shared.sync.PhoneSyncSender
+import com.heartline.shared.sync.PhoneSyncEngine
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -114,7 +114,7 @@ class EcgListViewModel(private val repository: RecordRepository, private val for
 class EcgDetailViewModel(
     private val id: String,
     private val repository: RecordRepository,
-    private val sync: PhoneSyncSender,
+    private val sync: PhoneSyncEngine,
     private val formatter: RecordFormatter,
     private val reports: com.heartline.phone.report.EcgReportBuilder? = null,
 ) : ViewModel() {

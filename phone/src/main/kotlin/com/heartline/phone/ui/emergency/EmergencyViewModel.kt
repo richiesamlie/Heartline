@@ -78,8 +78,15 @@ class EmergencyViewModel(
 
     suspend fun expire(id: String, early: Boolean = false) = center.expire(id, early)
 
-    suspend fun manual(p: Protection, signal: Trigger, recipients: Set<String>, point: Point?): String =
-        center.manual(p, signal, recipients, point)
+    suspend fun event(id: String): EmergencyEpisode? = center.event(id)
+
+    suspend fun manual(
+        p: Protection,
+        signal: Trigger,
+        recipients: Set<String>,
+        point: Point?,
+        id: String = java.util.UUID.randomUUID().toString(),
+    ): String = center.manual(p, signal, recipients, point, id = id)
 
     suspend fun previewText(episode: EmergencyEpisode, p: Protection, contact: com.heartline.phone.emergency.Contact, point: Point?): String =
         center.text(episode, p, contact, point)

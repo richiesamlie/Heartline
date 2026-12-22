@@ -84,6 +84,27 @@ class WatchErasure(
                         context.getSharedPreferences(com.heartline.wear.help.WatchHelpStore.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
                     }
                     syncMonitoring(settings.settings.value)
+                } else if (help != null) {
+                    help.clearHistory()
+                } else {
+                    notifications.cancel(com.heartline.wear.help.WatchHelpStore.NOTICE_ID)
+                    val helpPrefs = context.getSharedPreferences(com.heartline.wear.help.WatchHelpStore.PREFS_NAME, Context.MODE_PRIVATE)
+                    val edit = helpPrefs.edit()
+                        .remove(com.heartline.wear.help.WatchHelpStore.KEY_ID)
+                        .remove(com.heartline.wear.help.WatchHelpStore.KEY_DUE)
+                        .remove(com.heartline.wear.help.WatchHelpStore.KEY_REPLY)
+                        .remove(com.heartline.wear.help.WatchHelpStore.KEY_STATUS)
+                        .remove(com.heartline.wear.help.WatchHelpStore.KEY_SUBMITTED)
+                    for (key in helpPrefs.all.keys) {
+                        if (
+                            key.startsWith(com.heartline.wear.help.WatchHelpStore.PREFIX_RESULT) ||
+                            key.startsWith(com.heartline.wear.help.WatchHelpStore.PREFIX_RANK) ||
+                            key.startsWith(com.heartline.wear.help.WatchHelpStore.PREFIX_RECEIVED)
+                        ) {
+                            edit.remove(key)
+                        }
+                    }
+                    edit.apply()
                 }
             }
             if (request.clearsLogs) {

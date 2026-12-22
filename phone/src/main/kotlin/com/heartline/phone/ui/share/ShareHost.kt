@@ -127,7 +127,12 @@ class ShareViewModel(private val settings: SettingsRepository, profiles: Profile
     }
 
     internal fun edit() {
-        if (!handedOff) preview?.file?.delete()
+        if (!handedOff) {
+            preview?.file?.let { file ->
+                file.delete()
+                file.parentFile?.takeIf { it.name.startsWith("review-") }?.delete()
+            }
+        }
         handedOff = false
         preview = null
     }

@@ -137,7 +137,14 @@ object CsvFormat {
 
 internal fun pruneCacheDir(dir: File, maxAgeMs: Long = 3_600_000L, nowMs: Long = System.currentTimeMillis()) {
     val cutoff = nowMs - maxAgeMs
-    dir.listFiles()?.filter { it.isFile && it.lastModified() < cutoff }?.forEach { it.delete() }
+    dir.listFiles()?.forEach { entry ->
+        if (entry.isFile && entry.lastModified() < cutoff) {
+            entry.delete()
+        } else if (entry.isDirectory) {
+            val newest = entry.walkTopDown().maxOfOrNull { it.lastModified() } ?: entry.lastModified()
+            if (newest < cutoff) entry.deleteRecursively()
+        }
+    }
 }
 
 class DataExporter(private val context: Context) {

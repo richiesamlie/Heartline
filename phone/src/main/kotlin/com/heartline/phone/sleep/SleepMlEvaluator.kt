@@ -33,6 +33,8 @@ internal interface SleepSignatureStore {
     fun get(sleepDay: Long): String?
 
     fun put(sleepDay: Long, signature: String, pruneBeforeDay: Long)
+
+    fun clear()
 }
 
 internal class PrefsSleepSignatureStore(private val prefs: SharedPreferences) : SleepSignatureStore {
@@ -48,6 +50,11 @@ internal class PrefsSleepSignatureStore(private val prefs: SharedPreferences) : 
             if (day < pruneBeforeDay) editor.remove(k)
         }
         editor.apply()
+    }
+
+    @Synchronized
+    override fun clear() {
+        prefs.edit().clear().apply()
     }
 
     private companion object {
@@ -83,6 +90,16 @@ class SleepMlEvaluator internal constructor(
         private set
 
     override fun close() = onClose()
+
+    /** Clears persisted sleep staging signatures and in-memory fast-path caches after erasure. */
+    suspend fun clearCache() = evalMutex.withLock {
+        lastSignature.clear()
+        lastSkipSignature.clear()
+        lastActFingerprint = null
+        cachedBoutSpans = emptyList()
+        nextGraceDueMs = Long.MAX_VALUE
+        signatureStore?.clear()
+    }
 
     /**
      * Stages any completed main sleep bout within the recent lookback window that meets minimum

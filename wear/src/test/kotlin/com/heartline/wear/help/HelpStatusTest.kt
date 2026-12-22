@@ -8,6 +8,8 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -24,5 +26,70 @@ class HelpStatusTest {
         store.receive("end|abc|Submitted|2")
         assertEquals("Delivered", store.resultCode("abc"))
         assertEquals("Failed", store.resultCode("xyz"))
+    }
+
+    @Test
+    fun startClampsSmallClockSkewAndRejectsExcessiveSkew() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val store = WatchHelpStore(ctx, Activity::class.java)
+        store.clear()
+        val now = System.currentTimeMillis()
+
+        store.receive("start|real-1|${now + 65_000L}|HIGH")
+        assertEquals("real-1", store.currentId())
+        assertTrue(store.activeDueMs() <= System.currentTimeMillis() + 60_500L)
+
+        store.receive("start|too-far|${now + 75_000L}|HIGH")
+        assertEquals("real-1", store.currentId())
+    }
+
+    @Test
+    fun practiceDoesNotOverrideActiveRealCountdown() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val store = WatchHelpStore(ctx, Activity::class.java)
+        store.clear()
+        val now = System.currentTimeMillis()
+
+        store.receive("start|real-2|${now + 45_000L}|SOS")
+        store.receive("start|practice-1|${now + 30_000L}|PRACTICE")
+        assertEquals("real-2", store.currentId())
+    }
+
+    @Test
+    fun clearHistoryPreservesGuideWhileClearWipesAll() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val store = WatchHelpStore(ctx, Activity::class.java)
+        store.clear()
+        store.receive("guide|1|on")
+        assertTrue(store.shouldShowGuide())
+        store.receive("start|e1|${System.currentTimeMillis() + 30_000L}|HIGH")
+        store.receive("end|e1|Delivered|5")
+
+        store.clearHistory()
+        assertEquals("", store.currentId())
+        assertFalse(store.hasResult("e1"))
+        assertTrue(store.shouldShowGuide())
+
+        store.markGuideSeen()
+        assertFalse(store.shouldShowGuide())
+        store.clear()
+        assertFalse(store.shouldShowGuide())
+    }
+
+    @Test
+    fun pressureTriggerTextIsDirectionNeutralAndTerminalCodesMatch() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val store = WatchHelpStore(ctx, Activity::class.java)
+        val pressure = store.triggerText("PRESSURE")
+        assertFalse(pressure.contains("Low", ignoreCase = true))
+        assertEquals("Blood pressure alert", pressure)
+
+        for (code in listOf("Delivered", "Failed", "Cancelled", "Expired", "Replaced by SOS", "Too late", "Practice complete", "Confirm on phone")) {
+            assertTrue("expected terminal: $code", store.isTerminalStatus(code))
+            assertFalse("expected final receipt: $code", store.canCheckStatus(code))
+        }
+        assertFalse(store.isTerminalStatus("Submitting"))
+        assertTrue(store.canCheckStatus("Submitting"))
+        assertTrue(store.canCheckStatus("Check delivery"))
     }
 }

@@ -171,7 +171,7 @@ internal fun Context.notifyHelp(
 ) {
     val open = PendingIntent.getActivity(
         this,
-        0,
+        REQUEST_NOTIFY_OPEN,
         if (countdown) {
             EmergencyIntents.openHelp(this)
         } else {
@@ -300,16 +300,43 @@ class HelpReceiver : BroadcastReceiver() {
     }
 }
 
+class EmergencyBootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val pending = goAsync()
+        val koin = KoinPlatform.getKoin()
+        koin.get<CoroutineScope>(APP_SCOPE).launch {
+            try {
+                koin.get<EmergencyCenter>().recover()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                HLog.w("Heartline/Emergency", "Boot recovery failed: ${failure.javaClass.simpleName}")
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+}
+
 class HelpTile : TileService() {
     @Suppress("DEPRECATION")
     override fun onClick() {
         val open = EmergencyIntents.openHelp(this)
         if (Build.VERSION.SDK_INT >= 34) {
             startActivityAndCollapse(
-                PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE),
+                PendingIntent.getActivity(
+                    this,
+                    REQUEST_TILE_OPEN,
+                    open,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
             )
         } else {
             startActivityAndCollapse(open)
         }
     }
 }
+
+private const val REQUEST_NOTIFY_OPEN = 1
+private const val REQUEST_TILE_OPEN = 2

@@ -98,8 +98,10 @@ class EmergencyTest {
             Trigger.LOW,
             alert.copy(kind = AlertKind.LOW_HEART_RATE, bpm = 39).signal(alert.atMs)?.kind,
         )
+        assertEquals(Trigger.HIGH, alert.signal(alert.atMs - 5_000L)?.kind)
+        assertEquals(Trigger.HIGH, alert.signal(alert.atMs - 10_000L)?.kind)
         assertNull(alert.signal(alert.atMs + 120_001L))
-        assertNull(alert.signal(alert.atMs - 1L))
+        assertNull(alert.signal(alert.atMs - 10_001L))
         assertNull(alert.copy(kind = AlertKind.IRREGULAR_RHYTHM).signal(alert.atMs))
         assertNull(alert.copy(trend = HeartTrend.ELEVATED_RESTING).signal(alert.atMs))
         for (vital in VitalAlert.entries) {
@@ -193,6 +195,13 @@ class EmergencyTest {
             origin = EmergencyOrigin.HEALTH_ALERT,
         )
         assertFalse(emptyEpisode.canPrepare())
+        assertFalse(emptyEpisode.canDraft())
+        val testEpisode = emptyEpisode.copy(signals = listOf(Signal(Trigger.TEST)))
+        assertFalse(testEpisode.canPrepare())
+        assertTrue(testEpisode.canDraft())
+        val safeEpisode = emptyEpisode.copy(signals = listOf(Signal(Trigger.SAFE)))
+        assertFalse(safeEpisode.canPrepare())
+        assertFalse(safeEpisode.canDraft())
         org.junit.Assert.assertThrows(InvalidContactData::class.java) { Vault.open(ByteArray(12)) }
         assertTrue(contactFailureRes(MissingContactKey()) != com.heartline.phone.R.string.emergency_err_unlock_device)
     }
