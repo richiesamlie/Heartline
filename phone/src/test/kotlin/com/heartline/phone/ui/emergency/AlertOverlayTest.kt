@@ -39,7 +39,7 @@ class AlertOverlayTest {
         val app = ApplicationProvider.getApplicationContext<Context>()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         val overlay = AlertOverlay(app, scope)
-        shadowOf(app.getSystemService(PowerManager::class.java)).setIsInteractive(true)
+        shadowOf(app.getSystemService(PowerManager::class.java)).turnScreenOn(true)
         shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(false)
         val main = StandardTestDispatcher()
         val manager = Shadow.extract<ShadowWindowManagerImpl>(
