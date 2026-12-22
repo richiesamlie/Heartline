@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -339,7 +341,13 @@ private fun AnswerRow(question: Int, answer: Answer?, onAnswer: (Answer) -> Unit
     CardRow(
         title,
         subtitle = choices.find { it.second == answer }?.first ?: stringResource(R.string.setup_answer_choose),
-        trailing = { Text("›", color = HeartlineTheme.colors.onBackground) },
+        trailing = {
+            Icon(
+                androidx.compose.material.icons.Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = HeartlineTheme.colors.onSurfaceVariant,
+            )
+        },
         showDivider = question != R.string.setup_q_lung,
         onClick = { open = true },
     )
@@ -422,7 +430,13 @@ private fun OptionalPage(
         CardRow(
             stringResource(title),
             subtitle = scheduleLabel(current),
-            trailing = { Text("›", color = colors.onBackground) },
+            trailing = {
+                Icon(
+                    androidx.compose.material.icons.Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = colors.onSurfaceVariant,
+                )
+            },
             onClick = { open = true },
         )
         if (open) {

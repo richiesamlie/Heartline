@@ -127,7 +127,7 @@ object ResultSummary {
         appendLine(res.getString(R.string.review_bp_scope, readings.size, ZoneId.systemDefault().id))
         readings.forEach { r ->
             val recorded = if (r.atMs > 0) reportTime(r.atMs) else "${r.date} ${r.time}"
-            appendLine("$recorded: ${r.systolic}/${r.diastolic} mmHg${r.uncertainty?.let { " (±$it)" }.orEmpty()}${r.pulse?.let { ", pulse $it bpm" }.orEmpty()}")
+            appendLine("$recorded: ${r.systolic}/${r.diastolic} mmHg${r.uncertainty?.let { " (±$it)" }.orEmpty()}${r.pulse?.let { res.getString(R.string.report_bp_pulse_suffix, it) }.orEmpty()}")
             if (r.watchSystolic != null && r.watchDiastolic != null) {
                 appendLine(res.getString(R.string.review_bp_refined, r.watchSystolic, r.watchDiastolic))
             }
@@ -207,18 +207,19 @@ object ResultSummary {
         appendLine(res.getString(R.string.postural_report_title_pdf))
         person?.let { appendLine(res.getString(R.string.ai_person, it)) }
         appendLine(res.getString(state.statusText))
-        if (!state.available) return@buildString
-        appendLine(res.getString(R.string.postural_report_guidance))
-        appendLine(res.getString(R.string.review_rise_period))
-        appendLine("${res.getString(R.string.postural_before_label)}: ${state.previousDays}")
-        appendLine("${res.getString(R.string.postural_rises_label)}: ${state.riseCount}")
-        appendLine("${res.getString(R.string.postural_days_label)}: ${res.getString(R.string.postural_days_value, state.days, PosturalSummaries.PATTERN_DAYS)}")
-        state.medianRiseBpm?.let { appendLine("${res.getString(R.string.postural_report_rise)}: +$it bpm (${state.medianRestBpm} → ${state.medianPeakBpm} bpm)") }
-        appendLine(res.getString(R.string.review_rise_list))
-        state.chartStart?.let { appendLine("$it – ${it.plusDays(PosturalSummaries.CHART_DAYS - 1L)} · ${ZoneId.systemDefault().id}") }
-        state.rises.forEach { r ->
-            val felt = r.symptoms.joinToString { res.getString(it.label) }
-            appendLine("${reportTime(r.startMs)}: ${r.restBpm} → ${r.peakBpm} bpm (+${r.riseBpm})" + if (felt.isNotEmpty()) " · $felt" else "")
+        if (state.available) {
+            appendLine(res.getString(R.string.postural_report_guidance))
+            appendLine(res.getString(R.string.review_rise_period))
+            appendLine("${res.getString(R.string.postural_before_label)}: ${state.previousDays}")
+            appendLine("${res.getString(R.string.postural_rises_label)}: ${state.riseCount}")
+            appendLine("${res.getString(R.string.postural_days_label)}: ${res.getString(R.string.postural_days_value, state.days, PosturalSummaries.PATTERN_DAYS)}")
+            state.medianRiseBpm?.let { appendLine("${res.getString(R.string.postural_report_rise)}: +$it bpm (${state.medianRestBpm} → ${state.medianPeakBpm} bpm)") }
+            appendLine(res.getString(R.string.review_rise_list))
+            state.chartStart?.let { appendLine("$it – ${it.plusDays(PosturalSummaries.CHART_DAYS - 1L)} · ${ZoneId.systemDefault().id}") }
+            state.rises.forEach { r ->
+                val felt = r.symptoms.joinToString { res.getString(it.label) }
+                appendLine("${reportTime(r.startMs)}: ${r.restBpm} → ${r.peakBpm} bpm (+${r.riseBpm})" + if (felt.isNotEmpty()) " · $felt" else "")
+            }
         }
         appendLine()
         append(res.getString(R.string.ai_disclaimer))
@@ -239,18 +240,18 @@ object ResultSummary {
             appendLine(res.getString(R.string.ai_sleep_regularity, sri))
         }
         state.nights.take(7).forEach { n ->
-            val awakeSummary = when {
-                n.wakeups > 0 -> "${n.awakeMinutes}m awake (${n.wakeups}x)"
-                n.awakeMinutes > 0 -> "${n.awakeMinutes}m awake"
-                else -> "0m awake"
+            val awakeSummary = if (n.wakeups > 0) {
+                res.getString(R.string.timeline_sleep_awake_count, n.awakeMinutes, n.wakeups)
+            } else {
+                res.getString(R.string.timeline_sleep_awake, n.awakeMinutes)
             }
             val details = listOfNotNull(
                 awakeSummary,
-                n.napMinutes.takeIf { it > 0 }?.let { "+${it}m nap" },
-                n.avgHrBpm?.let { "HR $it bpm" },
-                n.medianRmssdMs?.let { "HRV $it ms" },
-                n.spo2Median?.let { "SpO2 $it%" },
-                n.skinTempDelta?.let { "Temp $it" },
+                n.napMinutes.takeIf { it > 0 }?.let { res.getString(R.string.timeline_sleep_nap, it) },
+                n.avgHrBpm?.let { res.getString(R.string.timeline_sleep_hr, it) },
+                n.medianRmssdMs?.let { res.getString(R.string.timeline_sleep_hrv, it.toString()) },
+                n.spo2Median?.let { res.getString(R.string.timeline_sleep_spo2, it) },
+                n.skinTempDelta?.let { res.getString(R.string.timeline_sleep_temp, it) },
             ).joinToString(", ")
             appendLine("${n.date}: ${n.duration} (${n.bedtime}–${n.wakeTime}) · $details")
         }

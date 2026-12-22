@@ -34,7 +34,7 @@ import com.heartline.shared.model.Temperature
 import com.heartline.shared.vitals.Spo2Outcome
 import kotlin.math.roundToInt
 
-internal fun TimelineEntry.sampleSummary(fahrenheit: Boolean): String {
+internal fun TimelineEntry.sampleSummary(res: android.content.res.Resources, fahrenheit: Boolean): String {
     val numbers = automatic.filterNot { it.lowConfidence }.mapNotNull { it.value?.toDouble() }.sorted()
     if (numbers.isEmpty()) return "—"
     val mean = numbers.average().roundToInt()
@@ -42,9 +42,9 @@ internal fun TimelineEntry.sampleSummary(fahrenheit: Boolean): String {
         Metric.HEART_RATE -> {
             val low = automatic.minOf { it.range?.first ?: mean }
             val high = automatic.maxOf { it.range?.last ?: mean }
-            "$low–$high bpm · Ø $mean"
+            res.getString(R.string.timeline_sample_hr, low, high, mean)
         }
-        Metric.SPO2 -> "${((numbers[numbers.lastIndex / 2] + numbers[numbers.size / 2]) / 2).roundToInt()}% · Min ${numbers.first().toInt()}%"
+        Metric.SPO2 -> res.getString(R.string.timeline_sample_spo2, ((numbers[numbers.lastIndex / 2] + numbers[numbers.size / 2]) / 2).roundToInt(), numbers.first().toInt())
         Metric.SKIN_TEMPERATURE -> Temperature.format(numbers.average(), fahrenheit)
         Metric.STRESS -> "$mean / 100"
         else -> "—"

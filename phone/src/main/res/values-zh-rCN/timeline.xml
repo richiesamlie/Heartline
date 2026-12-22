@@ -96,4 +96,17 @@
     <string name="filter_clear">清除</string>
     <string name="filter_reset">重置</string>
     <string name="filter_apply">应用筛选</string>
+    <plurals name="timeline_sleep_nights">
+        <item quantity="other">%1$d 晚</item>
+    </plurals>
+    <string name="timeline_sleep_share">睡眠占比 %1$d%%</string>
+    <string name="timeline_sleep_hr">心率 %1$d bpm</string>
+    <string name="timeline_sleep_hrv">HRV %1$s ms</string>
+    <string name="timeline_sleep_spo2">血氧 %1$d%%</string>
+    <string name="timeline_sleep_temp">体温 %1$s</string>
+    <string name="timeline_sleep_awake">清醒 %1$d 分钟</string>
+    <string name="timeline_sleep_awake_count">清醒 %1$d 分钟（%2$d 次）</string>
+    <string name="timeline_sleep_nap">+%1$d 分钟小睡</string>
+    <string name="timeline_sample_hr">%1$d–%2$d bpm · 均值 %3$d</string>
+    <string name="timeline_sample_spo2">%1$d%% · 最低 %2$d%%</string>
 </resources>

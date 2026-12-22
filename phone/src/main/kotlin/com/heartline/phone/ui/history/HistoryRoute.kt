@@ -266,8 +266,8 @@ internal fun HistoryScreen(
                             )
                         } else {
                             listOfNotNull(
-                                "${sleepNight.efficiencyPercent}% asleep share",
-                                sleepNight.avgHrBpm?.let { "HR $it bpm" },
+                                stringResource(R.string.timeline_sleep_share, sleepNight.efficiencyPercent),
+                                sleepNight.avgHrBpm?.let { stringResource(R.string.timeline_sleep_hr, it) },
                             ).joinToString(" · ")
                         }
                         RoundedCard(Modifier.animateItem().gutter(), contentPadding = 0.dp) {
@@ -331,7 +331,7 @@ internal fun HistoryScreen(
                     }
                     val record = row.record
                     val value = record?.summary?.displayValue(resources, page.fahrenheit)
-                        ?: remember(row, page.fahrenheit) { row.sampleSummary(page.fahrenheit) }
+                        ?: remember(row, page.fahrenheit, resources) { row.sampleSummary(resources, page.fahrenheit) }
                     val time = displayTime(row.at, period.zone)
                     val summary = if (record != null) {
                         listOfNotNull(time, stringResource(R.string.timeline_manual), record.summary.badge(resources)).joinToString(" · ")

@@ -28,10 +28,12 @@ import com.heartline.shared.vitals.Spo2Sample
 import com.heartline.shared.vitals.TempSample
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import java.time.Instant
@@ -491,8 +493,9 @@ object SleepFormat {
     private const val MIN_AWAKENING_EPOCHS = 4
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SleepViewModel(
-    heart: HeartRepository,
+    private val heart: HeartRepository,
     settings: SettingsRepository,
     private val formatter: RecordFormatter,
     private val now: () -> Long = System::currentTimeMillis,
@@ -500,23 +503,25 @@ class SleepViewModel(
     computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
     private val selectedDay = MutableStateFlow<Long?>(null)
-    private val lookbackFrom = now() - 35 * 86_400_000L
+    private val defaultLookbackMs = now() - 35 * 86_400_000L
+    private val lookbackFrom = MutableStateFlow(defaultLookbackMs)
 
-    private val baseSignals = combine(
-        heart.activitiesSince(lookbackFrom),
-        heart.minutes(lookbackFrom, Long.MAX_VALUE),
-        heart.spo2Since(lookbackFrom),
-        heart.tempsSince(lookbackFrom),
-        heart.stressSince(lookbackFrom),
-    ) { activities, minutes, spo2, temps, stress ->
-        Signals(activities, minutes, spo2, temps, stress)
-    }
-
-    private val rawSignals = combine(
-        baseSignals,
-        heart.sleepStagesSinceDay(SleepAnalyzer.dayOf(lookbackFrom, zone())),
-    ) { base, stagesByDay ->
-        base.copy(stagesByDay = stagesByDay)
+    private val rawSignals = lookbackFrom.flatMapLatest { fromMs ->
+        val baseSignals = combine(
+            heart.activitiesSince(fromMs),
+            heart.minutes(fromMs, Long.MAX_VALUE),
+            heart.spo2Since(fromMs),
+            heart.tempsSince(fromMs),
+            heart.stressSince(fromMs),
+        ) { activities, minutes, spo2, temps, stress ->
+            Signals(activities, minutes, spo2, temps, stress)
+        }
+        combine(
+            baseSignals,
+            heart.sleepStagesSinceDay(SleepAnalyzer.dayOf(fromMs, zone())),
+        ) { base, stagesByDay ->
+            base.copy(stagesByDay = stagesByDay)
+        }
     }
 
     val state: StateFlow<SleepUi> = combine(
@@ -544,6 +549,10 @@ class SleepViewModel(
     }.flowOn(computeDispatcher).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SleepUi())
 
     fun selectDay(day: Long) {
+        val neededStartMs = LocalDate.ofEpochDay(day).minusDays(14).atStartOfDay(zone()).toInstant().toEpochMilli()
+        if (neededStartMs < lookbackFrom.value) {
+            lookbackFrom.value = neededStartMs
+        }
         selectedDay.value = day
     }
 
