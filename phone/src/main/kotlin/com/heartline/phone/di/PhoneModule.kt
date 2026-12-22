@@ -114,6 +114,7 @@ val phoneModule = module {
             settings = get(),
             transport = get(),
             scope = get(APP_SCOPE),
+            overlay = com.heartline.phone.ui.emergency.AlertOverlay(androidContext(), get(APP_SCOPE)),
         )
     }
     single {

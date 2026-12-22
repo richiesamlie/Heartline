@@ -46,13 +46,22 @@ data class EmergencyEpisodeEntity(
     fun toEpisode(): EmergencyEpisode = EmergencyEpisode(
         id = id,
         at = at,
-        signals = runCatching { Json.decodeFromString<List<Signal>>(signals) }.getOrDefault(emptyList()),
+        signals = try {
+            storedEmergencyJson.decodeFromString<List<Signal>>(signals)
+        } catch (_: kotlinx.serialization.SerializationException) {
+            emptyList()
+        },
         phase = phase,
         revision = revision,
         due = due,
         boot = boot,
         origin = origin,
     )
+}
+
+private val storedEmergencyJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
 }
 
 @Entity(tableName = "emergency_delivery", primaryKeys = ["event", "person", "part"])

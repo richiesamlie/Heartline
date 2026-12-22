@@ -27,13 +27,15 @@ class EmergencyViewModel(
     val history: Flow<List<EmergencyEpisode>> = center.history
     val receipts: Flow<List<EmergencyReceipt>> = center.receipts
     val shortcut: StateFlow<Boolean> = center.shortcut.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
-    val practice: StateFlow<String?> = center.practice
+    val practice: StateFlow<EmergencyCenter.Practice?> = center.practice
 
     private val readinessState = MutableStateFlow(EmergencyReadiness.NOT_SET_UP)
     val readiness: StateFlow<EmergencyReadiness> = readinessState.asStateFlow()
 
     private val configState = MutableStateFlow<Protection?>(null)
     val config: StateFlow<Protection?> = configState.asStateFlow()
+
+    fun setReviewing(reviewing: Boolean) = center.setOverlayReviewing(reviewing)
 
     fun refresh() {
         viewModelScope.launch {
@@ -63,7 +65,7 @@ class EmergencyViewModel(
 
     fun rehearse() = center.rehearse()
 
-    fun finishPractice() = center.finishPractice()
+    fun finishPractice(id: String? = null) = center.finishPractice(id)
 
     suspend fun cancel(id: String) = center.cancel(id)
 

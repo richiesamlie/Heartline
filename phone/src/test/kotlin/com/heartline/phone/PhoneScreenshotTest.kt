@@ -521,13 +521,29 @@ class PhoneScreenshotTest(private val theme: String) {
     }
 
     @Test fun emergencyPractice() = shot("emergency_practice") {
-        com.heartline.phone.ui.emergency.Countdown(
-            "High heart rate",
-            android.os.SystemClock.elapsedRealtime() + 60_000L,
-            true,
-            {},
-            {},
-        )
+        island(practice = true, floating = false)
+    }
+
+    @Test fun alertCompact() = shot("alert_compact") { island(practice = true, floating = true) }
+
+    @Test fun alertReview() = shot("alert_review") { island(practice = false, floating = false) }
+
+    @Composable
+    private fun island(practice: Boolean, floating: Boolean) {
+        androidx.compose.foundation.layout.Box(
+            androidx.compose.ui.Modifier.fillMaxSize().background(HeartlineTheme.colors.background).padding(20.dp),
+            contentAlignment = androidx.compose.ui.Alignment.TopCenter,
+        ) {
+            com.heartline.phone.ui.emergency.Countdown(
+                "High heart rate",
+                android.os.SystemClock.elapsedRealtime() + 60_000L,
+                practice,
+                {},
+                {},
+                floating,
+                43L,
+            )
+        }
     }
 
     private val betaRelease = Release(

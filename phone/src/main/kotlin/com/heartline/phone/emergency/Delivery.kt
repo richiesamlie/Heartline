@@ -60,22 +60,22 @@ internal fun Context.allowed(name: String): Boolean =
     checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED
 
 internal fun Context.boot(): Int =
-    Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1)
+    runCatching { Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1) }.getOrDefault(-1)
 
 internal fun Context.exact(): Boolean =
     Build.VERSION.SDK_INT < 31 ||
-        getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+        runCatching { getSystemService(AlarmManager::class.java).canScheduleExactAlarms() }.getOrDefault(false)
 
-internal fun Context.alertable(): Boolean {
+internal fun Context.alertable(): Boolean = runCatching {
     val n = getSystemService(NotificationManager::class.java)
     n.createNotificationChannel(
         NotificationChannel(EMERGENCY_CHANNEL, getString(R.string.emergency_channel_name), NotificationManager.IMPORTANCE_HIGH),
     )
-    return n.areNotificationsEnabled() &&
-        n.getNotificationChannel(EMERGENCY_CHANNEL).importance >= NotificationManager.IMPORTANCE_DEFAULT
-}
+    n.areNotificationsEnabled() &&
+        (n.getNotificationChannel(EMERGENCY_CHANNEL)?.importance ?: 0) >= NotificationManager.IMPORTANCE_DEFAULT
+}.getOrDefault(false)
 
-internal fun defaultSim(): Int = SubscriptionManager.getDefaultSmsSubscriptionId()
+internal fun defaultSim(): Int = runCatching { SubscriptionManager.getDefaultSmsSubscriptionId() }.getOrDefault(-1)
 
 internal fun Context.direct(p: Protection): Boolean =
     BuildConfig.DIRECT_SMS &&
@@ -186,8 +186,22 @@ internal fun Context.notifyHelp(
         .setOngoing(countdown)
         .setAutoCancel(!countdown)
     if (countdown) {
+        val deadline = System.currentTimeMillis() + e.due - SystemClock.elapsedRealtime()
+        val redacted = NotificationCompat.Builder(this, EMERGENCY_CHANNEL)
+            .setSmallIcon(R.drawable.ic_heart)
+            .setContentTitle(getString(R.string.emergency_notify_public_title))
+            .setContentText(getString(R.string.emergency_notify_public_body))
+            .setContentIntent(open)
+            .setLocalOnly(true)
+            .setOngoing(true)
+            .setWhen(deadline)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .build()
         builder
-            .setWhen(System.currentTimeMillis() + e.due - SystemClock.elapsedRealtime())
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(redacted)
+            .setWhen(deadline)
             .setUsesChronometer(true)
             .setChronometerCountDown(true)
             .addAction(0, getString(R.string.emergency_action_safe), emergencyCommand("cancel", e.id))
@@ -235,6 +249,16 @@ class HelpReceiver : BroadcastReceiver() {
         val args = intent.data?.pathSegments ?: return
         if (args.size != 3) return
         val code = resultCode
+        // Keep the CPU awake only across the asynchronous handoff from the wakeup alarm.
+        val wake = if (intent.action == "expire") {
+            runCatching {
+                val power = context.getSystemService(android.os.PowerManager::class.java)
+                power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Heartline:EmergencyDispatch")
+                    .apply { acquire(9_000L) }
+            }.getOrNull()
+        } else {
+            null
+        }
         val pending = goAsync()
         val koin = KoinPlatform.getKoin()
         koin.get<CoroutineScope>(APP_SCOPE).launch {
@@ -260,9 +284,12 @@ class HelpReceiver : BroadcastReceiver() {
                         )
                     }
                 }
-            } catch (e: Exception) {
-                HLog.w("Heartline/Help", "receiver action=${intent.action} failed", e)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                HLog.w("Heartline/Emergency", "Dispatch failed: ${failure.javaClass.simpleName}")
             } finally {
+                runCatching { if (wake?.isHeld == true) wake.release() }
                 pending.finish()
             }
         }

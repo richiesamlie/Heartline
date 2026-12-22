@@ -193,4 +193,40 @@
     <string name="emergency_sms_assess_pressure">Confirm with an arm cuff.</string>
     <string name="emergency_sms_assess_oxygen">Low after repeat checks.</string>
     <string name="emergency_sms_assess_hr">Outside the heart rate limit.</string>
+
+    <!-- Floating countdown island & overlay -->
+    <string name="emergency_island_practice">Practice</string>
+    <string name="emergency_island_sos">SOS</string>
+    <string name="emergency_island_collapse">Collapse</string>
+    <string name="emergency_island_expand">Expand</string>
+    <string name="emergency_island_simulation_title">Simulation · No SMS</string>
+    <string name="emergency_island_floating_title">Heartline emergency alert</string>
+    <string name="emergency_island_simulation_body">Practice stopping the countdown. Nobody will be contacted.</string>
+    <string name="emergency_island_check_delivery">Check delivery in Heartline.</string>
+    <string name="emergency_island_sending_body">Heartline will try to send a private SMS to each active contact.</string>
+    <string name="emergency_action_open_heartline">Open Heartline</string>
+    <string name="emergency_overlay_title">Floating countdown</string>
+    <string name="emergency_overlay_error">Open Android special app access and allow Heartline to appear on top.</string>
+    <string name="emergency_overlay_enabled">Appears over other apps during practice and real countdowns. No health values are shown.</string>
+    <string name="emergency_overlay_disabled">Optional. Allow Heartline to appear on top in Android settings. SMS works independently.</string>
+
+    <!-- Lockscreen redacted notification & delivery notes -->
+    <string name="emergency_notify_public_title">Heartline countdown</string>
+    <string name="emergency_notify_public_body">Unlock to review or cancel</string>
+    <string name="emergency_carrier_charges_only">Carrier charges may apply</string>
+    <string name="emergency_details_unavailable">Details unavailable</string>
+    <string name="emergency_unavailable_heading">Emergency settings unavailable</string>
+    <string name="emergency_action_retry">Retry</string>
+    <string name="emergency_direct_lockscreen_note">Direct SMS can run while the screen is off or locked. Keep the phone powered on with SMS service. After a restart, unlock it first.</string>
+
+    <!-- Typed Keystore & storage failure messages -->
+    <string name="emergency_err_unlock_device">Unlock your phone, then try again.</string>
+    <string name="emergency_err_key_missing">Android cannot access the original key for these contacts. Automatic SMS is unavailable.</string>
+    <string name="emergency_err_data_unverified">The saved emergency settings could not be verified. No changes were made.</string>
+    <string name="emergency_err_storage">Cannot read emergency storage. Check free space and retry.</string>
+    <string name="emergency_err_keystore_unavailable">Android secure storage is unavailable. Retry after restarting the phone.</string>
+    <string name="emergency_err_load_generic">Could not load emergency settings. Retry or export diagnostic logs.</string>
+    <string name="emergency_err_save_conflict">Settings changed or this number is already listed. Review the contacts and retry.</string>
+    <string name="emergency_err_save_pending">Resolve any active countdown and review the settings before retrying.</string>
+    <string name="emergency_err_message_unavailable">Message unavailable. Check your emergency settings.</string>
 </resources>

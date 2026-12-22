@@ -18,11 +18,13 @@ import com.heartline.phone.data.EmergencyRepository
 import com.heartline.phone.data.ProfileRepository
 import com.heartline.phone.data.SettingsRepository
 import com.heartline.shared.hr.HealthAlert
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -42,17 +44,34 @@ class EmergencyCenter(
     private val settings: SettingsRepository,
     private val transport: DataLayerTransport,
     private val scope: CoroutineScope,
+    private val overlay: CountdownOverlay = CountdownOverlay.NOOP,
 ) {
+    data class Practice(val id: String, val due: Long)
+
     private val lock = Mutex()
     private val alarms get() = app.getSystemService(AlarmManager::class.java)
     private var fix: Pair<String, Point>? = null
+    private val currentPractice = MutableStateFlow<Practice?>(null)
 
     val history: Flow<List<EmergencyEpisode>> = repository.history()
     val receipts: Flow<List<EmergencyReceipt>> = repository.receipts()
     val shortcut: Flow<Boolean> = settings.emergencyShortcut
-    val practice = MutableStateFlow<String?>(null)
+    val practice: StateFlow<Practice?> = currentPractice
 
-    suspend fun config(): Protection = withContext(Dispatchers.IO) { Vault.open(repository.loadDirectory()) }
+    fun setOverlayReviewing(reviewing: Boolean) {
+        overlay.reviewing = reviewing
+    }
+
+    suspend fun config(): Protection = withContext(Dispatchers.IO) {
+        try {
+            Vault.open(repository.loadDirectory())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            HLog.w("Heartline/Emergency", "Contacts read failed: ${error.javaClass.simpleName}")
+            throw error
+        }
+    }
 
     private suspend fun authorized(): Boolean = settings.termsAccepted.first() && settings.onboarded.first()
 
@@ -98,21 +117,39 @@ class EmergencyCenter(
     }
 
     fun rehearse() {
-        val token = "practice-" + UUID.randomUUID().toString()
-        practice.value = token
-        watch("start|$token|${System.currentTimeMillis() + COUNTDOWN_MS}|PRACTICE")
+        scope.launch {
+            lock.withLock {
+                if (repository.pending() != null || practice.value != null) return@launch
+                val session = Practice("practice-" + UUID.randomUUID(), SystemClock.elapsedRealtime() + COUNTDOWN_MS)
+                currentPractice.value = session
+                watch("start|${session.id}|${System.currentTimeMillis() + COUNTDOWN_MS}|PRACTICE")
+                overlay.show(session.id, session.due, true) { finishPractice(session.id) }
+                scope.launch {
+                    delay(COUNTDOWN_MS)
+                    finishPractice(session.id)
+                }
+            }
+        }
     }
 
-    fun finishPractice() {
-        val token = practice.value ?: return
-        practice.value = null
-        watch("end|$token|${EmergencyPhase.PRACTICE_COMPLETE}")
+    fun finishPractice(id: String? = null) {
+        val session = practice.value ?: return
+        if (id != null && id != session.id) return
+        if (!currentPractice.compareAndSet(session, null)) return
+        overlay.hide(session.id)
+        watch("end|${session.id}|${EmergencyPhase.PRACTICE_COMPLETE}")
+    }
+
+    private fun showCountdown(e: EmergencyEpisode) {
+        overlay.show(e.id, e.due, false) { scope.launch { cancel(e.id) } }
     }
 
     private suspend fun stop(e: EmergencyEpisode, status: String) {
         repository.update(e.copy(phase = status))
-        alarms.cancel(app.emergencyCommand("expire", e.id))
-        app.getSystemService(NotificationManager::class.java).cancel(EMERGENCY_NOTICE_ID)
+        overlay.hide(e.id)
+        // The persisted transition disarms the receiver even if Android refuses cleanup.
+        runCatching { alarms.cancel(app.emergencyCommand("expire", e.id)) }
+        runCatching { app.getSystemService(NotificationManager::class.java).cancel(EMERGENCY_NOTICE_ID) }
         fix = null
         watch("end|${e.id}|$status")
     }
@@ -132,6 +169,7 @@ class EmergencyCenter(
         repository.pending()?.let { stop(it, EmergencyPhase.CANCELLED) }
         repository.clearAll()
         if (reset) {
+            app.getSharedPreferences(OVERLAY_PREFS, 0).edit().clear().apply()
             repository.resetDirectory()
             watch("guide|setup|off")
             runCatching { Vault.erase() }
@@ -150,6 +188,8 @@ class EmergencyCenter(
         val e = repository.pending() ?: return@withLock
         if (e.boot != app.boot() || SystemClock.elapsedRealtime() > e.due + GRACE_MS || !app.exact()) {
             stop(e, EmergencyPhase.EXPIRED)
+        } else if (e.due > SystemClock.elapsedRealtime()) {
+            showCountdown(e)
         }
     }
 
@@ -254,6 +294,7 @@ class EmergencyCenter(
                         confirmed.due,
                         app.emergencyCommand("expire", e.id),
                     )
+                    showCountdown(confirmed)
                     watch("start|${e.id}|${System.currentTimeMillis() + COUNTDOWN_MS}|${signal.kind.name}")
                     if (
                         p.backgroundLocation &&
@@ -280,6 +321,7 @@ class EmergencyCenter(
         val p = runCatching { config() }.getOrNull()
         val elapsed = SystemClock.elapsedRealtime() - e.due
         if (
+            e.signals.isEmpty() ||
             !validDeadline(e.boot, app.boot(), -elapsed, early) ||
             p == null ||
             !p.ready ||
@@ -376,7 +418,8 @@ class EmergencyCenter(
                 sms.sendMultipartTextMessage(person.number, null, parts, sent, delivered)
                 count++
             }.onFailure { err ->
-                HLog.w("Heartline/Help", "sms send failed", err)
+                if (err is CancellationException) throw err
+                HLog.w("Heartline/Emergency", "SMS submission failed: ${err.javaClass.simpleName}")
             }
         }
         val result = if (count == people.size) EmergencyPhase.SUBMITTED else EmergencyPhase.CHECK_DELIVERY
@@ -392,10 +435,22 @@ class EmergencyCenter(
     }
 
     suspend fun command(command: String) {
+        try {
+            processCommand(command)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            HLog.w("Heartline/Emergency", "Watch request failed: ${error.javaClass.simpleName}")
+            val id = command.split('|').getOrNull(1) ?: return
+            if (id.isNotBlank()) watch("end|$id|${EmergencyPhase.UNAVAILABLE}")
+        }
+    }
+
+    private suspend fun processCommand(command: String) {
         val args = command.split('|')
         val id = args.getOrNull(1) ?: return
         if (id.startsWith("practice-")) {
-            if (practice.value == id) finishPractice()
+            finishPractice(id)
             return
         }
         when (args.first()) {

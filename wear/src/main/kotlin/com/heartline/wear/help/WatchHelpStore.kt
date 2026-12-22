@@ -94,12 +94,13 @@ class WatchHelpStore(
                     openHelpIntent(cancelId = parts[1]),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
+                val isPractice = parts[1].startsWith(PRACTICE_PREFIX)
                 notifications.notify(
                     NOTICE_ID,
                     NotificationCompat.Builder(context, CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_heart)
                         .setContentTitle(triggerText(parts[3]))
-                        .setContentText(context.getString(R.string.help_notify_cancel_hint))
+                        .setContentText(context.getString(if (isPractice) R.string.help_practice_banner else R.string.help_notify_cancel_hint))
                         .setLocalOnly(true)
                         .setContentIntent(open)
                         .setUsesChronometer(true)
@@ -148,6 +149,9 @@ class WatchHelpStore(
         },
     )
 
+    /** True when the typed wire status code means SMS help did not go through and calling directly may help. */
+    fun shouldOfferDialer(statusCode: String): Boolean = statusCode in DIALER_CODES
+
     fun clear() {
         notifications.cancel(NOTICE_ID)
         prefs.edit().clear().apply()
@@ -167,5 +171,14 @@ class WatchHelpStore(
         const val NOTICE_ID = 7198
         private const val CHANNEL_ID = "help"
         private const val PRACTICE_PREFIX = "practice-"
+        private val DIALER_CODES = setOf(
+            "Review contacts",
+            "Finish setup",
+            "No active contacts",
+            "Confirm on phone",
+            "Unavailable",
+            "Check delivery",
+            "Expired",
+        )
     }
 }

@@ -56,6 +56,7 @@ class HelpActivity : ComponentActivity() {
         setContent {
             HeartlineWearTheme {
                 var confirm by remember { mutableStateOf(false) }
+                var offerDialer by remember { mutableStateOf(false) }
                 var busy by remember { mutableStateOf(false) }
                 var status by remember { mutableStateOf("") }
                 var left by remember { mutableLongStateOf(initialDue - System.currentTimeMillis()) }
@@ -63,6 +64,7 @@ class HelpActivity : ComponentActivity() {
                 val cancellingText = stringResource(R.string.help_status_cancelling)
                 val contactingText = stringResource(R.string.help_status_contacting)
                 val unconfirmedText = stringResource(R.string.help_status_unconfirmed)
+                val dialerUnavailableText = stringResource(R.string.help_status_dialer_unavailable)
 
                 fun send(action: String) {
                     if (busy) return
@@ -78,6 +80,7 @@ class HelpActivity : ComponentActivity() {
                         delay(if (sent) 7_000L else 0L)
                         if (helpStore.replyId() != id) {
                             status = unconfirmedText
+                            offerDialer = !practice && action != "cancel"
                         }
                     }
                 }
@@ -86,7 +89,9 @@ class HelpActivity : ComponentActivity() {
                     while (true) {
                         left = initialDue - System.currentTimeMillis()
                         if (helpStore.replyId() == id) {
-                            status = helpStore.statusText(helpStore.replyStatusCode())
+                            val code = helpStore.replyStatusCode()
+                            status = helpStore.statusText(code)
+                            offerDialer = !practice && helpStore.shouldOfferDialer(code)
                             busy = true
                             break
                         }
@@ -128,6 +133,16 @@ class HelpActivity : ComponentActivity() {
                                 status.ifEmpty { stringResource(R.string.help_status_check_phone) },
                                 textAlign = TextAlign.Center,
                             )
+                            if (offerDialer) {
+                                Button(
+                                    onClick = {
+                                        runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_DIAL)) }.onFailure {
+                                            status = dialerUnavailableText
+                                            offerDialer = false
+                                        }
+                                    },
+                                ) { Text(stringResource(R.string.help_action_open_dialer)) }
+                            }
                             Button(onClick = ::finish) { Text(stringResource(R.string.help_action_close)) }
                         } else {
                             if (active) {

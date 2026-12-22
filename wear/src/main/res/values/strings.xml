@@ -534,4 +534,6 @@
     <string name="help_phase_no_active">No active contacts</string>
     <string name="help_phase_already_requested">Already requested</string>
     <string name="help_phase_confirm_on_phone">Confirm on phone</string>
+    <string name="help_action_open_dialer">Open dialer</string>
+    <string name="help_status_dialer_unavailable">Dialer unavailable. Use another phone to call for help.</string>
 </resources>

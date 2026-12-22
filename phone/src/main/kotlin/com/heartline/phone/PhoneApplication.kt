@@ -79,8 +79,16 @@ class PhoneApplication : Application() {
             diagnostics.start(scope)
             profiles.profile.onEach { HLog.setRedactor(Redactor.of(it)) }.launchIn(scope)
             get<com.heartline.phone.data.ErasureQueue>().retry()
-            get<com.heartline.phone.emergency.EmergencyCenter>().recover()
             get<com.heartline.phone.notify.AlertDispatcher>().resumePending()
+        }
+        scope.launch {
+            try {
+                get<com.heartline.phone.emergency.EmergencyCenter>().recover()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                HLog.w("Heartline/Emergency", "Recovery failed: ${failure.javaClass.simpleName}")
+            }
         }
     }
 

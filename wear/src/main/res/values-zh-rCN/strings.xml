@@ -534,4 +534,6 @@
     <string name="help_phase_no_active">无已启用联系人</string>
     <string name="help_phase_already_requested">已请求过</string>
     <string name="help_phase_confirm_on_phone">请在手机上确认</string>
+    <string name="help_action_open_dialer">打开拨号</string>
+    <string name="help_status_dialer_unavailable">拨号不可用，请使用其他手机拨打求助电话。</string>
 </resources>

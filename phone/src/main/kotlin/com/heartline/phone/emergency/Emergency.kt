@@ -136,7 +136,29 @@ data class EmergencyEpisode(
     val due: Long,
     val boot: Int,
     val origin: String,
-)
+) {
+    fun canPrepare(): Boolean = signals.firstOrNull()?.kind?.let { it != Trigger.SAFE && it != Trigger.TEST } == true
+}
+
+internal class MissingContactKey : java.security.GeneralSecurityException()
+
+internal class InvalidContactData : java.security.GeneralSecurityException()
+
+@androidx.annotation.StringRes
+internal fun contactFailureRes(error: Throwable): Int {
+    if (error is kotlinx.coroutines.CancellationException) throw error
+    return when (error) {
+        is android.security.keystore.UserNotAuthenticatedException -> com.heartline.phone.R.string.emergency_err_unlock_device
+        is MissingContactKey, is android.security.keystore.KeyPermanentlyInvalidatedException ->
+            com.heartline.phone.R.string.emergency_err_key_missing
+        is InvalidContactData, is javax.crypto.AEADBadTagException, is kotlinx.serialization.SerializationException ->
+            com.heartline.phone.R.string.emergency_err_data_unverified
+        is android.database.sqlite.SQLiteException -> com.heartline.phone.R.string.emergency_err_storage
+        is java.security.GeneralSecurityException, is java.security.ProviderException ->
+            com.heartline.phone.R.string.emergency_err_keystore_unavailable
+        else -> com.heartline.phone.R.string.emergency_err_load_generic
+    }
+}
 
 /** Domain representation of a per-recipient SMS segment receipt (decoupled from Room). */
 data class EmergencyReceipt(

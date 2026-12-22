@@ -154,7 +154,7 @@ class DiagnosticsTest {
         }
         assertTrue(entries.getValue("phone.log").startsWith("phone head"))
         assertTrue(entries.getValue("watch.log").startsWith("watch head"))
-        val folders = entries.keys.filter { it.startsWith("sessions/") }.map { it.split('/')[1] }.distinct()
+        val folders = entries.keys.filter { it.startsWith("sessions/") && it.endsWith("/header.json") }.map { it.split('/')[1] }.distinct()
         // ECG, BP session A once, and B from the phone.
         assertEquals(3, folders.size)
         assertEquals(1, folders.count { it.endsWith("-aaaaaaaa") })
@@ -164,6 +164,36 @@ class DiagnosticsTest {
         assertEquals(3, csv.size)
         assertTrue(csv[2].endsWith(",1210,"))
         assertTrue(entries.getValue("sessions/${folders.first()}/header.json").contains("\"startedAtMs\""))
+    }
+
+    @Test
+    fun truncatedGzipPreservesOtherSegmentsAndOutputFailuresStillPropagate() {
+        fun segment(name: String): File {
+            val file = File(context.cacheDir, name)
+            java.util.zip.GZIPOutputStream(file.outputStream()).use { it.write(name.toByteArray()) }
+            return file
+        }
+        val truncated = segment("partial")
+        truncated.writeBytes(truncated.readBytes().dropLast(5).toByteArray())
+        val brokenHeader = File(context.cacheDir, "broken").apply { writeBytes(byteArrayOf(31)) }
+        val log = PhoneLogExporter.LogParts("head\n", listOf(segment("before"), truncated, segment("after")), brokenHeader)
+        val out = log.text()
+        assertTrue(out.contains("before"))
+        assertTrue(out.contains("after"))
+        assertTrue(out.contains("incomplete or unreadable"))
+        assertEquals(2, log.missing)
+        val failure = runCatching {
+            log.writeTo(
+                object : java.io.OutputStream() {
+                    var bytes = 0
+
+                    override fun write(b: Int) {
+                        if (++bytes > 5) throw java.io.IOException("No storage")
+                    }
+                },
+            )
+        }.exceptionOrNull()
+        assertEquals("No storage", failure?.message)
     }
 
     @Test
@@ -295,7 +325,8 @@ class DiagnosticsTest {
             assertFalse(phoneLog.contains("Sara"))
             assertFalse(phoneLog.contains("Karimi"))
             assertTrue(phoneLog.contains("<name>"))
-            assertTrue(entries.keys.none { it.startsWith("sessions/unreadable-") })
+            assertTrue(entries.getValue("sessions/unreadable-1.txt").contains("unreadable"))
+            assertFalse(entries.values.any { it.contains("Sara") || it.contains("Karimi") })
         } finally {
             HLog.setRedactor(Redactor.NONE)
             root.deleteRecursively()
@@ -365,7 +396,7 @@ class DiagnosticsTest {
             java.util.zip.ZipInputStream(zipBytes.toByteArray().inputStream()).use { zip ->
                 generateSequence { zip.nextEntry }.forEach { entries[it.name] = zip.readBytes().decodeToString() }
             }
-            assertTrue(entries.getValue("watch.log").contains("could not be read"))
+            assertTrue(entries.getValue("watch.log").contains("incomplete or unreadable"))
             assertTrue(entries.keys.any { it.startsWith("sessions/") && it.endsWith("header.json") })
         } finally {
             root.deleteRecursively()

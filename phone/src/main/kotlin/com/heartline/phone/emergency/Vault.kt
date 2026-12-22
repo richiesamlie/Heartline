@@ -17,7 +17,10 @@ import javax.crypto.spec.GCMParameterSpec
 internal object Vault {
     private const val ALIAS = "heartline.contacts.v1"
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val storedJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
 
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
@@ -25,7 +28,7 @@ internal object Vault {
 
     private fun key(create: Boolean): SecretKey {
         (store().getKey(ALIAS, null) as? SecretKey)?.let { return it }
-        check(create)
+        if (!create) throw MissingContactKey()
         val spec = KeyGenParameterSpec.Builder(
             ALIAS,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
@@ -39,13 +42,18 @@ internal object Vault {
     fun seal(p: Protection): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key(true))
-        return cipher.iv + cipher.doFinal(json.encodeToString(p).encodeToByteArray())
+        val iv = cipher.iv
+        if (iv.size != 12) throw InvalidContactData()
+        val sealed = iv + cipher.doFinal(storedJson.encodeToString(p).encodeToByteArray())
+        if (open(sealed) != p) throw InvalidContactData()
+        return sealed
     }
 
     fun open(payload: ByteArray?): Protection {
-        if (payload == null || payload.size <= 12) return Protection()
+        if (payload == null) return Protection()
+        if (payload.size < 28) throw InvalidContactData()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128, payload, 0, 12))
-        return json.decodeFromString(cipher.doFinal(payload, 12, payload.size - 12).decodeToString())
+        return storedJson.decodeFromString(cipher.doFinal(payload, 12, payload.size - 12).decodeToString())
     }
 }

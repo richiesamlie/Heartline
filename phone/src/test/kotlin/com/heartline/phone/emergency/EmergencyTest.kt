@@ -136,4 +136,35 @@ class EmergencyTest {
 
         assertFalse(Protection().ready)
     }
+
+    @Test(expected = kotlinx.coroutines.CancellationException::class)
+    fun leavingSettingsIsNotAnUnlockFailure() {
+        contactFailureRes(kotlinx.coroutines.CancellationException())
+    }
+
+    @Test
+    fun damagedRecordsCannotPrepareMessages() {
+        val emptyEpisode = EmergencyEpisode(
+            id = "event",
+            at = 1L,
+            signals = emptyList(),
+            phase = EmergencyPhase.MANUAL_ONLY,
+            revision = "rev",
+            due = 0L,
+            boot = 0,
+            origin = EmergencyOrigin.HEALTH_ALERT,
+        )
+        assertFalse(emptyEpisode.canPrepare())
+        org.junit.Assert.assertThrows(InvalidContactData::class.java) { Vault.open(ByteArray(12)) }
+        assertTrue(contactFailureRes(MissingContactKey()) != com.heartline.phone.R.string.emergency_err_unlock_device)
+    }
+
+    @Test
+    fun countdownRoundsUpAndNeverRunsPastTheDeadline() {
+        assertEquals(60L, com.heartline.phone.ui.emergency.secondsLeft(61_000L, 0L))
+        assertEquals(60L, com.heartline.phone.ui.emergency.secondsLeft(60_000L, 1L))
+        assertEquals(1L, com.heartline.phone.ui.emergency.secondsLeft(60_000L, 59_999L))
+        assertEquals(0L, com.heartline.phone.ui.emergency.secondsLeft(60_000L, 60_000L))
+        assertEquals(0L, com.heartline.phone.ui.emergency.secondsLeft(60_000L, 90_000L))
+    }
 }
