@@ -124,6 +124,8 @@ class WearModuleGraphTest {
             assertNotNull(koin.get<QuickSources>())
             assertNotNull(koin.get<PpgSource>())
             assertNotNull(koin.get<LauncherPrefs>())
+            assertNotNull(koin.get<com.heartline.wear.help.WatchHelpStore>())
+            assertNotNull(koin.get<com.heartline.wear.data.WatchErasure>())
             assertNotNull(koin.get<WatchUpdateStore>())
             assertNotNull(koin.get<WatchReleaseSource>())
             assertNotNull(koin.get<WatchUpdater>())

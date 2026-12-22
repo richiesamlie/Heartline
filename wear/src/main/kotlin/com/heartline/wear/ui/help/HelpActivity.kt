@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Selin and Heartline contributors
+
+package com.heartline.wear.ui.help
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.Text
+import com.heartline.datalayer.DataLayerTransport
+import com.heartline.wear.R
+import com.heartline.wear.help.WatchHelpStore
+import com.heartline.wear.ui.theme.HeartlineWearTheme
+import com.heartline.wear.ui.theme.WearColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.koin.android.ext.android.inject
+import java.util.UUID
+
+/** Live-only help request and countdown cancellation screen. Never enqueues SOS commands in the record outbox. */
+class HelpActivity : ComponentActivity() {
+    private val transport: DataLayerTransport by inject()
+    private val helpStore: WatchHelpStore by inject()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val initialDue = helpStore.activeDueMs()
+        val active = initialDue > System.currentTimeMillis()
+        val id = if (active) helpStore.currentId() else UUID.randomUUID().toString()
+        val practice = id.startsWith("practice-")
+        val fromNotice = intent.hasExtra(WatchHelpStore.EXTRA_CANCEL_ID)
+        val cancelTarget = intent.getStringExtra(WatchHelpStore.EXTRA_CANCEL_ID)
+        setContent {
+            HeartlineWearTheme {
+                var confirm by remember { mutableStateOf(false) }
+                var offerDialer by remember { mutableStateOf(false) }
+                var busy by remember { mutableStateOf(false) }
+                var status by remember { mutableStateOf("") }
+                var left by remember { mutableLongStateOf(initialDue - System.currentTimeMillis()) }
+                val scope = rememberCoroutineScope()
+                val cancellingText = stringResource(R.string.help_status_cancelling)
+                val contactingText = stringResource(R.string.help_status_contacting)
+                val unconfirmedText = stringResource(R.string.help_status_unconfirmed)
+                val dialerUnavailableText = stringResource(R.string.help_status_dialer_unavailable)
+
+                fun send(action: String) {
+                    if (busy) return
+                    busy = true
+                    status = if (action == "cancel") cancellingText else contactingText
+                    scope.launch {
+                        val sent = runCatching {
+                            transport.sendToOne(
+                                WatchHelpStore.HELP_PATH,
+                                "$action|$id|${System.currentTimeMillis()}".encodeToByteArray(),
+                            )
+                        }.getOrDefault(false)
+                        delay(if (sent) 7_000L else 0L)
+                        if (helpStore.replyId() != id) {
+                            status = unconfirmedText
+                            offerDialer = !practice && action != "cancel"
+                        }
+                    }
+                }
+
+                LaunchedEffect(id) {
+                    while (true) {
+                        left = initialDue - System.currentTimeMillis()
+                        if (helpStore.replyId() == id) {
+                            val code = helpStore.replyStatusCode()
+                            status = helpStore.statusText(code)
+                            offerDialer = !practice && helpStore.shouldOfferDialer(code)
+                            busy = true
+                            break
+                        }
+                        delay(250L)
+                    }
+                }
+
+                val expired = (active && left <= 0L) || (fromNotice && (!active || id != cancelTarget))
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    if (active && !expired) {
+                        Canvas(Modifier.fillMaxSize().padding(4.dp)) {
+                            drawArc(
+                                color = WearColors.warn,
+                                startAngle = -90f,
+                                sweepAngle = 360f * (left / 60_000f).coerceIn(0f, 1f),
+                                useCenter = false,
+                                style = Stroke(4.dp.toPx()),
+                            )
+                        }
+                    }
+                    Column(
+                        Modifier
+                            .fillMaxWidth(0.82f)
+                            .verticalScroll(rememberScrollState())
+                            .padding(vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (practice) {
+                            Text(stringResource(R.string.help_practice_banner), textAlign = TextAlign.Center)
+                        }
+                        val seconds = ((left + 999L) / 1_000L).coerceAtLeast(0L).toInt()
+                        Text(
+                            if (active) stringResource(R.string.help_countdown_title, seconds) else stringResource(R.string.help_label),
+                            textAlign = TextAlign.Center,
+                        )
+                        if (busy || expired) {
+                            Text(
+                                status.ifEmpty { stringResource(R.string.help_status_check_phone) },
+                                textAlign = TextAlign.Center,
+                            )
+                            if (offerDialer) {
+                                Button(
+                                    onClick = {
+                                        runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_DIAL)) }.onFailure {
+                                            status = dialerUnavailableText
+                                            offerDialer = false
+                                        }
+                                    },
+                                ) { Text(stringResource(R.string.help_action_open_dialer)) }
+                            }
+                            Button(onClick = ::finish) { Text(stringResource(R.string.help_action_close)) }
+                        } else {
+                            if (active) {
+                                Button(onClick = { send("cancel") }) { Text(stringResource(R.string.help_action_okay)) }
+                            }
+                            if (confirm) {
+                                Text(stringResource(R.string.help_confirm_sms_prompt), textAlign = TextAlign.Center)
+                            }
+                            if (!practice) {
+                                Button(
+                                    onClick = {
+                                        if (confirm) send(if (active) "now" else "sos") else confirm = true
+                                    },
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            when {
+                                                confirm -> R.string.help_action_confirm
+                                                active -> R.string.help_action_send_now
+                                                else -> R.string.help_action_sos
+                                            },
+                                        ),
+                                    )
+                                }
+                            }
+                            if (!active) {
+                                Button(onClick = ::finish) { Text(stringResource(R.string.help_action_cancel)) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

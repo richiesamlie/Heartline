@@ -27,8 +27,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ActivityChangeEntity::class,
         SleepEpochEntity::class,
         SleepStageEntity::class,
+        EmergencyDirectoryEntity::class,
+        EmergencyEpisodeEntity::class,
+        EmergencyReceiptEntity::class,
     ],
-    version = 17,
+    version = 18,
     exportSchema = true,
 )
 abstract class HeartlineDatabase : RoomDatabase() {
@@ -37,6 +40,8 @@ abstract class HeartlineDatabase : RoomDatabase() {
     internal abstract fun heart(): HeartDao
 
     internal abstract fun bp(): BpDao
+
+    internal abstract fun emergency(): EmergencyDao
 
     companion object {
         /** v2 (P5): heart-rate minutes and heart alerts. */
@@ -211,6 +216,22 @@ abstract class HeartlineDatabase : RoomDatabase() {
             }
         }
 
+        /** v18: opt-in trusted contact alerts directory, events, and per-segment delivery receipts. */
+        val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `emergency_contacts` (`id` INTEGER NOT NULL, `payload` BLOB NOT NULL, PRIMARY KEY(`id`))")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `emergency_events` (`id` TEXT NOT NULL, `at` INTEGER NOT NULL, " +
+                        "`signals` TEXT NOT NULL, `phase` TEXT NOT NULL, `revision` TEXT NOT NULL, " +
+                        "`due` INTEGER NOT NULL, `boot` INTEGER NOT NULL, `origin` TEXT NOT NULL, PRIMARY KEY(`id`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `emergency_delivery` (`event` TEXT NOT NULL, `person` TEXT NOT NULL, " +
+                        "`part` INTEGER NOT NULL, `status` TEXT NOT NULL, PRIMARY KEY(`event`, `person`, `part`))",
+                )
+            }
+        }
+
         fun create(context: Context): HeartlineDatabase =
             Room.databaseBuilder(context, HeartlineDatabase::class.java, "heartline.db")
                 .addMigrations(
@@ -230,6 +251,7 @@ abstract class HeartlineDatabase : RoomDatabase() {
                     MIGRATION_14_15,
                     MIGRATION_15_16,
                     MIGRATION_16_17,
+                    MIGRATION_17_18,
                 )
                 .build()
 

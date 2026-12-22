@@ -1,0 +1,232 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Channels & notifications -->
+    <string name="emergency_channel_name">Emergency contacts</string>
+    <string name="emergency_title">Emergency</string>
+    <string name="emergency_hub_title">Emergency contacts</string>
+    <string name="emergency_hub_subtitle">SMS alerts, requests for help and practice</string>
+    <string name="emergency_disclaimer">For trusted contacts only. In an emergency, call local emergency services. Carrier charges may apply. Delivery is not guaranteed.</string>
+    <string name="emergency_enable_requests">Enable requests for help</string>
+    <string name="emergency_shortcut_home">Show shortcut on Home</string>
+    <string name="emergency_tile_label">Request help</string>
+
+    <!-- Readiness -->
+    <string name="emergency_status_checking">Checking availability…</string>
+    <string name="emergency_status_unavailable">Temporarily unavailable</string>
+    <string name="emergency_status_not_set_up">Not set up</string>
+    <string name="emergency_status_off">Off</string>
+    <string name="emergency_status_finish_setup">Finish setup to enable alerts</string>
+    <string name="emergency_status_action_required">Action required</string>
+    <string name="emergency_status_manual_sos">Manual SOS</string>
+    <string name="emergency_status_confirm_each">Confirm each message</string>
+    <string name="emergency_status_automatic_ready">Automatic alerts ready</string>
+
+    <!-- Menu items & pages -->
+    <string name="emergency_page_contacts">Emergency contacts</string>
+    <string name="emergency_page_contact">Contact</string>
+    <string name="emergency_page_automatic">Automatic alerts</string>
+    <string name="emergency_page_contents">Message contents</string>
+    <string name="emergency_page_delivery">Delivery and permissions</string>
+    <string name="emergency_page_practice">Practice and testing</string>
+    <string name="emergency_page_activity">Recent activity</string>
+    <string name="emergency_page_explore">Explore Heartline</string>
+    <string name="emergency_contacts_count">%1$d active · %2$d/3 saved</string>
+    <string name="emergency_triggers_count">%1$d selected</string>
+    <string name="emergency_contacts_intro">Choose up to three people who agreed to receive private messages. Enable requests after adding a contact.</string>
+    <string name="emergency_add_contact">Add contact</string>
+    <string name="emergency_contact_active_chevron">Active ›</string>
+    <string name="emergency_contact_off_chevron">Off ›</string>
+    <string name="emergency_contact_removed">Removed contact</string>
+    <string name="emergency_contact_masked">%1$s · ••• %2$s</string>
+
+    <!-- Contact editor -->
+    <string name="emergency_pick_contact">Choose from contacts</string>
+    <string name="emergency_field_name">Name</string>
+    <string name="emergency_field_number">Number with country code</string>
+    <string name="emergency_field_number_error">Use a unique personal mobile number starting with + and the country code.</string>
+    <string name="emergency_field_relation">Relationship (optional)</string>
+    <string name="emergency_field_active">Active</string>
+    <string name="emergency_field_sms_language">SMS language</string>
+    <string name="emergency_sms_lang_auto">Follow app language</string>
+    <string name="emergency_sms_lang_en">English</string>
+    <string name="emergency_sms_lang_zh_cn">简体中文</string>
+    <string name="emergency_field_use_shared">Use shared message settings</string>
+    <string name="emergency_field_consent">This person agreed to receive my alerts</string>
+    <string name="emergency_save_contact">Save contact</string>
+    <string name="emergency_remove_contact">Remove contact</string>
+    <string name="emergency_confirm_remove">Confirm removal</string>
+
+    <!-- Message contents -->
+    <string name="emergency_contents_title">What can this person see?</string>
+    <string name="emergency_contents_privacy">Selected details may reveal health information. SMS is not end-to-end encrypted.</string>
+    <string name="emergency_detail_name">Preferred name</string>
+    <string name="emergency_detail_age">Age</string>
+    <string name="emergency_detail_time">Date and time</string>
+    <string name="emergency_detail_type">Alert type</string>
+    <string name="emergency_detail_value">Measurement value</string>
+    <string name="emergency_detail_assessment">Heartline assessment</string>
+    <string name="emergency_location_note">Location is requested only for help. If unavailable, the message goes without it.</string>
+    <string name="emergency_detail_coordinates">Coordinates</string>
+    <string name="emergency_detail_map_link">Map link</string>
+    <string name="emergency_detail_note">Personal note (optional)</string>
+    <string name="emergency_sample_title">Sample message</string>
+    <string name="emergency_sample_name">Alex</string>
+    <string name="emergency_sample_value">142 bpm</string>
+    <string name="emergency_sample_parts">About %1$d SMS parts · Carrier charges may apply</string>
+    <string name="emergency_save_shared">Save shared settings</string>
+
+    <!-- Triggers -->
+    <string name="emergency_trigger_high">Sustained high heart rate</string>
+    <string name="emergency_trigger_low">Sustained low heart rate</string>
+    <string name="emergency_trigger_oxygen">Low blood oxygen</string>
+    <string name="emergency_trigger_pressure">Repeated blood pressure alert</string>
+    <string name="emergency_trigger_sos">Request for help</string>
+    <string name="emergency_trigger_safe">I\'m okay</string>
+    <string name="emergency_trigger_test">Test message</string>
+
+    <!-- Automatic alerts & delivery -->
+    <string name="emergency_auto_title">Automatic alerts</string>
+    <string name="emergency_auto_reminders_title">Alert reminders</string>
+    <string name="emergency_auto_body">After a confirmed alert, you have 60 seconds to cancel. Resolve the current alert before editing settings.</string>
+    <string name="emergency_manual_body">Open the notification and confirm each SMS yourself.</string>
+    <string name="emergency_delivery_title">Delivery</string>
+    <string name="emergency_delivery_notifications">Notifications · %1$s</string>
+    <string name="emergency_delivery_countdown">Countdown · %1$s</string>
+    <string name="emergency_delivery_sms">SMS · %1$s</string>
+    <string name="emergency_state_allowed">Allowed</string>
+    <string name="emergency_state_available">Available</string>
+    <string name="emergency_state_direct">Direct</string>
+    <string name="emergency_state_confirm_each">Confirm each message</string>
+    <string name="emergency_open_settings_hint">Open Android settings to review access.</string>
+    <string name="emergency_allow_notifications">Allow notifications</string>
+    <string name="emergency_direct_sim_hint">Direct SMS uses the phone\'s default SMS SIM. Choose it in Android SIM settings. Confirm again after changing SIM.</string>
+    <string name="emergency_allow_sms">Allow SMS</string>
+    <string name="emergency_choose_default_sim">Choose a default SIM in Android settings.</string>
+    <string name="emergency_send_direct_sim">Send directly using SIM subscription %1$d</string>
+    <string name="emergency_exact_alarm_hint">Precise timing is needed to honor the cancellation window.</string>
+    <string name="emergency_allow_alarms">Allow alarms</string>
+    <string name="emergency_bg_location_hint">During an automatic alert, location can be included even when Heartline is closed. No continuous tracking.</string>
+    <string name="emergency_review_bg_location">Review background location</string>
+    <string name="emergency_bg_location_toggle">Location during automatic alerts</string>
+    <string name="emergency_play_edition_hint">This edition opens your messaging app. You confirm each message.</string>
+    <string name="emergency_location_unavailable">Location unavailable · Messages will omit it.</string>
+    <string name="emergency_review_permissions">Review app permissions</string>
+
+    <!-- Practice, manual actions & countdown -->
+    <string name="emergency_practice_intro">Practice the countdown without sending a message. The separate test message uses real SMS.</string>
+    <string name="emergency_try_simulation">Try a simulation</string>
+    <string name="emergency_send_test">Send a test message</string>
+    <string name="emergency_explore_heartline">Explore Heartline</string>
+    <string name="emergency_practice_complete_status">Practice complete · Nothing sent</string>
+    <string name="emergency_simulation_heading">Simulation · No SMS will be sent</string>
+    <string name="emergency_simulation_body">Practice cancelling a request for help.</string>
+    <string name="emergency_countdown_body">Your contacts will receive individual messages.</string>
+    <string name="emergency_countdown_seconds">%1$ds</string>
+    <string name="emergency_action_safe">I\'m okay</string>
+    <string name="emergency_action_send_now">Send help now</string>
+    <string name="emergency_action_request_help">Request help</string>
+    <string name="emergency_action_send_draft">Prepare</string>
+    <string name="emergency_action_send_direct">Send now</string>
+    <string name="emergency_action_prepare_messages">Prepare messages</string>
+    <string name="emergency_action_prepare_individual">Prepare individual messages</string>
+    <string name="emergency_action_review">Review</string>
+    <string name="emergency_action_send_safe">Send I\'m okay</string>
+    <string name="emergency_action_cancel">Cancel</string>
+    <string name="emergency_confirm_real_sms">Real SMS · Carrier charges may apply\n%1$s</string>
+    <string name="emergency_manual_draft_title">Prepare individual messages</string>
+    <string name="emergency_manual_draft_body">Choose each contact to open a draft in your SMS app. You confirm sending.</string>
+    <string name="emergency_open_sms_app">Open SMS for %1$s</string>
+    <string name="emergency_no_sms_app">No SMS app available on this phone.</string>
+
+    <!-- Activity log, phases, origins, delivery states -->
+    <string name="emergency_activity_empty">No emergency alerts in this period.</string>
+    <string name="emergency_activity_meta">%1$s · %2$s</string>
+    <string name="emergency_receipt_row">%1$s · %2$s</string>
+    <string name="emergency_origin_phone">Phone</string>
+    <string name="emergency_origin_watch">Watch</string>
+    <string name="emergency_origin_health_alert">Health alert</string>
+    <string name="emergency_phase_countdown">Countdown</string>
+    <string name="emergency_phase_manual_only">Manual only</string>
+    <string name="emergency_phase_submitting">Submitting</string>
+    <string name="emergency_phase_submitted">Submitted</string>
+    <string name="emergency_phase_check_delivery">Check delivery</string>
+    <string name="emergency_phase_cancelled">Cancelled</string>
+    <string name="emergency_phase_expired">Expired</string>
+    <string name="emergency_phase_unavailable">Unavailable</string>
+    <string name="emergency_phase_replaced_by_sos">Replaced by SOS</string>
+    <string name="emergency_phase_too_late">Too late. Check phone</string>
+    <string name="emergency_phase_practice_complete">Practice complete</string>
+    <string name="emergency_phase_review_contacts">Review contacts on phone</string>
+    <string name="emergency_phase_finish_setup">Finish setup on phone</string>
+    <string name="emergency_phase_no_active">No active contacts</string>
+    <string name="emergency_phase_already_requested">Already requested</string>
+    <string name="emergency_phase_confirm_on_phone">Confirm on phone</string>
+    <string name="emergency_delivery_unknown">Unknown</string>
+    <string name="emergency_delivery_sent">Sent</string>
+    <string name="emergency_delivery_delivered">Delivered</string>
+    <string name="emergency_delivery_failed">Failed</string>
+
+    <!-- Errors & notifications -->
+    <string name="emergency_error_unlock">Could not unlock contacts. Try again after unlocking your phone.</string>
+    <string name="emergency_error_save">Unable to save. Check device security.</string>
+    <string name="emergency_error_resolve_pending">Resolve the current alert first</string>
+    <string name="emergency_error_submit">Could not confirm submission. Check activity before trying again.</string>
+    <string name="emergency_notify_manual_body">Open to prepare individual messages</string>
+    <string name="emergency_notify_countdown_body">Sending a request for help in one minute</string>
+    <string name="emergency_notify_confirm_body">Open to send individual messages</string>
+    <string name="emergency_notify_submitted_body">%1$d of %2$d submitted. Check individual results.</string>
+
+    <!-- Home reminder card -->
+    <string name="emergency_reminder_issue_title">Check emergency contacts</string>
+    <string name="emergency_reminder_issue_body">Review your SIM and permissions before relying on alerts.</string>
+    <string name="emergency_reminder_issue_action">Review settings</string>
+    <string name="emergency_reminder_setup_title">Stay connected</string>
+    <string name="emergency_reminder_setup_body">Choose trusted people to contact by SMS. You control what they receive.</string>
+    <string name="emergency_reminder_setup_action">Set up contacts</string>
+
+    <!-- Outgoing SMS text (resolved in each contact's chosen language or current app language) -->
+    <string name="emergency_sms_test_only">TEST ONLY. No help needed.</string>
+    <string name="emergency_sms_safe_now">I\'m okay now. Thank you for checking in.</string>
+    <string name="emergency_sms_need_help">I may need help. Please call me now.</string>
+    <string name="emergency_sms_age">Age %1$d</string>
+    <string name="emergency_sms_estimated">Estimated %1$s</string>
+    <string name="emergency_sms_assess_pressure">Confirm with an arm cuff.</string>
+    <string name="emergency_sms_assess_oxygen">Low after repeat checks.</string>
+    <string name="emergency_sms_assess_hr">Outside the heart rate limit.</string>
+
+    <!-- Floating countdown island & overlay -->
+    <string name="emergency_island_practice">Practice</string>
+    <string name="emergency_island_sos">SOS</string>
+    <string name="emergency_island_collapse">Collapse</string>
+    <string name="emergency_island_expand">Expand</string>
+    <string name="emergency_island_simulation_title">Simulation · No SMS</string>
+    <string name="emergency_island_floating_title">Heartline emergency alert</string>
+    <string name="emergency_island_simulation_body">Practice stopping the countdown. Nobody will be contacted.</string>
+    <string name="emergency_island_check_delivery">Check delivery in Heartline.</string>
+    <string name="emergency_island_sending_body">Heartline will try to send a private SMS to each active contact.</string>
+    <string name="emergency_action_open_heartline">Open Heartline</string>
+    <string name="emergency_overlay_title">Floating countdown</string>
+    <string name="emergency_overlay_error">Open Android special app access and allow Heartline to appear on top.</string>
+    <string name="emergency_overlay_enabled">Appears over other apps during practice and real countdowns. No health values are shown.</string>
+    <string name="emergency_overlay_disabled">Optional. Allow Heartline to appear on top in Android settings. SMS works independently.</string>
+
+    <!-- Lockscreen redacted notification & delivery notes -->
+    <string name="emergency_notify_public_title">Heartline countdown</string>
+    <string name="emergency_notify_public_body">Unlock to review or cancel</string>
+    <string name="emergency_carrier_charges_only">Carrier charges may apply</string>
+    <string name="emergency_details_unavailable">Details unavailable</string>
+    <string name="emergency_unavailable_heading">Emergency settings unavailable</string>
+    <string name="emergency_action_retry">Retry</string>
+    <string name="emergency_direct_lockscreen_note">Direct SMS can run while the screen is off or locked. Keep the phone powered on with SMS service. After a restart, unlock it first.</string>
+
+    <!-- Typed Keystore & storage failure messages -->
+    <string name="emergency_err_unlock_device">Unlock your phone, then try again.</string>
+    <string name="emergency_err_key_missing">Android cannot access the original key for these contacts. Automatic SMS is unavailable.</string>
+    <string name="emergency_err_data_unverified">The saved emergency settings could not be verified. No changes were made.</string>
+    <string name="emergency_err_storage">Cannot read emergency storage. Check free space and retry.</string>
+    <string name="emergency_err_keystore_unavailable">Android secure storage is unavailable. Retry after restarting the phone.</string>
+    <string name="emergency_err_load_generic">Could not load emergency settings. Retry or export diagnostic logs.</string>
+    <string name="emergency_err_save_conflict">Settings changed or this number is already listed. Review the contacts and retry.</string>
+    <string name="emergency_err_save_pending">Resolve any active countdown and review the settings before retrying.</string>
+    <string name="emergency_err_message_unavailable">Message unavailable. Check your emergency settings.</string>
+</resources>

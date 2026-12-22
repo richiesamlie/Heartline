@@ -74,6 +74,15 @@ Once installed, both the phone and watch apps check `richiesamlie/Heartline` for
 - **Logs:** Export redacted phone and watch logs from **Settings → Help & diagnostics → Export logs** (`heartline-logs-*.zip`). Never attach personal health exports.
 - **Security:** Report vulnerabilities privately via [GitHub Security Advisories](https://github.com/richiesamlie/Heartline/security/advisories/new) ([SECURITY.md](SECURITY.md)).
 
+## Emergency contacts
+
+Open **Settings → Notifications → Emergency contacts** to configure up to three trusted people.
+Choose which details and language (Automatic, English, or Simplified Chinese) each person receives,
+and try the simulation before enabling alerts. On supported GitHub builds, you can opt into direct
+SMS from the default SIM; automatic requests give you 60 seconds to cancel. The Play edition opens
+separate drafts for you to send. SMS can incur charges and delivery is never guaranteed. Call local
+emergency services directly in an emergency.
+
 ## Privacy
 
 There is no account, no server, no analytics, and no ads. Health data stays on your watch and phone unless you export or share it, and Android cloud backup is disabled. The only network request is the optional GitHub update check. See the [Privacy Policy](legal/PRIVACY_POLICY.md) and [Terms of Use](legal/TERMS_OF_USE.md).

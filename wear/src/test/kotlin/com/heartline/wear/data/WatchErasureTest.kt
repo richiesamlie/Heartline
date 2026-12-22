@@ -132,6 +132,12 @@ class WatchErasureTest {
 
             val updatesPrefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
             updatesPrefs.edit().putString("track", "stable").putBoolean("auto_check", true).commit()
+            val helpPrefs = context.getSharedPreferences(com.heartline.wear.help.WatchHelpStore.PREFS_NAME, Context.MODE_PRIVATE)
+            helpPrefs.edit()
+                .putBoolean(com.heartline.wear.help.WatchHelpStore.KEY_GUIDE, true)
+                .putBoolean(com.heartline.wear.help.WatchHelpStore.KEY_LEARNED, true)
+                .putString(com.heartline.wear.help.WatchHelpStore.KEY_ID, "e1")
+                .commit()
 
             val nowMs = 1_750_000_000_000L
             settings.update(MonitorSettings(haptics = false, temperatureFahrenheit = true))
@@ -149,6 +155,7 @@ class WatchErasureTest {
             assertFalse(settings.settings.value.temperatureFahrenheit)
             assertTrue(settings.settings.value.haptics)
             assertTrue(launcher.pinned.value.isEmpty())
+            assertTrue(helpPrefs.all.isEmpty())
             assertFalse(link.latest.value?.status?.setupComplete ?: true)
             assertNotNull(synced)
             assertFalse(synced!!.temperatureFahrenheit)

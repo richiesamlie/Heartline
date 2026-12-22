@@ -41,6 +41,7 @@ class WatchErasure(
     private val link: WatchLinkStore,
     private val launcher: LauncherPrefs,
     private val tiles: TileUpdates,
+    private val help: com.heartline.wear.help.WatchHelpStore? = null,
     private val syncMonitoring: suspend (MonitorSettings) -> Unit = { BackgroundMonitoring.sync(context, it) },
 ) {
     private val lock = Mutex()
@@ -76,6 +77,12 @@ class WatchErasure(
                     launcher.reset()
                     profile.reset()
                     link.update(PhoneStatus())
+                    if (help != null) {
+                        help.clear()
+                    } else {
+                        notifications.cancel(com.heartline.wear.help.WatchHelpStore.NOTICE_ID)
+                        context.getSharedPreferences(com.heartline.wear.help.WatchHelpStore.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+                    }
                     syncMonitoring(settings.settings.value)
                 }
             }

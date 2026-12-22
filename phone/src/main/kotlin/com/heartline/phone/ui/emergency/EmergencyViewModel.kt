@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Selin and Heartline contributors
+
+package com.heartline.phone.ui.emergency
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.heartline.phone.emergency.EmergencyCenter
+import com.heartline.phone.emergency.EmergencyEpisode
+import com.heartline.phone.emergency.EmergencyReadiness
+import com.heartline.phone.emergency.EmergencyReceipt
+import com.heartline.phone.emergency.Point
+import com.heartline.phone.emergency.Protection
+import com.heartline.phone.emergency.Trigger
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+/** Shared UI state bridge between EmergencyCenter and Compose screens without KoinPlatform leaks. */
+class EmergencyViewModel(
+    private val center: EmergencyCenter,
+) : ViewModel() {
+    val history: Flow<List<EmergencyEpisode>> = center.history
+    val receipts: Flow<List<EmergencyReceipt>> = center.receipts
+    val shortcut: StateFlow<Boolean> = center.shortcut.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+    val practice: StateFlow<EmergencyCenter.Practice?> = center.practice
+
+    private val readinessState = MutableStateFlow(EmergencyReadiness.NOT_SET_UP)
+    val readiness: StateFlow<EmergencyReadiness> = readinessState.asStateFlow()
+
+    private val configState = MutableStateFlow<Protection?>(null)
+    val config: StateFlow<Protection?> = configState.asStateFlow()
+
+    fun setReviewing(reviewing: Boolean) = center.setOverlayReviewing(reviewing)
+
+    fun refresh() {
+        viewModelScope.launch {
+            runCatching { center.config() }.onSuccess { p ->
+                configState.value = p
+                readinessState.value = runCatching { center.readiness(p) }.getOrDefault(EmergencyReadiness.NOT_SET_UP)
+            }
+        }
+    }
+
+    suspend fun loadConfig(): Protection = center.config().also {
+        configState.value = it
+        readinessState.value = runCatching { center.readiness(it) }.getOrDefault(EmergencyReadiness.NOT_SET_UP)
+    }
+
+    suspend fun computeReadiness(p: Protection): EmergencyReadiness =
+        center.readiness(p).also { readinessState.value = it }
+
+    suspend fun save(next: Protection): Protection = center.save(next).also {
+        configState.value = it
+        readinessState.value = runCatching { center.readiness(it) }.getOrDefault(EmergencyReadiness.NOT_SET_UP)
+    }
+
+    fun setShortcut(show: Boolean) {
+        viewModelScope.launch { center.setShortcut(show) }
+    }
+
+    fun rehearse() = center.rehearse()
+
+    fun finishPractice(id: String? = null) = center.finishPractice(id)
+
+    suspend fun cancel(id: String) = center.cancel(id)
+
+    suspend fun expire(id: String, early: Boolean = false) = center.expire(id, early)
+
+    suspend fun manual(p: Protection, signal: Trigger, recipients: Set<String>, point: Point?): String =
+        center.manual(p, signal, recipients, point)
+
+    suspend fun previewText(episode: EmergencyEpisode, p: Protection, contact: com.heartline.phone.emergency.Contact, point: Point?): String =
+        center.text(episode, p, contact, point)
+}

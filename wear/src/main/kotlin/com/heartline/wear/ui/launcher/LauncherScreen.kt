@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -82,6 +83,7 @@ fun LauncherScreen(
     onOptions: (Metric) -> Unit = {},
     onSleep: () -> Unit = {},
     onHistory: () -> Unit = {},
+    onHelp: () -> Unit = {},
     onSettings: () -> Unit = {},
     nowMs: Long = System.currentTimeMillis(),
     celebrate: Boolean = false,
@@ -89,7 +91,7 @@ fun LauncherScreen(
     offline: Boolean = false,
 ) {
     Box(Modifier.fillMaxSize()) {
-        LauncherList(entries, header, sleepSummary, onOpen, onOptions, onSleep, onHistory, onSettings, nowMs, offline)
+        LauncherList(entries, header, sleepSummary, onOpen, onOptions, onSleep, onHistory, onHelp, onSettings, nowMs, offline)
         if (celebrate && effectsEnabled()) {
             val vibrate = com.heartline.wear.ui.components.rememberBuzz(LocalWatchHaptics.current)
             LaunchedEffect(Unit) { vibrate(com.heartline.wear.ui.components.Buzz.CELEBRATE) }
@@ -107,6 +109,7 @@ private fun LauncherList(
     onOptions: (Metric) -> Unit,
     onSleep: () -> Unit,
     onHistory: () -> Unit,
+    onHelp: () -> Unit,
     onSettings: () -> Unit,
     nowMs: Long,
     offline: Boolean,
@@ -153,6 +156,9 @@ private fun LauncherList(
             }
             item {
                 LauncherButton(Icons.Rounded.History, WearColors.onSurfaceVariant, stringResource(R.string.history), onHistory)
+            }
+            item {
+                LauncherButton(Icons.Rounded.Favorite, WearColors.warn, stringResource(R.string.help_label), onHelp)
             }
             item {
                 LauncherButton(Icons.Rounded.Settings, WearColors.onSurfaceVariant, stringResource(R.string.settings), onSettings)

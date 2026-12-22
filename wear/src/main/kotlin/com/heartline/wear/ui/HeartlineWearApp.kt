@@ -234,6 +234,21 @@ private fun AppNavHost(nav: NavHostController, gate: SetupGateViewModel, offline
         composable(Routes.LAUNCHER) {
             when (val state = launcherState) {
                 is LauncherState.Ready -> {
+                    val context = LocalContext.current
+                    val helpPrefs = remember { context.getSharedPreferences(com.heartline.wear.help.WatchHelpStore.PREFS_NAME, 0) }
+                    var guide by remember {
+                        mutableStateOf(
+                            helpPrefs.getBoolean(com.heartline.wear.help.WatchHelpStore.KEY_GUIDE, false) &&
+                                !helpPrefs.getBoolean(com.heartline.wear.help.WatchHelpStore.KEY_LEARNED, false),
+                        )
+                    }
+                    if (guide) {
+                        com.heartline.wear.ui.setup.ContactGuide {
+                            helpPrefs.edit().putBoolean(com.heartline.wear.help.WatchHelpStore.KEY_LEARNED, true).apply()
+                            guide = false
+                        }
+                        return@composable
+                    }
                     // Decided once per visit to the launcher (and at most once a day per reason).
                     val celebrate = androidx.compose.runtime.remember(state.header.birthday, state.header.next) { launcher.celebrate(state.header) }
                     LauncherScreen(
@@ -246,6 +261,7 @@ private fun AppNavHost(nav: NavHostController, gate: SetupGateViewModel, offline
                         onOptions = { nav.navigate(Routes.options(it)) },
                         onSleep = { nav.navigate(Routes.SLEEP) },
                         onHistory = { nav.navigate(Routes.HISTORY) },
+                        onHelp = { context.startActivity(Intent(context, com.heartline.wear.ui.help.HelpActivity::class.java)) },
                         onSettings = { nav.navigate(Routes.SETTINGS) },
                     )
                 }

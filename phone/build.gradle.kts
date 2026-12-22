@@ -13,7 +13,8 @@ android {
     namespace = "com.heartline.phone"
 
     defaultConfig {
-        // The in-app GitHub updater; off in the "play" build type.
+        // The in-app GitHub updater and direct SMS alerts; both off in the "play" build type.
+        buildConfigField("boolean", "DIRECT_SMS", "true")
         buildConfigField("boolean", "UPDATER", "true")
         // Same applicationId as :wear — required by the Wearable Data Layer.
         applicationId = "io.github.selin2005.heartline"
@@ -39,6 +40,7 @@ android {
             initWith(getByName("release"))
             matchingFallbacks += "release"
             buildConfigField("boolean", "UPDATER", "false")
+            buildConfigField("boolean", "DIRECT_SMS", "false")
         }
     }
 }

@@ -464,6 +464,88 @@ class PhoneScreenshotTest(private val theme: String) {
 
     @Test fun onboarding() = shot("onboarding") { OnboardingScreen() }
 
+    @Test fun emergencyHub() = shot("emergency_hub") {
+        androidx.compose.foundation.layout.Column(
+            androidx.compose.ui.Modifier.fillMaxSize().background(HeartlineTheme.colors.background).padding(20.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp),
+        ) {
+            com.heartline.phone.ui.emergency.EmergencyMenu(
+                com.heartline.phone.emergency.Protection(),
+                "Not set up",
+                false,
+                false,
+                {},
+                {},
+                {},
+            )
+        }
+    }
+
+    @Test fun setupOverview() = shot("setup_overview") {
+        com.heartline.phone.ui.onboarding.Story(
+            com.heartline.phone.ui.onboarding.Scene.COMPLETE,
+            "You're all set",
+            "",
+            "Open Heartline",
+            {},
+        ) {
+            com.heartline.phone.ui.onboarding.SetupOverview(true, setupAnswered, true, false) {}
+        }
+    }
+
+    @Test fun setupLarge() = shot("setup_large", 2f) {
+        com.heartline.phone.ui.onboarding.MonitoringSetupFlow(setupAnswered, onFinish = {}, startStep = 3)
+    }
+
+    @Test fun editAnswers() = shot("edit_answers") {
+        com.heartline.phone.ui.onboarding.HealthPage(setupAnswered.health, {}, {}, editing = true) {}
+    }
+
+    @Test fun monitoringRtl() = shot("monitoring_rtl", 1.3f) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl,
+        ) {
+            com.heartline.phone.ui.onboarding.MonitoringSetupFlow(setupAnswered, onFinish = {}, startStep = 3)
+        }
+    }
+
+    @Test fun emergencyCircle() = shot("emergency_circle") {
+        com.heartline.phone.ui.onboarding.Story(
+            com.heartline.phone.ui.onboarding.Scene.CIRCLE,
+            "Stay connected",
+            "Choose trusted people to contact by SMS. Decide which details to include and practice cancelling an alert.",
+            "Set up emergency contacts",
+            {},
+            {},
+        )
+    }
+
+    @Test fun emergencyPractice() = shot("emergency_practice") {
+        island(practice = true, floating = false)
+    }
+
+    @Test fun alertCompact() = shot("alert_compact") { island(practice = true, floating = true) }
+
+    @Test fun alertReview() = shot("alert_review") { island(practice = false, floating = false) }
+
+    @Composable
+    private fun island(practice: Boolean, floating: Boolean) {
+        androidx.compose.foundation.layout.Box(
+            androidx.compose.ui.Modifier.fillMaxSize().background(HeartlineTheme.colors.background).padding(20.dp),
+            contentAlignment = androidx.compose.ui.Alignment.TopCenter,
+        ) {
+            com.heartline.phone.ui.emergency.Countdown(
+                "High heart rate",
+                android.os.SystemClock.elapsedRealtime() + 60_000L,
+                practice,
+                {},
+                {},
+                floating,
+                43L,
+            )
+        }
+    }
+
     private val betaRelease = Release(
         version = AppVersion.parse("1.2.0-beta.1")!!,
         tag = "v1.2.0-beta.1",

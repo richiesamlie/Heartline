@@ -154,7 +154,7 @@ class DiagnosticsTest {
         }
         assertTrue(entries.getValue("phone.log").startsWith("phone head"))
         assertTrue(entries.getValue("watch.log").startsWith("watch head"))
-        val folders = entries.keys.filter { it.startsWith("sessions/") }.map { it.split('/')[1] }.distinct()
+        val folders = entries.keys.filter { it.startsWith("sessions/") && it.endsWith("/header.json") }.map { it.split('/')[1] }.distinct()
         // ECG, BP session A once, and B from the phone.
         assertEquals(3, folders.size)
         assertEquals(1, folders.count { it.endsWith("-aaaaaaaa") })
@@ -164,6 +164,36 @@ class DiagnosticsTest {
         assertEquals(3, csv.size)
         assertTrue(csv[2].endsWith(",1210,"))
         assertTrue(entries.getValue("sessions/${folders.first()}/header.json").contains("\"startedAtMs\""))
+    }
+
+    @Test
+    fun truncatedGzipPreservesOtherSegmentsAndOutputFailuresStillPropagate() {
+        fun segment(name: String): File {
+            val file = File(context.cacheDir, name)
+            java.util.zip.GZIPOutputStream(file.outputStream()).use { it.write(name.toByteArray()) }
+            return file
+        }
+        val truncated = segment("partial")
+        truncated.writeBytes(truncated.readBytes().dropLast(5).toByteArray())
+        val brokenHeader = File(context.cacheDir, "broken").apply { writeBytes(byteArrayOf(31)) }
+        val log = PhoneLogExporter.LogParts("head\n", listOf(segment("before"), truncated, segment("after")), brokenHeader)
+        val out = log.text()
+        assertTrue(out.contains("before"))
+        assertTrue(out.contains("after"))
+        assertTrue(out.contains("incomplete or unreadable"))
+        assertEquals(2, log.missing)
+        val failure = runCatching {
+            log.writeTo(
+                object : java.io.OutputStream() {
+                    var bytes = 0
+
+                    override fun write(b: Int) {
+                        if (++bytes > 5) throw java.io.IOException("No storage")
+                    }
+                },
+            )
+        }.exceptionOrNull()
+        assertEquals("No storage", failure?.message)
     }
 
     @Test
@@ -295,7 +325,8 @@ class DiagnosticsTest {
             assertFalse(phoneLog.contains("Sara"))
             assertFalse(phoneLog.contains("Karimi"))
             assertTrue(phoneLog.contains("<name>"))
-            assertTrue(entries.keys.none { it.startsWith("sessions/unreadable-") })
+            assertTrue(entries.getValue("sessions/unreadable-1.txt").contains("unreadable"))
+            assertFalse(entries.values.any { it.contains("Sara") || it.contains("Karimi") })
         } finally {
             HLog.setRedactor(Redactor.NONE)
             root.deleteRecursively()
@@ -365,7 +396,7 @@ class DiagnosticsTest {
             java.util.zip.ZipInputStream(zipBytes.toByteArray().inputStream()).use { zip ->
                 generateSequence { zip.nextEntry }.forEach { entries[it.name] = zip.readBytes().decodeToString() }
             }
-            assertTrue(entries.getValue("watch.log").contains("could not be read"))
+            assertTrue(entries.getValue("watch.log").contains("incomplete or unreadable"))
             assertTrue(entries.keys.any { it.startsWith("sessions/") && it.endsWith("header.json") })
         } finally {
             root.deleteRecursively()
@@ -526,32 +557,44 @@ class DiagnosticsTest {
     }
 
     @Test
-    fun settingsRepositoryDistinctKeysSuppressUnrelatedLimitReemissions() = runTest {
+    fun settingsRepositoryDistinctKeysSuppressUnrelatedLimitReemissions() = runBlocking {
         val dir = java.nio.file.Files.createTempDirectory("settings-distinct-test").toFile()
         val dsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val collectScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
             val store = PreferenceDataStoreFactory.create(scope = dsScope) { File(dir, "settings.preferences_pb") }
             val repo = SettingsRepository(store)
-            var monitorEmissions = 0
-            var sharingEmissions = 0
+            val monitorEmissions = java.util.concurrent.atomic.AtomicInteger(0)
+            val sharingEmissions = java.util.concurrent.atomic.AtomicInteger(0)
+            val monitorReady = CompletableDeferred<Unit>()
+            val sharingReady = CompletableDeferred<Unit>()
             val monitorJob = collectScope.launch {
-                repo.monitor.collect { monitorEmissions++ }
+                repo.monitor.collect {
+                    monitorEmissions.incrementAndGet()
+                    monitorReady.complete(Unit)
+                }
             }
             val sharingJob = collectScope.launch {
-                repo.sharing.collect { sharingEmissions++ }
+                repo.sharing.collect {
+                    sharingEmissions.incrementAndGet()
+                    sharingReady.complete(Unit)
+                }
             }
-            repo.monitor.first()
-            repo.sharing.first()
-            val baseMonitor = monitorEmissions
-            val baseSharing = sharingEmissions
+            withTimeout(5_000) {
+                monitorReady.await()
+                sharingReady.await()
+            }
+            val baseMonitor = monitorEmissions.get()
+            val baseSharing = sharingEmissions.get()
+            assertTrue(baseMonitor >= 1)
+            assertTrue(baseSharing >= 1)
 
             val limits = com.heartline.shared.hr.HeartLimits(60, 52, high = 100, low = 45, sleepLow = 38, exerciseMax = 180)
             repo.saveHeartLimits(limits)
             repo.saveHeartLimits(limits)
             assertEquals(limits, repo.heartLimits.first())
-            assertEquals(baseMonitor, monitorEmissions)
-            assertEquals(baseSharing, sharingEmissions)
+            assertEquals(baseMonitor, monitorEmissions.get())
+            assertEquals(baseSharing, sharingEmissions.get())
 
             monitorJob.cancel()
             sharingJob.cancel()

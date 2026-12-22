@@ -74,7 +74,7 @@ class QuickMeasureViewModel(
     private val mutable = MutableStateFlow<QuickState>(QuickState.Idle)
     val state: StateFlow<QuickState> = mutable.asStateFlow()
     private var job: Job? = null
-    private var activeRelease: (() -> Unit)? = null
+    @Volatile private var activeRelease: (() -> Unit)? = null
     private var activeSessionId: String? = null
 
     val metric get() = source.metric
@@ -123,39 +123,40 @@ class QuickMeasureViewModel(
         val raw = RawCapture.begin(source.kind.name.lowercase(), mapOf("metric" to source.metric.name))
         coordinator?.recording(true, sessionId)
         val released = AtomicBoolean(false)
-        val release: () -> Unit = {
+        lateinit var release: () -> Unit
+        release = {
             if (released.compareAndSet(false, true)) coordinator?.recording(false, sessionId)
+            if (activeRelease === release) activeRelease = null
         }
         activeRelease = release
         job = try {
             viewModelScope.launch {
                 try {
-                    collect(profile, startedAt)
+                    collect(profile, startedAt, release)
                 } finally {
                     release()
-                    if (activeRelease === release) activeRelease = null
                     // Every value of every sensor in this measurement, whatever the outcome.
                     RawCapture.end(raw, notes = mapOf("result" to mutable.value.forLog().toString().take(4000)))
                 }
             }
         } catch (t: Throwable) {
             release()
-            if (activeRelease === release) activeRelease = null
             RawCapture.end(raw, notes = mapOf("result" to mutable.value.forLog().toString().take(4000)))
             throw t
         }
     }
 
-    private suspend fun collect(profile: UserProfile?, startedAt: Long) {
+    private suspend fun collect(profile: UserProfile?, startedAt: Long, onTerminal: () -> Unit) {
         // SpO2: the sensor gives up near 30 s after an early movement (weak signal, out of time); one
         // more go usually works, as the watch's own app does, so it starts again once by itself.
         var tries = 0
         while (true) {
             tries++
-            val failed = measureOnce(profile, startedAt) ?: return
+            val failed = measureOnce(profile, startedAt, onTerminal) ?: return
             val again = source.metric == Metric.SPO2 && tries < SPO2_TRIES && failed.problem == null &&
                 failed.hint in RETRY_HINTS
             if (!again) {
+                onTerminal()
                 mutable.value = QuickState.Failed(failed.problem, failed.hint)
                 return
             }
@@ -167,7 +168,7 @@ class QuickMeasureViewModel(
     }
 
     /** One run of the sensor; the failure it ended with, or null when it gave a result. */
-    private suspend fun measureOnce(profile: UserProfile?, startedAt: Long): QuickEvent.Failed? {
+    private suspend fun measureOnce(profile: UserProfile?, startedAt: Long, onTerminal: () -> Unit): QuickEvent.Failed? {
         var failure: QuickEvent.Failed? = null
         var gotResult = false
         run {
@@ -207,6 +208,7 @@ class QuickMeasureViewModel(
                             val meta = RecordMeta(UUID.randomUUID().toString(), source.kind, startedAt, now() - startedAt, 0, 0, event.summary)
                             store.add(meta, null)
                             sync.schedule()
+                            onTerminal()
                             mutable.value = QuickState.Done(event.summary, previous, profile, meta.id)
                         }
                     }

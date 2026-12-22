@@ -81,6 +81,15 @@ class PhoneApplication : Application() {
             get<com.heartline.phone.data.ErasureQueue>().retry()
             get<com.heartline.phone.notify.AlertDispatcher>().resumePending()
         }
+        scope.launch {
+            try {
+                get<com.heartline.phone.emergency.EmergencyCenter>().recover()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                HLog.w("Heartline/Emergency", "Recovery failed: ${failure.javaClass.simpleName}")
+            }
+        }
     }
 
     @Suppress("DEPRECATION")

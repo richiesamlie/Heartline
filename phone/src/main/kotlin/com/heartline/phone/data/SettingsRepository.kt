@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.heartline.logging.HLog
@@ -49,6 +50,10 @@ class SettingsRepository internal constructor(
         val HIGH = intPreferencesKey("high_bpm")
         val LOW = intPreferencesKey("low_bpm")
         val ONBOARDED = booleanPreferencesKey("onboarded")
+        val INTRO = intPreferencesKey("introduction_step")
+        val EMERGENCY_HOME = booleanPreferencesKey("emergency_home")
+        val PENDING_BASE = stringPreferencesKey("monitor_before_edits")
+        val CONFIRMED_MONITOR = longPreferencesKey("confirmed_monitor")
         val DEMO_SEEDED = booleanPreferencesKey("demo_seeded")
         val DEMO_PURGED = booleanPreferencesKey("demo_purged")
         val MONITOR_JSON = stringPreferencesKey("monitor_json")
@@ -141,6 +146,20 @@ class SettingsRepository internal constructor(
         }
     }
 
+    val emergencyShortcut: Flow<Boolean> = store.data.map { it[Keys.EMERGENCY_HOME] ?: false }.distinctUntilChanged()
+
+    suspend fun showEmergencyShortcut(show: Boolean) {
+        store.edit { it[Keys.EMERGENCY_HOME] = show }
+    }
+
+    val introduction: Flow<Int> = store.data.map { it[Keys.INTRO] ?: 0 }.distinctUntilChanged()
+
+    suspend fun step(index: Int) {
+        store.edit { it[Keys.INTRO] = index }
+    }
+
+    val confirmedRevision: Flow<Long?> = store.data.map { it[Keys.CONFIRMED_MONITOR] }.distinctUntilChanged()
+
     val onboarded: Flow<Boolean> = store.data.map { it[Keys.ONBOARDED] ?: false }.distinctUntilChanged()
 
     suspend fun setOnboarded() {
@@ -231,25 +250,61 @@ class SettingsRepository internal constructor(
         store.edit { if (it[Keys.HEART_LIMITS] != encoded) it[Keys.HEART_LIMITS] = encoded }
     }
 
-    /** A change made on this phone: stamped now, so it wins over older copies on the watch. */
-    suspend fun update(transform: (MonitorSettings) -> MonitorSettings): MonitorSettings {
-        lateinit var next: MonitorSettings
-        store.edit { p ->
-            next = transform(decodeMonitor(p)).copy(updatedAtMs = now())
-            p[Keys.MONITOR_JSON] = Protocol.json.encodeToString(next)
-        }
-        return next
-    }
-
-    /** A copy from the watch: kept only if it is newer. @return true when it replaced ours. */
-    suspend fun applyRemote(incoming: MonitorSettings): Boolean {
-        var applied = false
-        store.edit { p ->
-            if (incoming.isNewerThan(decodeMonitor(p))) {
-                p[Keys.MONITOR_JSON] = Protocol.json.encodeToString(incoming)
-                applied = true
+    /** A change made on this phone: stamped monotonically so it wins over older copies on the watch. */
+    suspend fun update(completeSetup: Boolean = false, transform: (MonitorSettings) -> MonitorSettings): MonitorSettings {
+        val saved = store.edit { prefs ->
+            val old = decodeMonitor(prefs)
+            if (prefs[Keys.PENDING_BASE] == null) prefs[Keys.PENDING_BASE] = Protocol.json.encodeToString(old)
+            val next = transform(old).copy(updatedAtMs = maxOf(now(), old.updatedAtMs + 1))
+            prefs[Keys.MONITOR_JSON] = Protocol.json.encodeToString(next)
+            prefs.remove(Keys.CONFIRMED_MONITOR)
+            if (completeSetup) {
+                prefs[Keys.MONITORING_SETUP] = MonitorSettings.SETUP_VERSION
+                if (prefs[Keys.INTRO] == 3) prefs[Keys.INTRO] = 4
             }
         }
-        return applied
+        return decodeMonitor(saved)
     }
+
+    /** A matching echo confirms the stored revision, never the running state of a sensor. */
+    suspend fun applyRemote(incoming: MonitorSettings, echo: Boolean = false): Boolean {
+        var changed = false
+        store.edit { prefs ->
+            val old = decodeMonitor(prefs)
+            val collision = old.updatedAtMs > 0 && incoming.updatedAtMs == old.updatedAtMs && incoming != old
+            if (incoming.isNewerThan(old) || collision) {
+                val base = prefs[Keys.PENDING_BASE]?.let {
+                    runCatching { Protocol.json.decodeFromString<MonitorSettings>(it) }.getOrNull()
+                }
+                val merged = when {
+                    base != null -> mergeWatch(base, old, incoming)
+                    collision -> old
+                    else -> incoming
+                }
+                val next = if (merged == incoming) incoming else merged.copy(updatedAtMs = incoming.updatedAtMs + 1)
+                prefs[Keys.MONITOR_JSON] = Protocol.json.encodeToString(next)
+                if (next != incoming) prefs[Keys.PENDING_BASE] = Protocol.json.encodeToString(incoming)
+                changed = true
+            }
+            if ((changed || echo) && incoming == decodeMonitor(prefs)) {
+                prefs[Keys.CONFIRMED_MONITOR] = incoming.updatedAtMs
+                prefs.remove(Keys.PENDING_BASE)
+            }
+        }
+        return changed
+    }
+
+    /** The watch can edit these switches. Keep phone-only edits (including sleep goal) made while disconnected. */
+    private fun mergeWatch(base: MonitorSettings, local: MonitorSettings, watch: MonitorSettings): MonitorSettings =
+        local.copy(
+            updatedAtMs = watch.updatedAtMs,
+            heartAlerts = if (watch.heartAlerts != base.heartAlerts) watch.heartAlerts else local.heartAlerts,
+            spo2Monitoring = if (watch.spo2Monitoring != base.spo2Monitoring) watch.spo2Monitoring else local.spo2Monitoring,
+            skinTempMonitoring = if (watch.skinTempMonitoring != base.skinTempMonitoring) watch.skinTempMonitoring else local.skinTempMonitoring,
+            stressMonitoring = if (watch.stressMonitoring != base.stressMonitoring) watch.stressMonitoring else local.stressMonitoring,
+            backgroundHeartRate = if (watch.backgroundHeartRate != base.backgroundHeartRate) watch.backgroundHeartRate else local.backgroundHeartRate,
+            haptics = if (watch.haptics != base.haptics) watch.haptics else local.haptics,
+            liveWave = if (watch.liveWave != base.liveWave) watch.liveWave else local.liveWave,
+            alertSensitivity = if (watch.alertSensitivity != base.alertSensitivity) watch.alertSensitivity else local.alertSensitivity,
+        ).withMonitoring(if (watch.heartMonitoring != base.heartMonitoring) watch.heartMonitoring else local.heartMonitoring)
 }

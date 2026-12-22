@@ -77,31 +77,35 @@ class EcgMeasureViewModel(
     val state: StateFlow<EcgMeasureState> = mutable.asStateFlow()
     val settings: StateFlow<MonitorSettings> = settingsStore.settingsFlow()
     private var job: Job? = null
-    private var activeRelease: (() -> Unit)? = null
+    @Volatile private var activeRelease: (() -> Unit)? = null
 
     fun start() {
         if (job?.isActive == true) return
         coordinator?.recording(true)
         val released = AtomicBoolean(false)
-        val release: () -> Unit = {
+        lateinit var release: () -> Unit
+        release = {
             if (released.compareAndSet(false, true)) coordinator?.recording(false)
+            if (activeRelease === release) activeRelease = null
         }
         activeRelease = release
         job = try {
             viewModelScope.launch {
                 try {
                     runner.run(
-                        onState = { mutable.value = it.toUi() },
+                        onState = {
+                            val ui = it.toUi()
+                            if (ui !is EcgMeasureState.Measuring && ui !is EcgMeasureState.Analyzing) release()
+                            mutable.value = ui
+                        },
                         resultNote = { mutable.value.toString() },
                     )
                 } finally {
                     release()
-                    if (activeRelease === release) activeRelease = null
                 }
             }
         } catch (t: Throwable) {
             release()
-            if (activeRelease === release) activeRelease = null
             throw t
         }
     }

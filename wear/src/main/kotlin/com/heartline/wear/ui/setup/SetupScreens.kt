@@ -9,6 +9,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,8 +22,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import com.heartline.bubbles.icons.DeveloperMode
 import androidx.compose.material.icons.rounded.Lock
@@ -33,16 +36,21 @@ import com.heartline.bubbles.icons.PhonelinkErase
 import com.heartline.bubbles.icons.SystemUpdate
 import com.heartline.bubbles.icons.Watch
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -61,8 +69,9 @@ import com.heartline.shared.sync.LinkStage
 import com.heartline.wear.R
 import com.heartline.wear.ui.components.ActionScreen
 import com.heartline.wear.ui.theme.WearColors
+import kotlinx.coroutines.delay
 
-/** Pulsing rings around an icon while something is being checked. */
+/** Pulsing rings around the Heartline icon while something is being checked. */
 @Composable
 fun CheckingScreen(icon: ImageVector, title: String, body: String, animate: Boolean = true) {
     val transition = rememberInfiniteTransition(label = "pulse")
@@ -74,11 +83,11 @@ fun CheckingScreen(icon: ImageVector, title: String, body: String, animate: Bool
     val primary = WearColors.primary
     ScreenScaffold {
         Column(
-            Modifier.fillMaxSize().padding(horizontal = 24.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(76.dp)) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(58.dp)) {
                 Canvas(Modifier.fillMaxSize()) {
                     val r = size.minDimension / 2
                     for (k in 0..1) {
@@ -87,7 +96,7 @@ fun CheckingScreen(icon: ImageVector, title: String, body: String, animate: Bool
                     }
                     drawCircle(primary.copy(alpha = 0.18f), radius = r * 0.42f, center = Offset(size.width / 2, size.height / 2))
                 }
-                Icon(icon, contentDescription = null, tint = primary, modifier = Modifier.size(26.dp))
+                Image(painterResource(R.drawable.ic_launcher_foreground), contentDescription = null, modifier = Modifier.size(58.dp))
             }
             Spacer(Modifier.height(8.dp))
             Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
@@ -110,7 +119,13 @@ private fun InfoScreen(
 ) {
     val openLabel = stringResource(R.string.action_open_on_phone)
     ActionScreen(action, onAction, wideAction = action.length > 9, compactLabel = if (action == openLabel) stringResource(R.string.action_open_short) else null) {
-        Box(Modifier.size(38.dp).clip(CircleShape).background(tint.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(Brush.radialGradient(listOf(tint.copy(alpha = 0.26f), tint.copy(alpha = 0.06f)))),
+            contentAlignment = Alignment.Center,
+        ) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
         }
         Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
@@ -289,3 +304,28 @@ private fun StepCard(number: Int, text: String) {
 @Composable
 fun CheckingSensorsScreen(animate: Boolean = true) =
     CheckingScreen(Icons.Rounded.Watch, stringResource(R.string.setup_checking_sensors_title), stringResource(R.string.setup_checking_sensors_body), animate)
+
+/** Completely local rehearsal. It cannot reach the SMS command path. */
+@Composable
+fun ContactGuide(done: () -> Unit) {
+    var seconds by remember { mutableIntStateOf(60) }
+    LaunchedEffect(Unit) {
+        while (seconds > 0) {
+            delay(1_000L)
+            seconds--
+        }
+        done()
+    }
+    ActionScreen(stringResource(R.string.help_action_okay), done, wideAction = true) {
+        Text(
+            stringResource(R.string.help_practice_countdown, seconds),
+            style = MaterialTheme.typography.titleMedium,
+            color = WearColors.warn,
+        )
+        Text(
+            stringResource(R.string.help_practice_guide_body),
+            style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Center,
+        )
+    }
+}

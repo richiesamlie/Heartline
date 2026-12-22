@@ -188,7 +188,9 @@ internal fun HistoryScreen(
                 onSelectSleep = { onFilter(filter.copy(metric = null, sleepOnly = true, alertsOnly = false).compatible()) },
             )
         }
-        if (page == null) {
+        if (filter.category == EventCategory.EMERGENCY) {
+            item { com.heartline.phone.ui.emergency.EmergencyHistory(period.from, period.until) }
+        } else if (page == null) {
             item { LoadStatus(failed, onRetry) }
         } else {
             if (filter.alertsOnly && page.rows.values.any { day -> day.any { it.alert?.read == false } }) {

@@ -36,9 +36,11 @@ import com.heartline.bubbles.icons.NotificationsActive
 import com.heartline.bubbles.icons.Palette
 import com.heartline.bubbles.icons.PictureAsPdf
 import com.heartline.bubbles.icons.Security
+import com.heartline.bubbles.icons.Shield
 import com.heartline.bubbles.icons.SystemUpdate
 import com.heartline.bubbles.icons.Watch
 import com.heartline.phone.R
+import com.heartline.phone.emergency.EmergencyIntents
 import com.heartline.phone.notify.PhoneNotifier
 import com.heartline.phone.ui.components.CardRow
 import com.heartline.phone.ui.components.IconBadge
@@ -61,7 +63,13 @@ enum class SettingsPage(val title: Int) {
 }
 
 @Composable
-internal fun SettingsMenu(connected: Boolean?, version: String, onProfile: () -> Unit, onPage: (SettingsPage) -> Unit) {
+internal fun SettingsMenu(
+    connected: Boolean?,
+    version: String,
+    onProfile: () -> Unit,
+    emergencyStatus: String,
+    onPage: (SettingsPage) -> Unit,
+) {
     val colors = HeartlineTheme.colors
 
     @Composable
@@ -101,6 +109,16 @@ internal fun SettingsMenu(connected: Boolean?, version: String, onProfile: () ->
     }
     RoundedCard(Modifier.gutter(), contentPadding = 0.dp) {
         Destination(SettingsPage.MONITORING, Icons.Rounded.MonitorHeart, stringResource(R.string.pref_monitoring_text))
+        val ctx = LocalContext.current
+        CardRow(
+            stringResource(R.string.emergency_title),
+            subtitle = emergencyStatus,
+            leading = { IconBadge(Icons.Rounded.Shield, colors.heartRate) },
+            trailing = { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = colors.onSurfaceVariant) },
+            onClick = { ctx.startActivity(EmergencyIntents.openHelp(ctx)) },
+            showDivider = true,
+            subtitleMaxLines = Int.MAX_VALUE,
+        )
         Destination(SettingsPage.NOTIFICATIONS, Icons.Rounded.NotificationsActive, stringResource(R.string.pref_notices_text))
         Destination(SettingsPage.PERSONAL, Icons.Rounded.Palette, stringResource(R.string.pref_personal_text))
         Destination(SettingsPage.SHORTCUTS, Icons.Rounded.Dashboard, divider = false)

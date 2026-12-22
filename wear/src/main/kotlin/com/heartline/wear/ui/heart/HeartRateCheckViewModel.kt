@@ -52,7 +52,7 @@ class HeartRateCheckViewModel(
     private val mutable = MutableStateFlow<HeartRateCheckState>(HeartRateCheckState.Idle)
     val state: StateFlow<HeartRateCheckState> = mutable.asStateFlow()
     private var job: Job? = null
-    private var activeRelease: (() -> Unit)? = null
+    @Volatile private var activeRelease: (() -> Unit)? = null
 
     fun start(remoteSessionId: String? = null) {
         if (job?.isActive == true) return
@@ -62,8 +62,10 @@ class HeartRateCheckViewModel(
         val raw = RawCapture.begin("heart_rate_check")
         coordinator?.recording(true, remoteSessionId)
         val released = AtomicBoolean(false)
-        val release: () -> Unit = {
+        lateinit var release: () -> Unit
+        release = {
             if (released.compareAndSet(false, true)) coordinator?.recording(false, remoteSessionId)
+            if (activeRelease === release) activeRelease = null
         }
         activeRelease = release
         job = try {
@@ -101,6 +103,7 @@ class HeartRateCheckViewModel(
                     HLog.i(TAG, "heart rate check: $good of $total readings counted, progress ${(check.progress * 100).toInt()}%")
                     val result = check.result()
                     if (result == null || !check.done) {
+                        release()
                         mutable.value = HeartRateCheckState.TooFewReadings
                         return@launch
                     }
@@ -108,16 +111,15 @@ class HeartRateCheckViewModel(
                     val meta = RecordMeta(UUID.randomUUID().toString(), RecordKind.HEART_RATE, startedAt, now() - startedAt, 0, 0, summary)
                     store.add(meta, null)
                     sync.schedule()
+                    release()
                     mutable.value = HeartRateCheckState.Done(meta.id, summary)
                 } finally {
                     release()
-                    if (activeRelease === release) activeRelease = null
                     RawCapture.end(raw, notes = mapOf("result" to mutable.value.toString()))
                 }
             }
         } catch (t: Throwable) {
             release()
-            if (activeRelease === release) activeRelease = null
             RawCapture.end(raw, notes = mapOf("result" to mutable.value.toString()))
             throw t
         }
