@@ -110,7 +110,7 @@ private fun MetricVisual(model: WidgetModel, metric: Metric, widthDp: Float, hei
             context.getString(R.string.widget_hr_recent),
         )
         metric == Metric.ECG && s.ecgRecent.isNotEmpty() -> Box(modifier, contentAlignment = Alignment.CenterStart) { ResultDots(s.ecgRecent, colors) }
-        metric == Metric.BLOOD_PRESSURE && s.bp != null -> {
+        metric == Metric.BLOOD_PRESSURE && s.bp != null && s.bp.showCategory -> {
             val barH = heightDp.coerceAtMost(18f)
             val barScale = chartScale(context.density, widthDp, barH)
             Chart(
@@ -391,7 +391,7 @@ class BpWidget : HeartlineWidget() {
                 Spacer(GlanceModifier.defaultWeight())
                 if (bp != null) {
                     ValueText("${bp.systolic}/${bp.diastolic}", context.getString(R.string.unit_mmhg), colors, size = 26.sp)
-                    StatusLine(context.getString(bp.category.label), bp.category.severity(), colors)
+                    StatusLine(context.getString(bp.statusLabel), bp.statusSeverity, colors)
                     Spacer(GlanceModifier.height(4.dp))
                     MetricVisual(model, Metric.BLOOD_PRESSURE, (LocalSize.current.width.value - 28f).coerceAtLeast(60f), 14f)
                 } else {

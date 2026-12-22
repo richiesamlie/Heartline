@@ -3,31 +3,25 @@
 
 package com.heartline.phone
 
-import android.Manifest
-import android.os.Build
 import android.content.Intent
 import android.os.Bundle
 import android.service.quicksettings.TileService
-import com.heartline.phone.nav.PhoneNav
-import com.heartline.phone.nav.PhoneRoutes
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import com.heartline.datalayer.DeepLinks
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.heartline.phone.ui.onboarding.OnboardingViewModel
-import com.heartline.phone.ui.onboarding.OnboardingFlow
-import com.heartline.phone.ui.legal.TermsGate
-import com.heartline.shared.AppInfo
-import org.koin.androidx.compose.koinViewModel
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.heartline.datalayer.DeepLinks
+import com.heartline.phone.nav.PhoneNav
+import com.heartline.phone.nav.PhoneRoutes
 import com.heartline.phone.ui.HeartlineApp
-import com.heartline.phone.ui.theme.HeartlineTheme
+import com.heartline.phone.ui.legal.TermsGate
+import com.heartline.phone.ui.onboarding.OnboardingFlow
+import com.heartline.phone.ui.onboarding.OnboardingViewModel
+import com.heartline.phone.ui.theme.AppTheme
+import com.heartline.shared.AppInfo
+import org.koin.androidx.compose.koinViewModel
 
 class MainActivity : ComponentActivity() {
     /** heartline://phone/<route> from the watch or a notification; consumed once navigated. */
@@ -72,7 +66,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
         if (savedInstanceState == null) {
             applyIntent(intent)
         } else {
@@ -81,9 +74,7 @@ class MainActivity : ComponentActivity() {
             openAlerts = savedInstanceState.getBoolean(KEY_OPEN_ALERTS, false)
         }
         setContent {
-            HeartlineTheme {
-                // Heart alerts are mirrored as phone notifications (Android 13+ needs consent).
-                val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+            AppTheme {
                 val onboarding: OnboardingViewModel = koinViewModel()
                 val onboarded by onboarding.onboarded.collectAsStateWithLifecycle()
                 val acceptedTerms by onboarding.acceptedTerms.collectAsStateWithLifecycle()
@@ -98,9 +89,6 @@ class MainActivity : ComponentActivity() {
                     monitoringSetup != null && monitoringSetup!! < com.heartline.shared.hr.MonitorSettings.SETUP_VERSION ->
                         com.heartline.phone.ui.onboarding.MonitoringSetupRoute(onDone = {})
                     else -> {
-                        LaunchedEffect(Unit) {
-                            if (Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        }
                         HeartlineApp(
                             openAlerts = openAlerts,
                             onAlertsHandled = { openAlerts = false },

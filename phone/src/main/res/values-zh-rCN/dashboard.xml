@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Copyright (C) 2026 Selin and Heartline contributors -->
+<resources>
+    <string name="tab_reports">报告</string>
+    <string name="inbox_mark_read">全部标为已读</string>
+    <string name="inbox_unread">未读</string>
+    <string name="inbox_everything">全部</string>
+    <string name="inbox_no_unread">已全部看完</string>
+    <string name="inbox_preferences">通知设置</string>
+    <string name="inbox_breathe">在手表开始呼吸练习</string>
+    <string name="inbox_ecg">在手表记录心电图</string>
+    <string name="inbox_review">查看%1$s</string>
+    <string name="inbox_trends">趋势</string>
+    <string name="inbox_health">健康提醒</string>
+    <string name="inbox_watch_posted">已在手表推送</string>
+    <string name="inbox_phone_posted">已在手机推送</string>
+    <string name="inbox_stored">已保存在 Heartline</string>
+    <string name="inbox_watch_origin">来自手表</string>
+    <string name="inbox_phone_origin">来自手机</string>
+    <string name="inbox_other">提醒与设备更新</string>
+    <string name="inbox_see_heart">查看心率</string>
+    <string name="dash_health">最新读数</string>
+    <string name="dash_missing">此项目已不可用。</string>
+    <string name="dash_loading">加载中…</string>
+    <string name="dash_measure_now">测量</string>
+    <string name="dash_pending">正在等待读数同步，请将手表保持在附近。</string>
+    <string name="dash_last_sync">上次同步 %1$s</string>
+    <string name="dash_measure_lost">测量期间手表未响应。请在重试前检查手表。</string>
+    <string name="dash_preview_bp">估算值 · ±%1$d mmHg</string>
+    <string name="dash_estimate">估算血压</string>
+    <string name="dash_synced_bp">已在本机优化 · 手表估算 %1$d/%2$d mmHg</string>
+    <string name="dash_view_record">血压详情</string>
+    <string name="dash_history">全部 %1$s 记录</string>
+    <string name="dash_chart_earlier">更早的读数</string>
+    <string name="dash_chart_later">更晚的读数</string>
+    <string name="dash_chart_all">清除选择</string>
+    <string name="dash_alerts_prompt">在此手机接收通知</string>
+    <string name="dash_alerts_reason">健康提醒会优先发送到手表。允许此处通知后，可接收手表无法显示的提醒、日常打卡与更新消息。</string>
+    <string name="dash_allow">允许通知</string>
+    <string name="dash_later">暂不</string>
+    <string name="dash_resume">请先完成当前测量。</string>
+    <string name="dash_unavailable">无法打开此操作，请重试。</string>
+    <string name="dash_not_today">上次记录</string>
+    <string name="dash_manual">上次手动测量</string>
+    <string name="dash_confirm_exit">离开校准？</string>
+    <string name="dash_exit_text">尚未保存的轮次将会丢失。</string>
+    <string name="dash_exit">离开</string>
+</resources>

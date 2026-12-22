@@ -67,7 +67,7 @@
     <string name="last_value">Last: %1$s</string>
 
     <string name="channel_monitor">Heart monitoring</string>
-    <string name="channel_alerts">Heart alerts</string>
+    <string name="channel_alerts">Health alerts</string>
     <string name="monitor_notification_title">Checking your heart rhythm</string>
     <string name="monitor_notification_text">A one-minute rhythm check. This disappears by itself.</string>
     <string name="alert_irn_title">Irregular rhythm</string>
@@ -490,4 +490,6 @@
     <string name="update_notif_confirm_text">Tap to confirm installing the new version.</string>
     <string name="body_contraindicated_title">Not available with a heart device</string>
     <string name="body_contraindicated_body">Body composition sends a small electrical current through your body and should not be used with a pacemaker or implanted device.</string>
+    <string name="watch_oxygen_recheck">Rest and repeat while still. If it stays low, seek medical advice. For severe symptoms, seek emergency help now.</string>
+    <string name="body_verify_inputs">Check height and weight before comparing this estimate.</string>
 </resources>

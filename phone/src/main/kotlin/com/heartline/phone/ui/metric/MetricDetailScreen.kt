@@ -1451,21 +1451,55 @@ private fun SleepHrvTrendChart(trend: List<Pair<String, Int?>>, usualRmssd: Int?
 
 /** Shared detail layout for SpO2, skin temperature, body composition and stress. */
 @Composable
-fun MetricDetailScreen(state: MetricDetailUi, onBack: (() -> Unit)? = null, onMeasureOnWatch: (() -> Unit)? = null) {
+fun MetricDetailScreen(
+    state: MetricDetailUi,
+    onBack: (() -> Unit)? = null,
+    onHistory: (() -> Unit)? = null,
+    onReports: (() -> Unit)? = null,
+    onMeasureOnWatch: (() -> Unit)? = null,
+    onShare: ((com.heartline.phone.ui.share.ShareRequest) -> Unit)? = null,
+) {
     val colors = HeartlineTheme.colors
     val color = colors.metric(state.metric)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val current = state.latest ?: state.newest
     ReachabilityScaffold(
         title = stringResource(state.metric.label),
         // A watch row's time is a range ("1:19–6:07 AM"): its last reading is the latest.
-        subtitle = state.newest?.let { stringResource(R.string.bp_last_measured, "${it.date} ${it.time.substringAfterLast('–')}") },
+        subtitle = (state.latest ?: state.newest)?.let { stringResource(R.string.bp_last_measured, "${it.date} ${it.time.substringAfterLast('–')}") },
+        actions = {
+            if (current != null && onShare != null) {
+                com.heartline.phone.ui.components.ShareAction {
+                    val summary = buildList {
+                        add("${current.date} · ${current.time}")
+                        add(listOfNotNull(current.value, current.unit).joinToString(" "))
+                        add(context.getString(if (current.fromWatch) R.string.timeline_auto else R.string.timeline_manual))
+                        if (current.lowConfidence) add(context.getString(R.string.trend_limited))
+                        current.details.forEach { (key, value) -> add("${context.getString(key)} · $value") }
+                        add(context.getString(R.string.not_a_diagnosis))
+                    }
+                    onShare(
+                        com.heartline.phone.ui.history.summaryRequest(
+                            context,
+                            state.metric.name,
+                            context.getString(state.metric.label),
+                            summary.joinToString("\n"),
+                        ).let { request ->
+                            if (current.fromWatch) {
+                                request.copy(readingText = null)
+                            } else {
+                                request.copy(assessment = if (current.lowConfidence) context.getString(R.string.trend_limited) else null)
+                            }
+                        },
+                    )
+                }
+            }
+        },
         onBack = onBack,
     ) {
         onMeasureOnWatch?.let { measure ->
             item { TonalPillButton(stringResource(R.string.action_measure_now), onClick = measure, modifier = Modifier.gutter(), color = color) }
         }
-        state.spo2Today?.let { t -> item { Spo2TodayCard(t) } }
-        state.background?.let { bg -> item { BackgroundCard(state.metric, bg) } }
-        state.stress?.let { st -> item { StressCard(st) } }
         val latest = state.latest
         if (state.readings.isEmpty() && state.background == null && state.stress == null) {
             item { EmptyCard(stringResource(R.string.ecg_empty_title), stringResource(R.string.metric_empty_body)) }
@@ -1476,29 +1510,46 @@ fun MetricDetailScreen(state: MetricDetailUi, onBack: (() -> Unit)? = null, onMe
                     CardTitle(stringResource(state.metric.valueLabel))
                     Spacer(Modifier.height(8.dp))
                     MetricValue(latest.value, latest.unit, large = true)
-                    if (latest.details.isNotEmpty()) {
-                        Spacer(Modifier.height(14.dp))
-                        Row {
-                            latest.details.take(3).forEach { (label, value) -> StatColumn(stringResource(label), value, Modifier.weight(1f)) }
-                        }
+                    Text(stringResource(R.string.timeline_manual), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    if (latest.lowConfidence) Text(stringResource(R.string.trend_limited), color = colors.statusWarn)
+                    latest.details.forEach { (label, value) ->
+                        Spacer(Modifier.height(8.dp))
+                        Text("${stringResource(label)} · $value", style = MaterialTheme.typography.bodyMedium, color = colors.onBackground)
                     }
                 }
             }
             if (state.manual.size >= 2) {
                 item {
                     RoundedCard(Modifier.gutter()) {
-                        CardTitle(stringResource(R.string.bp_trend))
+                        CardTitle(stringResource(if (state.metric == Metric.SKIN_TEMPERATURE) R.string.trend_skin else R.string.bp_trend))
                         Spacer(Modifier.height(12.dp))
                         val recent = state.manual.take(7).reversed()
-                        WeekBars(recent.map { it.plot - recent.minOf { r -> r.plot } * 0.9f }, recent.map { if (' ' in it.date) it.date.substringAfterLast(' ') else it.date }, color)
+                        com.heartline.phone.ui.components.ValueTrend(
+                            recent.mapIndexed { i, r ->
+                                com.heartline.shared.model.TrendPoint(
+                                    at = r.atMs.takeIf { it > 0 } ?: i.toLong(),
+                                    value = r.plot,
+                                    unit = r.unit ?: "/100",
+                                    quality = if (r.lowConfidence) com.heartline.shared.model.MeasurementQuality.LIMITED else com.heartline.shared.model.MeasurementQuality.USABLE,
+                                    label = "${r.date} · ${r.time}",
+                                )
+                            },
+                            color,
+                            decimals = if (state.metric == Metric.SKIN_TEMPERATURE) 1 else 0,
+                        )
                     }
                 }
             }
         }
-        if (state.readings.isNotEmpty()) {
+        state.background?.let { bg -> item { BackgroundCard(state.metric, bg) } }
+        state.stress?.let { st -> item { StressCard(st) } }
+        state.spo2Today?.let { t -> item { Spo2TodayCard(t) } }
+        if (state.readings.isNotEmpty() && onHistory == null) {
             item { SectionHeader(stringResource(R.string.bp_history)) }
             item { HistoryRows(state.readings.take(14)) }
         }
+        onHistory?.let { open -> item { TonalPillButton(stringResource(R.string.tab_history), open, Modifier.gutter()) } }
+        onReports?.let { open -> item { TonalPillButton(stringResource(R.string.tab_reports), open, Modifier.gutter()) } }
         item {
             Text(
                 stringResource(state.metric.about),

@@ -32,6 +32,9 @@ private val Context.widgetStore by preferencesDataStore(
 )
 
 object WidgetPrefs {
+    suspend fun reset(context: Context) {
+        context.widgetStore.edit { it.clear() }
+    }
     private fun opacityKey(id: Int) = intPreferencesKey("opacity_$id")
 
     private fun themeKey(id: Int) = stringPreferencesKey("theme_$id")

@@ -25,6 +25,9 @@ interface SyncTransport {
     /** @return true if a peer node received it. */
     suspend fun send(path: String, data: ByteArray): Boolean
 
+    /** A notification has one destination, even when more than one watch is paired. */
+    suspend fun sendToOne(path: String, data: ByteArray): Boolean = send(path, data)
+
     /** Sends immediately without routine peer-backoff throttling (interactive remote sessions). */
     suspend fun sendImmediate(path: String, data: ByteArray): Boolean = send(path, data)
 

@@ -40,6 +40,8 @@ class HeartIngestionCoordinator(
     private val watchVersion: suspend () -> String? = { null },
     private val posturalScope: CoroutineScope? = null,
     private val onAlert: suspend (HealthAlert) -> Unit = {},
+    private val onAlertId: ((String) -> Unit)? = null,
+    private val now: () -> Long = System::currentTimeMillis,
 ) : HeartDataSink {
     private data class PendingSleep(val refMs: Long, val epochSpan: LongRange?)
 
@@ -79,7 +81,7 @@ class HeartIngestionCoordinator(
             val eval = evaluator
             val scope = posturalScope
             if (eval != null && scope == null) {
-                eval.evaluateIfDue(newest)?.let { onAlert(it) }
+                eval.evaluateIfDue(newest)?.let { alert -> onAlertId?.invoke(alert.id) ?: onAlert(alert) }
             } else if (eval != null && scope != null) {
                 schedulePostural(scope, eval, newest)
             }
@@ -124,7 +126,7 @@ class HeartIngestionCoordinator(
                     val target = pendingPosturalMs.getAndSet(Long.MIN_VALUE)
                     if (target == Long.MIN_VALUE) break
                     try {
-                        eval.evaluateIfDue(target)?.let { onAlert(it) }
+                        eval.evaluateIfDue(target)?.let { alert -> onAlertId?.invoke(alert.id) ?: onAlert(alert) }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (t: Throwable) {
@@ -194,9 +196,14 @@ class HeartIngestionCoordinator(
             return
         }
         val from = watchVersion()
-        val fresh = heart.storeAlert(alert, watchVersion = from)
-        HLog.i("Heartline/Alert", "received ${alert.describe()} watch=${from ?: "unknown"} ${if (fresh) "notified" else "duplicate, not notified"}")
-        if (fresh) onAlert(alert)
+        val fresh = heart.storeAlert(alert, watchVersion = from, pendingSinceMs = if (onAlertId != null) now() else null)
+        val shouldDispatch = fresh && alert.watchPosted != true
+        HLog.i(
+            "Heartline/Alert",
+            "received ${alert.describe()} watch=${from ?: "unknown"} " +
+                if (shouldDispatch) "dispatching" else if (fresh) "already posted on watch" else "duplicate, not notified",
+        )
+        if (shouldDispatch) onAlertId?.invoke(alert.id) ?: onAlert(alert)
     }
 
     private companion object {

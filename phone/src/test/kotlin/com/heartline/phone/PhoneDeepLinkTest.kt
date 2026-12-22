@@ -7,9 +7,11 @@ import android.content.Intent
 import android.net.Uri
 import com.heartline.datalayer.DeepLinks
 import com.heartline.phone.nav.PhoneNav
+import com.heartline.phone.nav.PhoneRoutes
 import com.heartline.phone.ui.Routes
 import com.heartline.phone.ui.resolvePhoneDeepLink
 import com.heartline.shared.model.Metric
+import com.heartline.shared.sync.SetupTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -66,5 +68,19 @@ class PhoneDeepLinkTest {
         val controller = Robolectric.buildActivity(InternalEntryActivity::class.java, intent).create()
         assertTrue(controller.get().isFinishing)
         assertNull(controller.get().intent.getStringExtra(PhoneNav.EXTRA_INTERNAL_NONCE))
+    }
+
+    @Test
+    fun setupTargetsMapToRegisteredPhoneRoutes() {
+        for (trusted in listOf(false, true)) {
+            assertEquals(Routes.HOME, resolvePhoneDeepLink(SetupTarget.HOME.phoneRoute, trusted).target)
+            assertEquals(Routes.PROFILE, resolvePhoneDeepLink(SetupTarget.PROFILE.phoneRoute, trusted).target)
+            assertEquals(Routes.BP_CALIBRATION, resolvePhoneDeepLink(SetupTarget.BP_CALIBRATION.phoneRoute, trusted).target)
+            assertEquals(Routes.DEV_MODE_HELP, resolvePhoneDeepLink(SetupTarget.DEV_MODE_HELP.phoneRoute, trusted).target)
+            assertEquals(Routes.BP_CALIBRATION, resolvePhoneDeepLink(PhoneRoutes.BP_CALIBRATION, trusted).target)
+            assertEquals(Routes.DEV_MODE_HELP, resolvePhoneDeepLink(PhoneRoutes.DEV_MODE_HELP, trusted).target)
+            assertEquals(Routes.BP_CALIBRATION, resolvePhoneDeepLink(Routes.BP_CALIBRATION, trusted).target)
+            assertEquals(Routes.DEV_MODE_HELP, resolvePhoneDeepLink(Routes.DEV_MODE_HELP, trusted).target)
+        }
     }
 }

@@ -6,13 +6,14 @@ package com.heartline.phone.ui.settings
 import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.heartline.phone.data.BpRepository
 import com.heartline.phone.data.HeartRepository
+import com.heartline.phone.data.PrivacyManager
 import com.heartline.phone.data.RecordRepository
 import com.heartline.phone.data.SettingsRepository
 import com.heartline.phone.export.DataExporter
 import com.heartline.shared.hr.MonitorSettings
 import com.heartline.shared.model.Metric
+import com.heartline.shared.sync.EraseScope
 import com.heartline.shared.sync.PhoneSyncSender
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -28,13 +29,12 @@ private val WHILE_SUBSCRIBED = SharingStarted.WhileSubscribed(5_000)
 class SettingsViewModel(
     private val repository: RecordRepository,
     private val heart: HeartRepository,
-    private val bp: BpRepository,
+    private val privacy: PrivacyManager,
     private val settings: SettingsRepository,
     private val sync: PhoneSyncSender,
     private val exporter: DataExporter? = null,
     quickTileMetricFlow: Flow<Metric> = flowOf(Metric.SPO2),
     private val onQuickTileMetric: suspend (Metric) -> Unit = {},
-    private val onDeleteLocalFiles: suspend () -> Unit = {},
     private val onApplied: (MonitorSettings) -> Unit = {},
 ) : ViewModel() {
     val monitor: StateFlow<MonitorSettings> = settings.monitor.stateIn(viewModelScope, WHILE_SUBSCRIBED, MonitorSettings())
@@ -49,9 +49,17 @@ class SettingsViewModel(
 
     val quickTileMetric: StateFlow<Metric> = quickTileMetricFlow.stateIn(viewModelScope, WHILE_SUBSCRIBED, Metric.SPO2)
 
+    val privacyPending: StateFlow<Int> = privacy.pending
+
+    val privacyState: StateFlow<PrivacyManager.State> = privacy.state
+
     fun setQuickTileMetric(metric: Metric) = viewModelScope.launch { onQuickTileMetric(metric) }
 
     fun setAiPrompt(prompt: String?) = viewModelScope.launch { settings.setAiPrompt(prompt) }
+
+    fun setAiEnabled(on: Boolean) = viewModelScope.launch { settings.setAiEnabled(on) }
+
+    fun setAiLanguage(code: String) = viewModelScope.launch { settings.setAiLanguage(code) }
 
     fun setAiAttachPdf(on: Boolean) = viewModelScope.launch { settings.setAiAttachPdf(on) }
 
@@ -79,10 +87,15 @@ class SettingsViewModel(
         exporter.export(repository.all(), fileName, heart.backgroundAll())
     }
 
-    fun deleteAll() = viewModelScope.launch {
-        repository.deleteAll()
-        heart.deleteAll()
-        bp.deleteAll()
-        onDeleteLocalFiles()
+    fun deleteAll() {
+        privacy.clear(EraseScope.HISTORY)
+    }
+
+    fun resetAll() {
+        privacy.clear(EraseScope.RESET)
+    }
+
+    fun retryErasure() {
+        privacy.retry()
     }
 }

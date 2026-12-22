@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Copyright (C) 2026 Selin and Heartline contributors -->
+<resources>
+    <string name="trend_empty">此时间段内无可靠数值</string>
+    <string name="trend_previous">上一个数值</string>
+    <string name="trend_next">下一个数值</string>
+    <string name="trend_steady">这些测量之间无明显变化</string>
+    <string name="trend_stats">平均 %1$s · 最低 %2$s · 最高 %3$s %4$s</string>
+    <string name="trend_baseline">虚线 · 平时 %1$s %2$s</string>
+    <string name="analysis_body">体成分概览</string>
+    <string name="body_reference">参考范围基于测量时的年龄和个人资料中的性别。这些估算值受补水状况与测量条件影响。</string>
+    <string name="body_no_reference">参考对比需要年龄和性别信息。当前仅显示数值，不展示个人参考范围。</string>
+    <string name="body_unreliable">请检查已保存的身高和体重。此记录触及传感器上限或存在不一致数值，请重新测量后再与其他结果对比。</string>
+    <string name="body_band">%1$s · 参考 %2$.1f–%3$.1f%%</string>
+    <string name="body_delta">变化 %1$s %2$s</string>
+    <string name="body_more">全部测量项</string>
+    <string name="body_less">收起测量项</string>
+    <string name="body_percent_points">个百分点</string>
+    <string name="trend_skin">皮肤温度 · 绝对值</string>
+    <string name="trend_ecg">心电图检查期间心率</string>
+    <string name="trend_details">监测详情</string>
+    <string name="body_remaining">其余质量</string>
+    <string name="trend_limited">置信度低 · 已从趋势中排除</string>
+</resources>

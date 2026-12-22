@@ -25,7 +25,7 @@ class RecordIngestionCoordinator(
     private val bpRefiner: BpRefiner,
     private val secondOpinion: EcgSecondOpinion? = null,
     private val profiles: ProfileRepository? = null,
-    private val onBpSafety: (RecordSummary.BloodPressure) -> Unit = {},
+    private val onBpSafety: suspend (String, Long, RecordSummary.BloodPressure) -> Unit = { _, _, _ -> },
     private val scope: CoroutineScope,
     private val enqueueEnrichment: ((recordId: String, notifiedSafety: BpSafety?) -> Unit)? = null,
 ) : RecordSink {
@@ -39,7 +39,7 @@ class RecordIngestionCoordinator(
         records.save(meta, wave)
         val watchBp = meta.summary as? RecordSummary.BloodPressure
         val immediateSafety = watchBp?.takeIf { it.confirmed && it.safety != BpSafety.NONE }?.let {
-            onBpSafety(it)
+            onBpSafety(meta.id, meta.startedAtMs, it)
             it.safety
         }
         if (!needsEnrichment(meta)) return
@@ -91,7 +91,7 @@ class RecordIngestionCoordinator(
                 final.safety != BpSafety.NONE &&
                 final.safety != alreadyNotifiedBpSafety
             ) {
-                onBpSafety(final)
+                onBpSafety(meta.id, meta.startedAtMs, final)
             }
         }.onFailure {
             if (it is CancellationException) throw it

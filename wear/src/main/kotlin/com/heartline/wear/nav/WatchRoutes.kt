@@ -11,6 +11,9 @@ object WatchRoutes {
     const val LAUNCHER = "launcher"
     const val ECG = "ecg"
     const val HISTORY = "history"
+    const val RECORD = "record/{id}"
+    const val METRIC_HISTORY = "history/{metric}"
+    const val ALERT = "alerts/{id}"
     const val HEART_RATE = "heart_rate"
     const val BLOOD_PRESSURE = "blood_pressure"
     const val BP_CALIBRATION = "bp_calibration"
@@ -32,6 +35,10 @@ object WatchRoutes {
 
     fun quick(metric: Metric) = "quick/${metric.name}"
 
+    fun metricHistory(metric: Metric) = "history/${metric.name}"
+
+    fun alert(id: String) = "alerts/$id"
+
     fun measure(metric: Metric) = when (metric) {
         Metric.ECG -> ECG
         Metric.HEART_RATE -> HEART_RATE
@@ -46,8 +53,11 @@ object WatchRoutes {
         Metric.STRESS,
     )
 
+    private val ALERT_ROUTE = Regex("alerts/[a-zA-Z0-9._:-]{1,128}")
+
     /** Screens the phone, notifications, tiles and complications may open. */
     fun isExternal(route: String) = route in setOf(ECG, HEART_RATE, BLOOD_PRESSURE, BP_CALIBRATION, HISTORY, UPDATES, BREATHE, SLEEP) ||
+        ALERT_ROUTE.matches(route) ||
         (route.startsWith("quick/") && QUICK_METRICS.any { route == quick(it) }) ||
         RemoteMeasureLink.parse(route) != null
 }

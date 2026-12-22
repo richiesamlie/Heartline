@@ -8,21 +8,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import com.heartline.bubbles.icons.Bedtime
-import androidx.compose.material.icons.rounded.Check
-import com.heartline.bubbles.icons.History
-import com.heartline.bubbles.icons.LocalFireDepartment
-import com.heartline.bubbles.icons.PushPin
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import com.heartline.wear.ui.components.EdgeConfetti
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,13 +42,21 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ProgressIndicatorDefaults
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
+import com.heartline.bubbles.icons.Bedtime
+import com.heartline.bubbles.icons.History
+import com.heartline.bubbles.icons.LocalFireDepartment
+import com.heartline.bubbles.icons.PushPin
 import com.heartline.shared.model.Metric
 import com.heartline.shared.model.Severity
 import com.heartline.wear.R
 import com.heartline.wear.format.label
+import com.heartline.wear.ui.components.EdgeConfetti
+import com.heartline.wear.ui.components.LocalWatchHaptics
 import com.heartline.wear.ui.components.agoText
+import com.heartline.wear.ui.components.effectsEnabled
 import com.heartline.wear.ui.components.greeting
 import com.heartline.wear.ui.components.icon
+import com.heartline.wear.ui.heart.WatchNote
 import com.heartline.wear.ui.theme.WearColors
 
 /** One metric row: its last value, when it was taken ([atMs]) and how it turned out. */
@@ -63,11 +66,12 @@ data class LauncherEntry(
     val atMs: Long? = null,
     val severity: Severity? = null,
     val pinned: Boolean = false,
+    val needsReview: Boolean = false,
 )
 
 /**
  * The app's home: a greeting (with the user's name), today's check-ins, then the metrics the user
- * measures most (pinned ones first), History and Settings. Long-press a metric for more.
+ * measures most (pinned ones first), Sleep, History and Settings. Long-press a metric for more.
  */
 @Composable
 fun LauncherScreen(
@@ -82,11 +86,12 @@ fun LauncherScreen(
     nowMs: Long = System.currentTimeMillis(),
     celebrate: Boolean = false,
     confettiFrameMs: Long? = null,
+    offline: Boolean = false,
 ) {
     Box(Modifier.fillMaxSize()) {
-        LauncherList(entries, header, sleepSummary, onOpen, onOptions, onSleep, onHistory, onSettings, nowMs)
-        if (celebrate) {
-            val vibrate = com.heartline.wear.ui.components.rememberBuzz(true)
+        LauncherList(entries, header, sleepSummary, onOpen, onOptions, onSleep, onHistory, onSettings, nowMs, offline)
+        if (celebrate && effectsEnabled()) {
+            val vibrate = com.heartline.wear.ui.components.rememberBuzz(LocalWatchHaptics.current)
             LaunchedEffect(Unit) { vibrate(com.heartline.wear.ui.components.Buzz.CELEBRATE) }
             EdgeConfetti("launcher", frameMs = confettiFrameMs)
         }
@@ -104,15 +109,16 @@ private fun LauncherList(
     onHistory: () -> Unit,
     onSettings: () -> Unit,
     nowMs: Long,
+    offline: Boolean,
 ) {
     val state = rememberTransformingLazyColumnState()
-    val quick = header?.next ?: entries.firstOrNull()?.metric
+    val quick = header?.next
     ScreenScaffold(
         scrollState = state,
         edgeButton = {
             if (quick != null) {
                 EdgeButton(onClick = { onOpen(quick) }, colors = ButtonDefaults.buttonColors(containerColor = WearColors.metric(quick), contentColor = Color.Black)) {
-                    Text(stringResource(R.string.launcher_measure))
+                    Text(stringResource(R.string.watch_home_next))
                 }
             }
         },
@@ -128,8 +134,9 @@ private fun LauncherList(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp),
                 )
             }
-            header?.let { h ->
-                item { TodayCard(h) { h.next?.let(onOpen) } }
+            if (offline) item { WatchNote(stringResource(R.string.watch_home_offline), true) }
+            header?.takeIf { it.total > 0 }?.let { h ->
+                item { TodayCard(h) { if (h.next == null) onHistory() else onOpen(h.next) } }
             }
             entries.forEach { entry ->
                 item { MetricRow(entry, nowMs, onClick = { onOpen(entry.metric) }, onLongClick = { onOptions(entry.metric) }) }
@@ -137,7 +144,7 @@ private fun LauncherList(
             item {
                 Button(
                     onClick = onSleep,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                     colors = ButtonDefaults.filledTonalButtonColors(),
                     icon = { Icon(Icons.Rounded.Bedtime, contentDescription = null, tint = WearColors.sleep, modifier = Modifier.size(24.dp)) },
                     label = { Text(stringResource(R.string.sleep), maxLines = 1) },
@@ -157,7 +164,11 @@ private fun LauncherList(
 /** Today's check-ins: a ring of how many are done, and the next one to do. */
 @Composable
 private fun TodayCard(header: LauncherHeader, onNext: () -> Unit) {
-    Card(onClick = onNext, modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = WearColors.surface)) {
+    Card(
+        onClick = onNext,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        colors = CardDefaults.cardColors(containerColor = WearColors.surface),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(
@@ -166,27 +177,25 @@ private fun TodayCard(header: LauncherHeader, onNext: () -> Unit) {
                     strokeWidth = 4.dp,
                     colors = ProgressIndicatorDefaults.colors(indicatorColor = WearColors.primary, trackColor = WearColors.surfaceHigh),
                 )
-                if (header.next == null) {
-                    Icon(Icons.Rounded.Check, contentDescription = null, tint = WearColors.primary, modifier = Modifier.size(20.dp))
-                } else {
-                    Text("${header.done}/${header.total}", style = MaterialTheme.typography.labelSmall)
-                }
+                Text("${header.done}/${header.total}", style = MaterialTheme.typography.labelSmall)
             }
             Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.tile_today_done, header.done, header.total), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                Text(
+                    stringResource(if (header.next == null) R.string.watch_home_goal_done else R.string.watch_home_checkin),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WearColors.onSurfaceVariant,
+                )
+                Text(
+                    stringResource(header.next?.label ?: R.string.watch_check_history),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = header.next?.let { WearColors.metric(it) } ?: WearColors.primary,
+                )
                 if (header.streak >= 2) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = WearColors.warn, modifier = Modifier.size(12.dp))
                         Text(stringResource(R.string.streak_days, header.streak), style = MaterialTheme.typography.labelSmall, color = WearColors.warn, maxLines = 1)
                     }
                 }
-                Text(
-                    header.next?.let { stringResource(R.string.tile_today_next, stringResource(it.label)) } ?: stringResource(R.string.tile_today_all_done),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = header.next?.let { WearColors.metric(it) } ?: WearColors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
     }
@@ -195,19 +204,20 @@ private fun TodayCard(header: LauncherHeader, onNext: () -> Unit) {
 @Composable
 private fun MetricRow(entry: LauncherEntry, nowMs: Long, onClick: () -> Unit, onLongClick: () -> Unit) {
     val haptics = LocalHapticFeedback.current
+    val vibrate = LocalWatchHaptics.current
     Button(
         onClick = onClick,
         onLongClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            if (vibrate) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             onLongClick()
         },
-        onLongClickLabel = stringResource(R.string.launcher_pin),
-        modifier = Modifier.fillMaxWidth(),
+        onLongClickLabel = stringResource(R.string.watch_press_options),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         colors = ButtonDefaults.filledTonalButtonColors(),
         icon = { Icon(entry.metric.icon, contentDescription = null, tint = WearColors.metric(entry.metric), modifier = Modifier.size(24.dp)) },
         label = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(entry.metric.label), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Text(stringResource(entry.metric.label), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 if (entry.pinned) {
                     Icon(Icons.Rounded.PushPin, contentDescription = stringResource(R.string.launcher_pinned), tint = WearColors.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp).size(12.dp))
                 }
@@ -220,10 +230,14 @@ private fun MetricRow(entry: LauncherEntry, nowMs: Long, onClick: () -> Unit, on
                         Box(Modifier.padding(end = 4.dp).size(6.dp).clip(CircleShape).background(WearColors.severity(it)))
                     }
                     Text(
-                        listOfNotNull(value, entry.atMs?.let { agoText(it, nowMs) }).joinToString(" · "),
-                        maxLines = 1,
+                        listOfNotNull(
+                            value,
+                            if (entry.needsReview) stringResource(R.string.watch_details) else null,
+                            entry.atMs?.let { agoText(it, nowMs) },
+                        ).joinToString(" · "),
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
-                        color = WearColors.onSurfaceVariant,
+                        color = if (entry.needsReview) WearColors.warn else WearColors.onSurfaceVariant,
                     )
                 }
             }
@@ -235,7 +249,7 @@ private fun MetricRow(entry: LauncherEntry, nowMs: Long, onClick: () -> Unit, on
 private fun LauncherButton(icon: ImageVector, tint: Color, label: String, onClick: () -> Unit) {
     Button(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         colors = ButtonDefaults.filledTonalButtonColors(),
         icon = { Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp)) },
         label = { Text(label, maxLines = 1) },

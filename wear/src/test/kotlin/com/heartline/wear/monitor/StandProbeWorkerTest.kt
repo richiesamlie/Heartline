@@ -67,9 +67,20 @@ class StandProbeWorkerTest {
             batches += batch
         }
 
-        override suspend fun enqueueAlert(alert: HealthAlert) = Unit
+        override suspend fun deliver(alert: HealthAlert) = Unit
+    }
 
-        override fun notify(alert: HealthAlert) = Unit
+    @Test
+    fun watchChangesAdvancePastPhoneClockAndRejectStaleSettings() {
+        val frozen = WatchSettingsStore(context) { 1L }
+        val incoming = MonitorSettings(updatedAtMs = 900L).withMonitoring(false)
+        assertTrue(frozen.offer(incoming))
+        val enabled = frozen.change { it.withMonitoring(true) }
+        val changed = frozen.change { it.copy(stressMonitoring = false) }
+        assertTrue(enabled.updatedAtMs > incoming.updatedAtMs)
+        assertTrue(changed.updatedAtMs > enabled.updatedAtMs)
+        assertTrue(!frozen.offer(incoming))
+        assertEquals(changed, WatchSettingsStore(context).settings.value)
     }
 
     @Before

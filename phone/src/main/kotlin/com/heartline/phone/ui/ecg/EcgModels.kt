@@ -37,8 +37,37 @@ data class EcgRecordUi(
     val sampleRateHz: Int,
     val samples: FloatArray? = null,
     val metrics: EcgMetrics? = null,
+    val startedAtMs: Long? = metrics?.startedAtMs?.takeIf { it > 0 },
 ) {
-    fun toSummary() = EcgSummary(id, date, time, result, averageBpm, symptoms, durationSec, sampleRateHz, samples, metrics)
+    val summaryBpm: Int? get() = averageBpm ?: metrics?.averageBpm
+    val reportTime: String get() = startedAtMs?.let { com.heartline.phone.share.reportTime(it) } ?: "$date · $time"
+
+    /** Metadata and analysis can arrive from different app versions. Keep one date and rate throughout. */
+    val displayMetrics: EcgMetrics? get() = metrics?.let { m ->
+        val start = startedAtMs ?: m.startedAtMs
+        m.copy(startedAtMs = start, endedAtMs = start + (m.endedAtMs - m.startedAtMs).coerceAtLeast(0), averageBpm = summaryBpm)
+    }
+
+    val waveNote: Int? get() = when {
+        samples == null || samples.isEmpty() || sampleRateHz <= 0 -> com.heartline.phone.R.string.review_wave_missing
+        samples.size < durationSec.toLong() * sampleRateHz -> com.heartline.phone.R.string.review_wave_short
+        else -> null
+    }
+
+    fun toSummary() = EcgSummary(
+        id = id,
+        date = date,
+        time = time,
+        result = result,
+        averageBpm = averageBpm,
+        symptoms = symptoms,
+        durationSec = durationSec,
+        sampleRateHz = sampleRateHz,
+        samples = samples,
+        metrics = metrics,
+        startedAtMs = startedAtMs ?: 0L,
+        waveNote = waveNote,
+    )
 }
 
 fun RecordFormatter.ecg(record: HealthRecord, samples: FloatArray? = null): EcgRecordUi {
@@ -49,12 +78,13 @@ fun RecordFormatter.ecg(record: HealthRecord, samples: FloatArray? = null): EcgR
         date = date(record.startedAtMs),
         time = time(record.startedAtMs),
         result = summary.result ?: EcgResult.INCONCLUSIVE,
-        averageBpm = summary.averageBpm,
+        averageBpm = summary.averageBpm ?: summary.metrics?.averageBpm,
         symptoms = summary.symptoms,
         durationSec = (record.durationMs / 1000).toInt(),
         sampleRateHz = record.sampleRateHz,
         samples = samples,
         metrics = summary.metrics,
+        startedAtMs = record.startedAtMs,
     )
 }
 

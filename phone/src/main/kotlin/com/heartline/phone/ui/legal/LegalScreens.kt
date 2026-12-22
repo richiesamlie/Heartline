@@ -3,9 +3,9 @@
 
 package com.heartline.phone.ui.legal
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,15 +14,15 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import com.heartline.bubbles.icons.Article
-import com.heartline.bubbles.icons.PrivacyTip
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +42,8 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.heartline.bubbles.icons.Article
+import com.heartline.bubbles.icons.PrivacyTip
 import com.heartline.phone.R
 import com.heartline.phone.ui.components.CardRow
 import com.heartline.phone.ui.components.IconBadge
@@ -61,11 +64,14 @@ import com.heartline.shared.text.MdBlock
 fun TermsGate(updated: Boolean, onAccept: () -> Unit, onDecline: () -> Unit) {
     var reading by rememberSaveable { mutableStateOf<String?>(null) }
     val doc = BundledDoc.fromRoute(reading)
+    val state = rememberSaveableStateHolder()
     if (doc != null) {
         BackHandler { reading = null }
         LegalDocumentScreen(doc, onBack = { reading = null }, onOpenDoc = { reading = it.route })
     } else {
-        TermsScreen(updated, onRead = { reading = it.route }, onAccept = onAccept, onDecline = onDecline)
+        state.SaveableStateProvider("accepted-boxes") {
+            TermsScreen(updated, onRead = { reading = it.route }, onAccept = onAccept, onDecline = onDecline)
+        }
     }
 }
 
@@ -81,6 +87,7 @@ fun TermsScreen(
     var terms by rememberSaveable { mutableStateOf(initiallyChecked) }
     var privacy by rememberSaveable { mutableStateOf(initiallyChecked) }
     var medical by rememberSaveable { mutableStateOf(initiallyChecked) }
+    val ready = terms && privacy && medical
     Column(
         Modifier
             .fillMaxSize()
@@ -121,12 +128,20 @@ fun TermsScreen(
             Check(terms, stringResource(R.string.terms_check_terms)) { terms = it }
             Check(privacy, stringResource(R.string.terms_check_privacy)) { privacy = it }
             Check(medical, stringResource(R.string.terms_check_medical)) { medical = it }
+            if (!ready) {
+                Text(
+                    stringResource(R.string.pref_terms_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    color = colors.onSurfaceVariant,
+                )
+            }
             Spacer(Modifier.height(16.dp))
         }
         PillButton(
             stringResource(R.string.terms_accept),
-            onClick = { if (terms && privacy && medical) onAccept() },
-            color = if (terms && privacy && medical) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.4f),
+            onClick = onAccept,
+            enabled = ready,
         )
         TextButton(onClick = onDecline, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.terms_decline), color = colors.onSurfaceVariant)
@@ -142,7 +157,8 @@ private fun Check(checked: Boolean, text: String, onChange: (Boolean) -> Unit) {
         horizontalArrangement = Arrangement.Start,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(role = Role.Checkbox) { onChange(!checked) }
+            .heightIn(min = 48.dp)
+            .toggleable(checked, role = Role.Checkbox, onValueChange = onChange)
             .padding(vertical = 6.dp),
     ) {
         Checkbox(checked, onCheckedChange = null, colors = CheckboxDefaults.colors(checkedColor = colors.primary))
@@ -155,21 +171,46 @@ private fun Check(checked: Boolean, text: String, onChange: (Boolean) -> Unit) {
 @Composable
 fun LegalDocumentScreen(doc: BundledDoc, onBack: (() -> Unit)?, onOpenDoc: (BundledDoc) -> Unit = {}, text: String? = null) {
     val context = LocalContext.current
-    val uri = LocalUriHandler.current
+    val open = rememberOpenLink()
     val blocks = remember(doc, text) {
         Markdown.parse(text ?: doc.read(context)).let { if (it.firstOrNull() is MdBlock.Heading) it.drop(1) else it }
     }
     val onLink: (String) -> Unit = { href ->
         val target = BundledDoc.fromLink(href)
-        if (target != null && !href.startsWith("http")) onOpenDoc(target) else runCatching { uri.openUri(Markdown.resolve(href, doc.repoDir)) }
+        if (target != null && !href.startsWith("http")) onOpenDoc(target) else open(Markdown.resolve(href, doc.repoDir))
     }
     ReachabilityScaffold(title = stringResource(doc.title), onBack = onBack) {
+        if (blocks.isEmpty()) {
+            item {
+                RoundedCard(Modifier.gutter()) {
+                    Text(stringResource(R.string.pref_legal_unavailable), color = HeartlineTheme.colors.onSurfaceVariant)
+                    TextButton(onClick = { open(Markdown.resolve(doc.file, doc.repoDir)) }) {
+                        Text(stringResource(R.string.pref_open_github))
+                    }
+                }
+            }
+        }
         blocks.forEachIndexed { i, block ->
             item {
                 Column(Modifier.gutter().padding(horizontal = 8.dp, vertical = if (block is MdBlock.Heading && i > 0) 8.dp else 4.dp)) {
                     MarkdownBlock(block, onLink)
                 }
             }
+        }
+    }
+}
+
+/** A failed handoff must leave an explanation on the current screen. */
+@Composable
+internal fun rememberOpenLink(): (String) -> Unit {
+    val context = LocalContext.current
+    val uri = LocalUriHandler.current
+    return remember(context, uri) {
+        { link: String ->
+            runCatching { uri.openUri(link) }.onFailure {
+                Toast.makeText(context, R.string.pref_link_error, Toast.LENGTH_LONG).show()
+            }
+            Unit
         }
     }
 }

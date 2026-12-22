@@ -237,6 +237,13 @@ class SleepEpochCollector(
         }
     }
 
+    /** Discards all in-memory accumulated sleep epoch buckets (used by privacy erasure). */
+    fun clear() {
+        synchronized(accLock) {
+            accumulator.clear()
+        }
+    }
+
     companion object {
         private const val TAG = "Heartline/Sleep"
         const val SAMPLING_PERIOD_US = 50_000

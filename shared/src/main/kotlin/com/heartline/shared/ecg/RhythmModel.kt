@@ -6,6 +6,7 @@ package com.heartline.shared.ecg
 import com.heartline.shared.dsp.Biquad
 import com.heartline.shared.dsp.filtFilt
 import com.heartline.shared.dsp.forwardFillNonFinite
+import com.heartline.shared.dsp.hasAcceptableNonFiniteGaps
 import com.heartline.shared.hr.RrFeatures
 import java.lang.ref.SoftReference
 import java.util.concurrent.CopyOnWriteArrayList
@@ -342,6 +343,8 @@ class RhythmModel(
 object EcgFounderInput {
     const val FS = 500
     const val WINDOW = 10 * FS
+    private const val MAX_GAP_SECONDS = 0.25
+    private const val MAX_GAP_SHARE = 0.05
 
     fun windows(
         raw: FloatArray,
@@ -351,6 +354,7 @@ object EcgFounderInput {
         inverted: Boolean = false
     ): List<FloatArray> {
         if (fs <= 0 || raw.size < 2 || max <= 0) return emptyList()
+        val maxGapRun = maxOf(2, (MAX_GAP_SECONDS * fs).toInt())
         val out = mutableListOf<FloatArray>()
         val hpf = Biquad.highPass(0.5, FS.toDouble())
         val n50 = Biquad.iirNotch(50.0, FS.toDouble(), 30.0)
@@ -359,7 +363,9 @@ object EcgFounderInput {
             if (out.size >= max) break
             val segLen = seg.last - seg.first + 1
             if (segLen < 2) continue
-            val finite = raw.copyOfRange(seg.first, seg.last + 1).forwardFillNonFinite()
+            val segRaw = raw.copyOfRange(seg.first, seg.last + 1)
+            if (segRaw.none { it.isFinite() }) continue
+            val finite = segRaw.forwardFillNonFinite()
             if (inverted) for (i in finite.indices) finite[i] = -finite[i]
             val x = if (fs == FS) {
                 finite
@@ -374,8 +380,11 @@ object EcgFounderInput {
             val cleaned = x.filtFilt(hpf, n50, n60)
             var start = 0
             while (start + WINDOW <= cleaned.size && out.size < max) {
+                val srcFrom = (start.toLong() * fs / FS).toInt().coerceIn(0, segRaw.size)
+                val srcTo = (((start + WINDOW).toLong() * fs) / FS).toInt().coerceIn(srcFrom, segRaw.size)
                 val w = cleaned.copyOfRange(start, start + WINDOW)
                 start += WINDOW
+                if (!segRaw.hasAcceptableNonFiniteGaps(srcFrom, srcTo, maxGapRun, MAX_GAP_SHARE)) continue
                 if (w.any { !it.isFinite() }) continue
                 val mean = w.average()
                 val sd = sqrt(w.sumOf { (it - mean) * (it - mean) } / w.size)

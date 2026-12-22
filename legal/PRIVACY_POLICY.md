@@ -38,12 +38,13 @@ Google Fit, or Health Connect.
 - **Backups:** Heartline opts out of Android cloud backup, so its data is not copied to your
   Google account. The flip side: if you lose or reset a device, the data on it is gone unless you
   exported it.
-- **Exports and sharing:** PDF reports, images, CSV and JSON exports are created only when you
-  tap *Share* or *Export*, and go only to the app or person you pick. The optional *Share with
-  AI* feature queries Android locally for installed assistant apps (`com.anthropic.claude`,
+- **Exports and sharing:** Files are prepared locally on request. The optional assistant
+  shortcuts query Android locally for installed assistant apps (`com.anthropic.claude`,
   `com.openai.chatgpt`, `com.google.android.apps.bard`, `ai.x.grok`, and standard share targets)
-  solely to show app shortcuts on your device, and hands a summary to an app you choose only
-  after you confirm, under that app's privacy policy.
+  solely to show icons on your device; tapping one sends the selected measurement as text, or an
+  ECG or report as a PDF, with a question directly to the chosen app. Its privacy policy governs
+  that information. You can turn off assistant shortcuts or PDF attachments in Settings. Other
+  exports go only to a destination you select.
 
 ## 3. Diagnostic logs
 To help fix problems, the apps can keep a **diagnostic log** on each device: what the app did,

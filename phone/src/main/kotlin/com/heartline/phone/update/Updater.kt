@@ -30,14 +30,24 @@ import java.nio.file.StandardCopyOption
  * Finds, downloads, verifies and installs updates from GitHub releases. Only the GitHub build
  * has it enabled ([enabled]); on Google Play the store updates the app.
  */
-class Updater(
+class Updater internal constructor(
     private val context: Context,
     private val source: ReleaseSource,
     private val repository: UpdateRepository,
     private val installedVersion: String,
     val enabled: Boolean,
     private val now: () -> Long = System::currentTimeMillis,
+    private val packageVerifier: ((File) -> Unit)? = null,
 ) {
+    constructor(
+        context: Context,
+        source: ReleaseSource,
+        repository: UpdateRepository,
+        installedVersion: String,
+        enabled: Boolean,
+        now: () -> Long = System::currentTimeMillis,
+    ) : this(context, source, repository, installedVersion, enabled, now, packageVerifier = null)
+
     sealed interface Check {
         /** [releases]: all published releases, to compare the watch's version against. */
         data class Available(val release: Release, val releases: List<Release> = emptyList()) : Check
@@ -81,7 +91,8 @@ class Updater(
      * - an update already downloaded and verified is used again without downloading;
      * - a partial download (`<apk>.part`) continues from where it stopped;
      * - other versions' files are deleted.
-     * The finished file is verified against [sums] and recorded as ready ([UpdateRepository.Ready]).
+     * The finished file is verified against [sums] and its package/signing identity before being
+     * recorded as ready ([UpdateRepository.Ready]).
      */
     suspend fun download(version: String, apk: GitHubAsset, sums: GitHubAsset, onProgress: (Long, Long) -> Unit = { _, _ -> }): File {
         readyFile(version)?.let { file ->
@@ -106,6 +117,15 @@ class Updater(
             }
             val file = File(dir(), name)
             Files.move(part.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            try {
+                verifyPackage(file)
+            } catch (e: InvalidPackage) {
+                file.delete()
+                part.delete()
+                repository.clearReady()
+                HLog.w(TAG, "$name: invalid package, deleted", e)
+                throw e
+            }
             repository.setReady(UpdateRepository.Ready(version, file.name, expected.lowercase()))
             HLog.i(TAG, "downloaded and verified $name: ready to install")
             file
@@ -158,7 +178,15 @@ class Updater(
 
     /** Hands the verified APK to the system installer, which asks the user to confirm. */
     suspend fun install(apk: File) = withContext(Dispatchers.IO) {
-        verifyApkMatchesApp(apk)
+        try {
+            verifyPackage(apk)
+        } catch (e: InvalidPackage) {
+            apk.delete()
+            deletePartFiles(context)
+            repository.clearReady()
+            HLog.w(TAG, "${apk.name}: invalid package, deleted", e)
+            throw e
+        }
         HLog.i(TAG, "installing ${apk.name}")
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -166,6 +194,11 @@ class Updater(
         }
         val id = installer.createSession(params)
         writeAndCommitSession(installer, id, apk)
+    }
+
+    private fun verifyPackage(apk: File) {
+        val verifier = packageVerifier
+        if (verifier != null) verifier(apk) else verifyApkMatchesApp(apk)
     }
 
     internal fun writeAndCommitSession(installer: PackageInstaller, id: Int, apk: File) {

@@ -29,7 +29,23 @@ data class EcgSummary(
     val sampleRateHz: Int,
     val samples: FloatArray? = null,
     val metrics: EcgMetrics? = null,
-)
+    val startedAtMs: Long = 0L,
+    val waveNote: Int? = null,
+) {
+    val summaryBpm: Int?
+        get() = averageBpm ?: metrics?.averageBpm
+
+    val displayMetrics: EcgMetrics?
+        get() = metrics?.takeIf { it.durationSec > 0f || it.beats > 0 }
+
+    val reportTime: String
+        get() = if (startedAtMs > 0L) {
+            val zt = java.time.Instant.ofEpochMilli(startedAtMs).atZone(java.time.ZoneId.systemDefault())
+            java.time.format.DateTimeFormatter.ofLocalizedDateTime(java.time.format.FormatStyle.MEDIUM).format(zt) + " " + zt.offset.id
+        } else {
+            "$date $time"
+        }
+}
 
 /** Pure heart-rate summaries so they can be shared and unit tested without UI dependencies. */
 object HeartSummaries {

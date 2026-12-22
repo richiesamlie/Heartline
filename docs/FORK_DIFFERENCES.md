@@ -356,6 +356,23 @@ Even if you never open a single line of code, these structural upgrades matter b
 
 ---
 
+## 10b. Upstream Redesign Sync (`12368c7f..e06889ab`)
+
+This branch ports the 8 upstream updates from `Selin2005/Heartline` (`12368c7f..e06889ab`) onto the fork's architecture while preserving all fork-only algorithms, power guards, watch self-updater, and Sleep tracking:
+
+- **Redesigned Phone & Watch UI:** AMOLED dark and high-contrast light themes, 4-tab navigation (**Home / History / Reports / Settings**), unified History with metric/source/result/date filters, Today check-in progress, paged Settings, inline ECG/BP/SpO₂/Stress interpretation & next-step guidance, watch alert/record detail screens, and per-metric watch history.
+- **Portrait A4 Reports & Sharing:** Portrait A4 ECG strip layout (up to five 6-second strips per page) and unified multi-metric `ReportDocument` PDF with review/preview before saving or sharing.
+- **Deep Sleep Integration:** Sleep nights appear in unified History (filterable and linking to the Sleep detail screen), visual PDF Reports (cover summary, sparkline, detail section, and Sleep-only report export), `HealthPromptBuilder`, `RecordDao.previousReading`, and full phone/watch privacy erasure (`PrivacyManager` & `WatchErasure` wipe sleep state while preserving `WatchUpdater`).
+- **Room `v16 → v17` & Privacy Hardening:** Added `AlertDelivery`, `Erasure` / `ErasureQueue`, `PrivacyManager`, `AlertDispatcher`, `WatchErasure`, and full Simplified Chinese (`values-zh-rCN`) translations with 100% key and format-specifier parity across `:datalayer`, `:phone`, and `:wear`.
+- **Bundled Fixes:**
+  1. Multi-second non-finite gap cap before `forwardFillNonFinite()` in `PapageiInput.segments` and `EcgFounderInput.windows`.
+  2. APK package name and signing-certificate verification before `setReady(...)` in `Updater` and `WatchUpdater`.
+  3. JSON-safe diagnostic log redaction in `PhoneLogExporter`.
+  4. Compact `WeightConfirmScreen` layout on 192 dp small round watches (`−` / `+` buttons and hint text fit cleanly without squishing or clipping).
+  5. Documented `-Pheartline.allowDebugSigning=true` in [Releasing documentation](RELEASING.md).
+
+---
+
 ## 11. What Stayed the Same
 
 Despite all the upgrades under the hood, Heartline's core identity and promises remain unchanged:

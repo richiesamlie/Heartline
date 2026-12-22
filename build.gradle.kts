@@ -91,7 +91,6 @@ subprojects {
             }
 
             buildFeatures.buildConfig = true
-            lint.checkReleaseBuilds = false
 
             // Exported Room schemas, readable by MigrationTestHelper in Robolectric tests.
             sourceSets.getByName("debug").assets.directories.add("$projectDir/schemas")

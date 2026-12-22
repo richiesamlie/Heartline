@@ -56,4 +56,8 @@ class ProfileRepository(private val context: Context, private val sender: PhoneS
     suspend fun resend() {
         profile.first()?.let { sender.sendProfile(it) }
     }
+
+    suspend fun reset() {
+        context.profileStore.edit { it.clear() }
+    }
 }

@@ -6,7 +6,6 @@ package com.heartline.phone.report
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -14,6 +13,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.core.content.res.ResourcesCompat
 import com.heartline.phone.R
@@ -21,6 +21,7 @@ import com.heartline.shared.design.Palette
 import com.heartline.shared.report.EcgStripLayout
 import com.heartline.shared.report.EcgStripLayout.mm
 import java.io.File
+import kotlin.math.ceil
 
 /** Everything printed on the ECG report, already localised. */
 data class EcgReportData(
@@ -37,6 +38,7 @@ data class EcgReportData(
     /** Recording details (usable/noise/HR range…) printed below the strips. */
     val recordingDetails: List<Pair<String, String>> = emptyList(),
     val noisySeconds: List<Int> = emptyList(),
+    val waveNote: String? = null,
 )
 
 /** Draws the report page on any Canvas (PDF page, or a bitmap for screenshots). */
@@ -50,7 +52,23 @@ class EcgReportPainter(private val regular: Typeface = Typeface.DEFAULT, private
         strokeJoin = Paint.Join.ROUND
     }
 
-    fun draw(canvas: Canvas, data: EcgReportData) {
+    private val footerMargin = mm(7.0).toFloat()
+
+    fun fits(data: EcgReportData) = requiredHeight(data) <= EcgStripLayout.PAGE_HEIGHT_PT
+
+    fun requiredHeight(data: EcgReportData): Int {
+        val strips = if (data.sampleRateHz > 0) EcgStripLayout.strips(data.samples.size, data.sampleRateHz) else emptyList()
+        val left = mm(EcgStripLayout.MARGIN_MM).toFloat()
+        val canvas = Canvas()
+        var y = (strips.lastOrNull()?.let { it.top + it.height } ?: mm(60.0)).toFloat() + mm(5.0).toFloat()
+        if (data.recordingDetails.isNotEmpty()) y = drawDetails(canvas, data.recordingDetails, left, y) + mm(2.5).toFloat()
+        text.typeface = regular
+        text.textSize = 9f
+        val bottom = drawLines(canvas, data.explanation, left, y, EcgStripLayout.PAGE_WIDTH_PT - 2 * left)
+        return ceil(bottom + footerMargin + 28f).toInt()
+    }
+
+    fun draw(canvas: Canvas, data: EcgReportData, height: Int = EcgStripLayout.PAGE_HEIGHT_PT) {
         canvas.drawColor(Color.WHITE)
         val left = mm(EcgStripLayout.MARGIN_MM).toFloat()
         var y = mm(EcgStripLayout.MARGIN_MM).toFloat() + 14f
@@ -61,119 +79,99 @@ class EcgReportPainter(private val regular: Typeface = Typeface.DEFAULT, private
         text.typeface = regular
         text.textSize = 9f
         text.color = Color.rgb(110, 110, 118)
-        canvas.drawText(data.recordedAt, left, y + 14f, text)
+        drawLines(canvas, data.recordedAt, left, y + 14f, EcgStripLayout.PAGE_WIDTH_PT - left * 2)
 
         // Result with a coloured dot.
         val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = data.resultColor }
-        y += 36f
+        y += 40f
         canvas.drawCircle(left + 4f, y - 4f, 4f, dot)
         text.typeface = bold
         text.textSize = 13f
         text.color = Color.rgb(17, 17, 20)
         canvas.drawText(data.result, left + 14f, y, text)
 
-        // Detail columns to the right of the title block.
-        var x = mm(110.0).toFloat()
-        data.details.forEach { (label, value) ->
+        val step = (EcgStripLayout.PAGE_WIDTH_PT - 2 * left) / 4f
+        var x = left
+        data.details.forEachIndexed { index, (label, value) ->
             text.typeface = regular
             text.textSize = 8f
             text.color = Color.rgb(110, 110, 118)
-            canvas.drawText(label, x, mm(EcgStripLayout.MARGIN_MM).toFloat() + 12f, text)
+            canvas.drawText(label, x, y + 26f, text)
             text.typeface = bold
-            text.textSize = 11f
+            text.textSize = if (index == 2) 9f else 11f
             text.color = Color.rgb(17, 17, 20)
-            canvas.drawText(value, x, mm(EcgStripLayout.MARGIN_MM).toFloat() + 27f, text)
-            x += mm(42.0).toFloat()
+            val width = if (index == data.details.lastIndex) EcgStripLayout.PAGE_WIDTH_PT - left - x else step - 6f
+            drawLines(canvas, value, x, y + 40f, width)
+            x += step
         }
 
-        val strips = EcgStripLayout.strips(data.samples.size, data.sampleRateHz)
+        data.waveNote?.let { note ->
+            text.textSize = 9f
+            text.typeface = bold
+            text.color = Color.rgb(125, 64, 0)
+            canvas.drawText(note, left, y + 12f, text)
+        }
+        val strips = if (data.sampleRateHz > 0) EcgStripLayout.strips(data.samples.size, data.sampleRateHz) else emptyList()
         strips.forEach { strip -> drawStrip(canvas, strip, data) }
 
-        val bottom = EcgStripLayout.PAGE_HEIGHT_PT - mm(EcgStripLayout.MARGIN_MM).toFloat()
+        val bottom = height - footerMargin
         text.typeface = regular
         text.textSize = 9f
         text.color = Color.rgb(17, 17, 20)
-        var belowStrips = (strips.lastOrNull()?.let { it.top + it.height } ?: mm(60.0)).toFloat() + mm(7.0).toFloat()
-        if (data.recordingDetails.isNotEmpty()) belowStrips = drawDetails(canvas, data.recordingDetails, left, belowStrips) + mm(4.0).toFloat()
-        val wrapWidth = EcgStripLayout.PAGE_WIDTH_PT - 2 * left
+        var belowStrips = (strips.lastOrNull()?.let { it.top + it.height } ?: mm(60.0)).toFloat() + mm(5.0).toFloat()
+        if (data.recordingDetails.isNotEmpty()) belowStrips = drawDetails(canvas, data.recordingDetails, left, belowStrips) + mm(2.5).toFloat()
+        text.typeface = regular
+        text.textSize = 9f
+        text.color = Color.rgb(17, 17, 20)
+        drawLines(canvas, data.explanation, left, belowStrips, EcgStripLayout.PAGE_WIDTH_PT - 2 * left)
         text.textSize = 8f
         text.color = Color.rgb(110, 110, 118)
-        val disclaimerLines = wrapLines(data.disclaimer, wrapWidth)
-        val disclaimerLineHeight = text.textSize + 2f
-        val disclaimerTop = (bottom - 14f) - (disclaimerLines.size - 1).coerceAtLeast(0) * disclaimerLineHeight - text.textSize
-        drawWrappedLinesUp(canvas, disclaimerLines, left, bottom - 14f, disclaimerLineHeight)
-        text.typeface = regular
-        text.textSize = 9f
-        text.color = Color.rgb(17, 17, 20)
-        drawWrappedDown(canvas, data.explanation, left, belowStrips, wrapWidth, maxY = disclaimerTop - 4f)
+        drawWrappedUp(canvas, data.disclaimer, left, bottom - 14f, EcgStripLayout.PAGE_WIDTH_PT - 2 * left)
         text.textSize = 7f
-        text.color = Color.rgb(110, 110, 118)
         canvas.drawText(data.footer, left, bottom, text)
     }
 
-    /** Whether [data.explanation] exceeds the remaining space on page 1 above the disclaimer. */
-    internal fun overflowLines(data: EcgReportData): List<String> {
-        val left = mm(EcgStripLayout.MARGIN_MM).toFloat()
-        val bottom = EcgStripLayout.PAGE_HEIGHT_PT - mm(EcgStripLayout.MARGIN_MM).toFloat()
-        val strips = EcgStripLayout.strips(data.samples.size, data.sampleRateHz)
-        var belowStrips = (strips.lastOrNull()?.let { it.top + it.height } ?: mm(60.0)).toFloat() + mm(7.0).toFloat()
-        if (data.recordingDetails.isNotEmpty()) {
-            val perColumn = (data.recordingDetails.size + 2) / 3
-            belowStrips += perColumn * 11f + mm(4.0).toFloat()
-        }
-        val wrapWidth = EcgStripLayout.PAGE_WIDTH_PT - 2 * left
-        text.typeface = regular
-        text.textSize = 8f
-        val disclaimerLines = wrapLines(data.disclaimer, wrapWidth)
-        val disclaimerTop = (bottom - 14f) - (disclaimerLines.size - 1).coerceAtLeast(0) * (text.textSize + 2f) - text.textSize
-        text.textSize = 9f
-        val all = wrapLines(data.explanation, wrapWidth)
-        val step = text.textSize + 2f
-        val fitCount = all.indices.count { i -> belowStrips + i * step <= disclaimerTop - 4f }
-        return if (fitCount < all.size) all.drop(fitCount) else emptyList()
-    }
-
-    internal fun drawOverflow(canvas: Canvas, data: EcgReportData, remainingLines: List<String>) {
-        canvas.drawColor(Color.WHITE)
-        val left = mm(EcgStripLayout.MARGIN_MM).toFloat()
-        var y = mm(EcgStripLayout.MARGIN_MM).toFloat() + 14f
-        text.typeface = bold
-        text.textSize = 14f
-        text.color = Color.rgb(17, 17, 20)
-        canvas.drawText(data.title, left, y, text)
-        y += 18f
-        text.typeface = regular
-        text.textSize = 9f
-        val bottom = EcgStripLayout.PAGE_HEIGHT_PT - mm(EcgStripLayout.MARGIN_MM).toFloat()
-        val step = text.textSize + 2f
-        for (l in remainingLines) {
-            if (y > bottom - 14f) break
-            canvas.drawText(l, left, y, text)
-            y += step
-        }
-        text.textSize = 7f
-        text.color = Color.rgb(110, 110, 118)
-        canvas.drawText(data.footer, left, bottom, text)
-    }
-
-    /** Recording details in three label/value columns; returns the y below them. */
+    /** Recording details in two label/value columns; returns the y below them. */
     private fun drawDetails(canvas: Canvas, rows: List<Pair<String, String>>, left: Float, top: Float): Float {
-        val columns = 3
+        val columns = 2
         val colWidth = (EcgStripLayout.PAGE_WIDTH_PT - 2 * left) / columns
-        val lineHeight = 11f
         val perColumn = (rows.size + columns - 1) / columns
-        rows.forEachIndexed { i, (label, value) ->
-            val x = left + (i / perColumn) * colWidth
-            val y = top + (i % perColumn) * lineHeight
-            text.typeface = regular
-            text.textSize = 7.5f
-            text.color = Color.rgb(110, 110, 118)
-            canvas.drawText(ellipsize(label, colWidth * 0.34f), x, y, text)
-            text.typeface = bold
-            text.color = Color.rgb(17, 17, 20)
-            canvas.drawText(ellipsize(value, colWidth * 0.60f), x + colWidth * 0.36f, y, text)
+        return rows.chunked(perColumn).mapIndexed { column, details ->
+            var y = top
+            val x = left + column * colWidth
+            details.forEach { (label, value) ->
+                text.typeface = regular
+                text.textSize = 7.5f
+                text.color = Color.rgb(80, 80, 88)
+                val labelBottom = drawLines(canvas, label, x, y, colWidth * 0.34f)
+                text.typeface = bold
+                text.color = Color.rgb(17, 17, 20)
+                val valueBottom = drawLines(canvas, value, x + colWidth * 0.36f, y, colWidth * 0.61f)
+                y = maxOf(labelBottom, valueBottom) + 1f
+            }
+            y
+        }.max()
+    }
+
+    private fun wrapLines(value: String, width: Float): List<String> {
+        val lines = mutableListOf<String>()
+        var rest = value
+        while (rest.isNotEmpty()) {
+            var end = text.breakText(rest, true, width, null).coerceIn(1, rest.length)
+            if (end < rest.length) rest.lastIndexOf(' ', end).takeIf { it > 0 }?.let { end = it }
+            lines += rest.take(end)
+            rest = rest.drop(end).trimStart()
         }
-        return top + perColumn * lineHeight
+        return lines
+    }
+
+    private fun drawLines(canvas: Canvas, value: String, x: Float, y: Float, width: Float): Float {
+        var baseline = y
+        for (line in wrapLines(value, width)) {
+            canvas.drawText(line, x, baseline, text)
+            baseline += text.textSize + 2f
+        }
+        return baseline
     }
 
     private fun drawStrip(canvas: Canvas, strip: EcgStripLayout.Strip, data: EcgReportData) {
@@ -237,57 +235,9 @@ class EcgReportPainter(private val regular: Typeface = Typeface.DEFAULT, private
         canvas.drawText("${strip.index * EcgStripLayout.SECONDS_PER_STRIP} s", l, t - 2f, text)
     }
 
-    private fun wrapLines(value: String, width: Float): List<String> {
-        val words = value.split(' ')
-        val lines = mutableListOf<String>()
-        var line = ""
-        for (word in words) {
-            val candidate = if (line.isEmpty()) word else "$line $word"
-            if (text.measureText(candidate) <= width) {
-                line = candidate
-                continue
-            }
-            if (line.isNotEmpty()) {
-                lines += line
-                line = ""
-            }
-            if (text.measureText(word) <= width) {
-                line = word
-            } else {
-                for (ch in word) {
-                    val part = line + ch
-                    if (text.measureText(part) > width && line.isNotEmpty()) {
-                        lines += line
-                        line = ch.toString()
-                    } else {
-                        line = part
-                    }
-                }
-            }
-        }
-        if (line.isNotEmpty()) lines += line
-        return lines
-    }
-
-    private fun ellipsize(value: String, maxWidth: Float): String {
-        if (text.measureText(value) <= maxWidth) return value
-        var cut = value
-        while (cut.isNotEmpty() && text.measureText("$cut…") > maxWidth) cut = cut.dropLast(1)
-        return "$cut…"
-    }
-
-    /** Anchors the first line at [y] and flows subsequent lines downward, stopping above [maxY]. */
-    private fun drawWrappedDown(canvas: Canvas, value: String, x: Float, y: Float, width: Float, maxY: Float = Float.POSITIVE_INFINITY) {
+    private fun drawWrappedUp(canvas: Canvas, value: String, x: Float, y: Float, width: Float) {
+        val lines = wrapLines(value, width)
         val step = text.textSize + 2f
-        for ((i, l) in wrapLines(value, width).withIndex()) {
-            val lineY = y + i * step
-            if (lineY > maxY) break
-            canvas.drawText(l, x, lineY, text)
-        }
-    }
-
-    /** Anchors the last pre-wrapped line at [y] and shifts earlier lines upward. */
-    private fun drawWrappedLinesUp(canvas: Canvas, lines: List<String>, x: Float, y: Float, step: Float) {
         lines.forEachIndexed { i, l -> canvas.drawText(l, x, y + (i - (lines.size - 1)) * step, text) }
     }
 }
@@ -310,13 +260,15 @@ class EcgPdfExporter(
 
     /** The same page as a PNG image, [scale]× the PDF size (3× ≈ 250 dpi, sharp on any phone). */
     fun exportImage(data: EcgReportData, fileName: String, scale: Float = 3f): File {
-        val bitmap = Bitmap.createBitmap((EcgStripLayout.PAGE_WIDTH_PT * scale).toInt(), (EcgStripLayout.PAGE_HEIGHT_PT * scale).toInt(), Bitmap.Config.ARGB_8888)
+        val painter = painter()
+        val height = maxOf(EcgStripLayout.PAGE_HEIGHT_PT, painter.requiredHeight(data))
+        val bitmap = Bitmap.createBitmap((EcgStripLayout.PAGE_WIDTH_PT * scale).toInt(), (height * scale).toInt(), Bitmap.Config.ARGB_8888)
         try {
             val canvas = Canvas(bitmap)
             canvas.scale(scale, scale)
-            painter().draw(canvas, data)
+            painter.draw(canvas, data, height)
             val file = target(fileName)
-            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
             return file
         } finally {
             bitmap.recycle()
@@ -327,15 +279,7 @@ class EcgPdfExporter(
         val painter = painter()
         val document = PdfDocument()
         try {
-            val page = document.startPage(PdfDocument.PageInfo.Builder(EcgStripLayout.PAGE_WIDTH_PT, EcgStripLayout.PAGE_HEIGHT_PT, 1).create())
-            painter.draw(page.canvas, data)
-            document.finishPage(page)
-            val overflow = painter.overflowLines(data)
-            if (overflow.isNotEmpty()) {
-                val page2 = document.startPage(PdfDocument.PageInfo.Builder(EcgStripLayout.PAGE_WIDTH_PT, EcgStripLayout.PAGE_HEIGHT_PT, 2).create())
-                painter.drawOverflow(page2.canvas, data, overflow)
-                document.finishPage(page2)
-            }
+            painter.appendTo(document, data, context)
             val file = target(fileName)
             file.outputStream().use(document::writeTo)
             return file
@@ -353,5 +297,49 @@ class EcgPdfExporter(
             .putExtra(Intent.EXTRA_SUBJECT, subject)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             .apply { clipData = ClipData.newRawUri(file.name, uri) }
+    }
+}
+
+internal fun EcgReportPainter.appendTo(document: PdfDocument, data: EcgReportData, context: Context, appendix: Int? = null) {
+    var overflow = false
+    val sheets = if (data.samples.isEmpty() || data.sampleRateHz <= 0) sequenceOf(data) else data.pages()
+    for (sheet in sheets) {
+        val printable = if (fits(sheet)) {
+            sheet
+        } else {
+            overflow = true
+            sheet.copy(recordingDetails = emptyList(), explanation = context.getString(com.heartline.datalayer.R.string.ecg_continue))
+        }
+        val page = document.startPage(PdfDocument.PageInfo.Builder(EcgStripLayout.PAGE_WIDTH_PT, EcgStripLayout.PAGE_HEIGHT_PT, document.pages.size + 1).create())
+        try {
+            draw(page.canvas, printable)
+            if (appendix != null) {
+                page.canvas.drawText(
+                    "ECG   /   $appendix     ·     ${page.info.pageNumber}",
+                    458f,
+                    29f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        textSize = 9f
+                        color = Color.DKGRAY
+                    },
+                )
+            }
+        } finally {
+            document.finishPage(page)
+        }
+    }
+    if (overflow) {
+        drawSummary(
+            document,
+            data.title,
+            buildString {
+                appendLine(data.recordedAt)
+                appendLine(data.result)
+                appendLine(data.explanation)
+                appendLine()
+                data.recordingDetails.forEach { (key, value) -> appendLine("$key · $value") }
+                appendLine(data.disclaimer)
+            },
+        )
     }
 }

@@ -49,6 +49,7 @@ data class MetricReading(
     val atMs: Long = 0,
     /** A day of readings the watch took by itself, summarised in one row. */
     val fromWatch: Boolean = false,
+    val lowConfidence: Boolean = false,
     /** That day's readings, newest first (time to value). */
     val entries: List<Pair<String, String>> = emptyList(),
 )
@@ -487,6 +488,7 @@ object MetricFormat {
                 "%",
                 s.percent.toFloat(),
                 listOfNotNull(s.heartRate?.let { R.string.detail_heart_rate to "$it bpm" }),
+                lowConfidence = s.lowConfidence,
             )
             is RecordSummary.SkinTemperature -> {
                 val history = previous.mapNotNull { (it.summary as? RecordSummary.SkinTemperature)?.skinCelsius }

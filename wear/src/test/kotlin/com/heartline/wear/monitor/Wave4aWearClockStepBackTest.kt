@@ -53,11 +53,9 @@ class Wave4aWearClockStepBackTest {
             batches += batch
         }
 
-        override suspend fun enqueueAlert(alert: HealthAlert) {
+        override suspend fun deliver(alert: HealthAlert) {
             alerts += alert
         }
-
-        override fun notify(alert: HealthAlert) = Unit
     }
 
     @Test

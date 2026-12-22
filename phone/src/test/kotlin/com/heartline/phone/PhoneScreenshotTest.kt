@@ -4,15 +4,22 @@
 package com.heartline.phone
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import com.android.resources.NightMode
+import com.heartline.phone.data.AlertRecord
+import com.heartline.phone.data.Spo2AttemptRecord
 import com.heartline.phone.ui.OneUiBottomBar
+import com.heartline.shared.hr.HrMinute
+import com.heartline.shared.vitals.Spo2Sample
 import com.heartline.phone.ui.Routes
 import com.heartline.phone.ui.ecg.EcgDetailScreen
 import com.heartline.phone.ui.ecg.EcgHistoryScreen
@@ -22,12 +29,29 @@ import com.heartline.phone.ui.onboarding.OnboardingScreen
 import com.heartline.phone.ui.bp.BpCalibrationScreen
 import com.heartline.phone.ui.bp.BpHomeScreen
 import com.heartline.phone.ui.settings.AboutScreen
-import com.heartline.phone.ui.heart.AlertsScreen
+import com.heartline.phone.ui.heart.AlertUi
+import com.heartline.phone.ui.history.DateFilter
+import com.heartline.phone.ui.history.FilterPanel
+import com.heartline.phone.ui.history.FilterSelection
+import com.heartline.phone.ui.history.HistoryFilter
+import com.heartline.phone.ui.history.HistoryPage
+import com.heartline.phone.ui.history.HistoryScreen
+import com.heartline.phone.ui.history.Period
+import com.heartline.phone.ui.history.ReportInputs
+import com.heartline.phone.ui.history.ReportsScreen
+import com.heartline.phone.ui.history.ResultFilter
+import com.heartline.phone.ui.history.Source
+import com.heartline.phone.ui.history.Timeline
+import com.heartline.phone.ui.history.TimelineEntry
+import com.heartline.phone.ui.history.buildReport
+import com.heartline.phone.ui.history.withEvents
 import com.heartline.phone.ui.body.BodyCompositionScreen
 import com.heartline.phone.ui.metric.MetricDetailScreen
 import com.heartline.phone.ui.profile.ProfileScreen
 import com.heartline.shared.model.Metric
 import com.heartline.shared.profile.Gender
+import java.time.LocalDate
+import java.time.ZoneOffset
 import com.heartline.phone.link.WatchLinkUi
 import com.heartline.shared.sync.PeerProbe
 import com.heartline.shared.profile.UserProfile
@@ -92,7 +116,20 @@ class PhoneScreenshotTest(private val theme: String) {
 
     @Test fun home() = shot("home") {
         Scaffold(bottomBar = { OneUiBottomBar(Routes.HOME) {} }) { p ->
-            Box(Modifier.padding(p)) { HomeScreen(SampleData.home) }
+            Box(Modifier.padding(p)) {
+                HomeScreen(
+                    SampleData.home,
+                    today = {
+                        com.heartline.phone.ui.history.TodayProgress(
+                            listOf(Metric.ECG, Metric.SPO2, Metric.STRESS),
+                            mapOf(
+                                Metric.SPO2 to com.heartline.shared.model.RecordSummary.Spo2(96, 65, false),
+                                Metric.STRESS to com.heartline.shared.model.RecordSummary.Stress(24, null),
+                            ),
+                        )
+                    },
+                )
+            }
         }
     }
 
@@ -100,7 +137,7 @@ class PhoneScreenshotTest(private val theme: String) {
         HomeScreen(SampleData.home, listState = rememberLazyListState(initialFirstVisibleItemIndex = 3))
     }
 
-    @Test fun ecgHome() = shot("ecg_home") { EcgHomeScreen(SampleData.ecgList, onBack = {}) }
+    @Test fun ecgHome() = shot("ecg_home") { EcgHomeScreen(SampleData.ecgList, onShareLatest = {}, onBack = {}) }
 
     @Test fun ecgHistory() = shot("ecg_history") { EcgHistoryScreen(SampleData.ecgList, onBack = {}) }
 
@@ -108,8 +145,36 @@ class PhoneScreenshotTest(private val theme: String) {
 
     @Test fun ecgDetailAfib() = shot("ecg_detail_afib") { EcgDetailScreen(SampleData.ecgRecords[1], onBack = {}) }
 
+    @Test fun fastEcg() = shot("ecg_fast") { EcgDetailScreen(SampleData.fastEcg, onRepeat = {}, onBack = {}) }
+
+    @Test fun bodyLargeFont() = shot("body_large_font", fontScale = 2f) {
+        Box(Modifier.width(320.dp)) {
+            BodyCompositionScreen(SampleData.body, onShare = {}, onBack = {}, animate = false)
+        }
+    }
+
+    @Test fun bodyHistory() = shot("body_history") {
+        BodyCompositionScreen(
+            requireNotNull(SampleData.body.through(SampleData.body.entries[3].id)),
+            onShare = {},
+            onBack = {},
+            onDelete = {},
+            animate = false,
+        )
+    }
+
+    @Test fun bodyProgress() = shot("body_progress") {
+        BodyCompositionScreen(SampleData.body, onBack = {}, animate = false, listState = rememberLazyListState(initialFirstVisibleItemIndex = 4))
+    }
+
+    @Test fun bodyCompact() = shot("body_compact", fontScale = 1.3f) {
+        Box(Modifier.width(320.dp)) {
+            BodyCompositionScreen(SampleData.body, onShare = {}, onBack = {}, animate = false)
+        }
+    }
+
     @Test fun ecgDetailRecordingDetails() = shot("ecg_detail_recording") {
-        EcgDetailScreen(SampleData.ecgRecords[0], onBack = {}, listState = rememberLazyListState(initialFirstVisibleItemIndex = 3))
+        EcgDetailScreen(SampleData.fastEcg, onRepeat = {}, onBack = {}, listState = rememberLazyListState(initialFirstVisibleItemIndex = 5))
     }
 
     @Test fun homeWatchVersion() = shot("home_watch_version") {
@@ -122,11 +187,11 @@ class PhoneScreenshotTest(private val theme: String) {
 
     @Test fun ecgHomeEmpty() = shot("ecg_home_empty") { EcgHomeScreen(EcgListState(loading = false), onBack = {}) }
 
-    @Test fun heartRate() = shot("heart_rate") { HeartRateScreen(SampleData.heartRate, onBack = {}) }
+    @Test fun heartRate() = shot("heart_rate") { HeartRateScreen(SampleData.heartRate, onShare = { _, _ -> }, onBack = {}) }
 
     @Test fun heartRateEmpty() = shot("heart_rate_empty") { HeartRateScreen(HeartRateUi(), onBack = {}) }
 
-    @Test fun alerts() = shot("alerts") { AlertsScreen(SampleData.alerts, onBack = {}) }
+    @Test fun alerts() = shot("alerts") { HistoryWithAlerts(SampleData.alerts, alertsOnly = true) }
 
     @Test fun heartRatePostural() = shot("heart_rate_postural") { HeartRateScreen(SampleData.heartRate.copy(postural = SampleData.posturalBanner), onBack = {}) }
 
@@ -149,12 +214,12 @@ class PhoneScreenshotTest(private val theme: String) {
         com.heartline.phone.ui.heart.RiseDetailScreen(rise, SampleData.riseCurve(67, 104), 30, onBack = {})
     }
 
-    @Test fun alertsPostural() = shot("alerts_postural") { AlertsScreen(listOf(SampleData.posturalAlert) + SampleData.alerts, onBack = {}) }
+    @Test fun alertsPostural() = shot("alerts_postural") { HistoryWithAlerts(listOf(SampleData.posturalAlert) + SampleData.alerts, alertsOnly = false) }
 
-    @Test fun bloodPressure() = shot("bp_home") { BpHomeScreen(SampleData.bpHome, onBack = {}) }
+    @Test fun bloodPressure() = shot("bp_home") { BpHomeScreen(SampleData.bpHome, onShare = {}, onBack = {}) }
 
     @Test fun bloodPressureAccuracy() = shot("bp_home_accuracy") {
-        BpHomeScreen(SampleData.bpHome, onBack = {}, listState = rememberLazyListState(initialFirstVisibleItemIndex = 3))
+        BpHomeScreen(SampleData.bpHome, onShare = {}, onBack = {}, listState = rememberLazyListState(initialFirstVisibleItemIndex = 3))
     }
 
     @Test fun bloodPressureUncalibrated() = shot("bp_home_uncalibrated") { BpHomeScreen(BpHomeUi(), onBack = {}) }
@@ -173,21 +238,21 @@ class PhoneScreenshotTest(private val theme: String) {
         BpCalibrationScreen(CalibrationUi(round = 3, phase = CalibrationUi.Phase.DONE, completedRounds = 3), onBack = {})
     }
 
-    @Test fun spo2() = shot("spo2") { MetricDetailScreen(SampleData.metricDetail(Metric.SPO2), onBack = {}) }
+    @Test fun spo2() = shot("spo2") { MetricDetailScreen(SampleData.metricDetail(Metric.SPO2), onShare = {}, onBack = {}) }
 
-    @Test fun skinTemperature() = shot("skin_temperature") { MetricDetailScreen(SampleData.metricDetail(Metric.SKIN_TEMPERATURE), onBack = {}) }
+    @Test fun skinTemperature() = shot("skin_temperature") { MetricDetailScreen(SampleData.metricDetail(Metric.SKIN_TEMPERATURE), onShare = {}, onBack = {}) }
 
-    @Test fun bodyComposition() = shot("body_composition") { BodyCompositionScreen(SampleData.body, onBack = {}, animate = false) }
+    @Test fun bodyComposition() = shot("body_composition") { BodyCompositionScreen(SampleData.body, onShare = {}, onBack = {}, animate = false) }
 
     @Test fun bodyCompositionMeasures() = shot("body_composition_measures") {
-        BodyCompositionScreen(SampleData.body, onBack = {}, animate = false, listState = rememberLazyListState(initialFirstVisibleItemIndex = 3))
+        BodyCompositionScreen(SampleData.body, onShare = {}, onBack = {}, animate = false, listState = rememberLazyListState(initialFirstVisibleItemIndex = 3), advancedOpen = true)
     }
 
     @Test fun bodyCompositionMore() = shot("body_composition_more") {
-        BodyCompositionScreen(SampleData.body, onBack = {}, animate = false, listState = rememberLazyListState(initialFirstVisibleItemIndex = 8), advancedOpen = true)
+        BodyCompositionScreen(SampleData.body, onShare = {}, onBack = {}, animate = false, listState = rememberLazyListState(initialFirstVisibleItemIndex = 5), advancedOpen = true)
     }
 
-    @Test fun stress() = shot("stress") { MetricDetailScreen(SampleData.metricDetail(Metric.STRESS), onBack = {}) }
+    @Test fun stress() = shot("stress") { MetricDetailScreen(SampleData.metricDetail(Metric.STRESS), onShare = {}, onBack = {}) }
 
     private val profileToday = java.time.LocalDate.of(2026, 9, 24)
 
@@ -238,7 +303,7 @@ class PhoneScreenshotTest(private val theme: String) {
 
     @Composable
     private fun Measure(ui: com.heartline.phone.measure.MeasureUi) =
-        com.heartline.phone.ui.measure.MeasureScreen(ui, ui.metric, com.heartline.phone.ui.measure.MeasureActions(), onBack = {}, animate = false, frameMs = 1_350L)
+        com.heartline.phone.ui.measure.MeasureScreen(ui, ui.metric, com.heartline.phone.ui.measure.MeasureActions(onShare = {}), onBack = {}, animate = false, frameMs = 1_350L)
 
     @Test fun measureStarting() = shot("measure_starting") { Measure(measuring(Metric.SPO2, com.heartline.phone.measure.MeasureStep.WAITING_WATCH)) }
 
@@ -255,6 +320,58 @@ class PhoneScreenshotTest(private val theme: String) {
     @Test fun measureTemperature() = shot("measure_temperature") { Measure(measuring(Metric.SKIN_TEMPERATURE, com.heartline.phone.measure.MeasureStep.MEASURING, 0.7f)) }
 
     @Test fun measureBloodPressure() = shot("measure_bp") { Measure(measuring(Metric.BLOOD_PRESSURE, com.heartline.phone.measure.MeasureStep.MEASURING, 0.45f, live = 66)) }
+
+    @Test fun measureResultOxygenGuidance() = shot("measure_result_oxygen_guidance") {
+        Measure(measuring(Metric.SPO2, com.heartline.phone.measure.MeasureStep.RESULT, 1f, summary = com.heartline.shared.model.RecordSummary.Spo2(88, 65, false)))
+    }
+
+    @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+    @Test fun historyFilters() = shot("history_filters") {
+        val history = HistoryFilter(Metric.SPO2, Source.MANUAL, ResultFilter.UNCERTAIN)
+        androidx.compose.material3.Surface(color = HeartlineTheme.colors.background) {
+            Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.BottomCenter) {
+                androidx.compose.material3.Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
+                    androidx.compose.foundation.layout.Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+                        androidx.compose.material3.BottomSheetDefaults.DragHandle()
+                        FilterPanel(FilterSelection(DateFilter.recentHistory, history), LocalDate.of(2026, 9, 24)) {}
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun reportFilters() = shot("report_filters") {
+        val day = LocalDate.of(2026, 9, 24)
+        val dates = DateFilter(7, day)
+        val now = Period(day.plusDays(2), 1, ZoneOffset.UTC)
+        val oxygen = List(48) { i ->
+            Spo2Sample(
+                dates.period(now).from + i * 3600000L,
+                96 + i % 3,
+                com.heartline.shared.hr.HrContext.SLEEP,
+                false,
+            )
+        }
+        val report = ReportInputs(Timeline(oxygen = oxygen)).buildReport(
+            androidx.compose.ui.platform.LocalContext.current.resources,
+            dates.period(now),
+            Metric.SPO2,
+            emptyList(),
+            false,
+        )
+        ReportsScreen(dates, now, Metric.SPO2, report, false, {}, {}, {}, {}, {}, {}, {}, null)
+    }
+
+    @Test fun monitoringHistory() = shot("monitoring_history") {
+        val day = LocalDate.of(2026, 9, 24)
+        val period = Period(day, 1, ZoneOffset.UTC)
+        val filter = HistoryFilter(null, Source.ALL, ResultFilter.ALL)
+        val attempts = List(48) {
+            Spo2AttemptRecord(period.from + it * 60000L, com.heartline.shared.vitals.Spo2Outcome.MOVING, null, null)
+        }
+        val rows = emptyMap<LocalDate, List<TimelineEntry>>().withEvents(period, filter, emptyList(), attempts)
+        HistoryScreen(period, day, HistoryPage(rows, null, false), filter)
+    }
 
     @Test fun measureResultHeartRate() = shot("measure_result_heart_rate") {
         Measure(measuring(Metric.HEART_RATE, com.heartline.phone.measure.MeasureStep.RESULT, 1f, summary = com.heartline.shared.model.RecordSummary.HeartRate(66, 61, 74, 30)))
@@ -311,7 +428,7 @@ class PhoneScreenshotTest(private val theme: String) {
         SettingsScreen(
             com.heartline.shared.hr.MonitorSettings(dailyReminder = true),
             watchConnected = true,
-            listState = rememberLazyListState(initialFirstVisibleItemIndex = 3),
+            initialPage = com.heartline.phone.ui.settings.SettingsPage.MONITORING,
             heartLimits = SampleData.heartLimits,
             vitalsLimits = SampleData.vitalsLimits,
         )
@@ -321,7 +438,7 @@ class PhoneScreenshotTest(private val theme: String) {
         SettingsScreen(
             com.heartline.shared.hr.MonitorSettings().withMonitoring(false),
             watchConnected = true,
-            listState = rememberLazyListState(initialFirstVisibleItemIndex = 3),
+            initialPage = com.heartline.phone.ui.settings.SettingsPage.MONITORING,
         )
     }
 
@@ -338,11 +455,11 @@ class PhoneScreenshotTest(private val theme: String) {
     }
 
     @Test fun settingsSharing() = shot("settings_sharing") {
-        SettingsScreen(watchConnected = true, listState = rememberLazyListState(initialFirstVisibleItemIndex = 7))
+        SettingsScreen(watchConnected = true, initialPage = com.heartline.phone.ui.settings.SettingsPage.SHARING)
     }
 
     @Test fun settingsHelp() = shot("settings_help") {
-        SettingsScreen(watchConnected = true, listState = rememberLazyListState(initialFirstVisibleItemIndex = 12))
+        SettingsScreen(watchConnected = true, initialPage = com.heartline.phone.ui.settings.SettingsPage.HELP)
     }
 
     @Test fun onboarding() = shot("onboarding") { OnboardingScreen() }
@@ -427,25 +544,131 @@ class PhoneScreenshotTest(private val theme: String) {
     }
 
     @Test fun shareSheet() = shot("share_sheet") {
-        Box(Modifier.background(HeartlineTheme.colors.surface).padding(top = 24.dp)) {
+        Box(Modifier.background(HeartlineTheme.colors.background).background(Color.Black.copy(alpha = .32f)).padding(top = 24.dp)) {
             com.heartline.phone.ui.share.ShareSheetContent(
-                defaultName = "Heartline_ECG_Sara-Karimi_2026-09-24_09-41",
-                aiTargets = listOf(
-                    com.heartline.phone.share.AiTarget("com.anthropic.claude", "Claude", null, acceptsPdf = true),
-                    com.heartline.phone.share.AiTarget("com.openai.chatgpt", "ChatGPT", null, acceptsPdf = true),
-                    com.heartline.phone.share.AiTarget("com.google.android.apps.bard", "Gemini", null, acceptsPdf = false),
-                    com.heartline.phone.share.AiTarget("ai.x.grok", "Grok", null, acceptsPdf = false),
+                title = "ECG",
+                subtitle = "Sep 24, 2026 · 9:41 AM · Inconclusive",
+                defaultName = "Heartline_ECG_2026-09-24_09-41",
+                person = "Sara Karimi",
+                personalName = "Heartline_ECG_Sara-Karimi_2026-09-24_09-41",
+                age = 36,
+                formats = listOf(
+                    com.heartline.phone.ui.share.FormatOption("PDF", "pdf"),
+                    com.heartline.phone.ui.share.FormatOption("Image", "png"),
                 ),
-                formats = listOf(com.heartline.phone.ui.share.FormatOption("PDF", "pdf"), com.heartline.phone.ui.share.FormatOption("Image", "png")),
-                onSave = { _, _ -> },
-                onShare = { _, _ -> },
+                onReview = {},
             )
         }
     }
 
+    @Test fun shareSheetCompact() = shot("share_sheet_compact", fontScale = 1.3f) {
+        Box(Modifier.width(320.dp).background(HeartlineTheme.colors.surface)) {
+            com.heartline.phone.ui.share.ShareSheetContent(
+                title = "Blood oxygen",
+                subtitle = "Sep 24, 2026 · 9:41 AM · 97%",
+                defaultName = "Heartline_SPO2_2026-09-24_09-41",
+                formats = listOf(
+                    com.heartline.phone.ui.share.FormatOption("PDF", "pdf"),
+                    com.heartline.phone.ui.share.FormatOption("Image", "png"),
+                ),
+                onReview = {},
+            )
+        }
+    }
+
+    private val targets = listOf(
+        com.heartline.phone.share.AiTarget("com.openai.chatgpt", "ChatGPT", null, true),
+        com.heartline.phone.share.AiTarget("com.anthropic.claude", "Claude", null, true),
+        com.heartline.phone.share.AiTarget("com.google.android.apps.bard", "Gemini", null, true),
+    )
+
+    @Test fun assistantPicker() = shot("assistant_picker") {
+        val bp = com.heartline.shared.model.RecordSummary.BloodPressure(85, 53, 68, 7)
+        androidx.compose.foundation.layout.Column(
+            Modifier.fillMaxSize().background(HeartlineTheme.colors.background).padding(20.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp),
+        ) {
+            com.heartline.phone.ui.history.RecordOverview(bp, false, listOf("Estimated blood pressure", "Pulse 68 bpm"))
+            androidx.compose.runtime.CompositionLocalProvider(com.heartline.phone.ui.share.LocalAssistants provides targets) {
+                com.heartline.phone.ui.history.Guidance(bp, onAsk = {})
+            }
+        }
+    }
+
+    @Test fun sharePreview() = shot("share_preview") {
+        val data = com.heartline.phone.report.EcgReportBuilder(paparazzi.context).data(SampleData.ecgRecords[1].toSummary())
+        val bitmap = android.graphics.Bitmap.createBitmap(1190, 1684, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        canvas.drawColor(android.graphics.Color.WHITE)
+        canvas.scale(2f, 2f)
+        com.heartline.phone.report.EcgReportPainter().draw(canvas, data)
+        androidx.compose.foundation.layout.Column(Modifier.fillMaxSize().background(HeartlineTheme.colors.background)) {
+            com.heartline.phone.ui.share.PreviewHeader("Health report", "Sep 18 – Sep 24, 2026", false, {}, {})
+            Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                com.heartline.phone.ui.share.Paper(bitmap, "ECG", false, {}, {})
+            }
+            com.heartline.phone.ui.share.PreviewTools(9, 14, targets, true, {}, {}, {}, {}, false)
+        }
+    }
+
+    @Test fun reportRises() = shot("report_rises") {
+        val day = LocalDate.of(2026, 9, 24)
+        val now = Period(day, 1, ZoneOffset.UTC)
+        val samples = listOf(HrMinute(now.from + 3600000, 76, 62, 108, null, false))
+        val report = ReportInputs(Timeline(minutes = samples)).buildReport(
+            androidx.compose.ui.platform.LocalContext.current.resources,
+            now,
+            Metric.HEART_RATE,
+            emptyList(),
+            false,
+        )
+        val events = listOf(com.heartline.shared.pots.OrthostaticEvent(now.from + 3600000, 62, 108))
+        ReportsScreen(
+            DateFilter(1, day),
+            now,
+            Metric.HEART_RATE,
+            report,
+            false,
+            {},
+            {},
+            {},
+            {},
+            {},
+            {},
+            {},
+            null,
+            rises = com.heartline.phone.ui.history.Rises(events, emptyMap(), 0),
+        )
+    }
+
+    @Test fun expandedCover() = shot("share_expanded") {
+        com.heartline.phone.ui.share.ShareSheetContent(
+            title = "Health report",
+            subtitle = "Sep 18 – Sep 24, 2026",
+            defaultName = "Heartline_Report",
+            initiallyExpanded = true,
+            formats = listOf(com.heartline.phone.ui.share.FormatOption("PDF", "pdf")),
+            onReview = {},
+        )
+    }
+
     @Test fun shareSheetNoAi() = shot("share_sheet_no_ai") {
-        Box(Modifier.background(HeartlineTheme.colors.surface).padding(top = 24.dp)) {
-            com.heartline.phone.ui.share.ShareSheetContent(defaultName = null, aiTargets = emptyList())
+        Box(Modifier.background(HeartlineTheme.colors.background).background(Color.Black.copy(alpha = .32f)).padding(top = 24.dp)) {
+            com.heartline.phone.ui.share.ShareSheetContent(
+                editor = com.heartline.phone.ui.history.ReportEditor(
+                    com.heartline.phone.ui.history.ExportSnapshot(
+                        Period(LocalDate.of(2026, 9, 24), 7, ZoneOffset.UTC),
+                        listOf(com.heartline.phone.ui.history.TimelineEntry(Metric.HEART_RATE, 0L)),
+                        false,
+                    ),
+                    null,
+                ),
+                title = "Health report",
+                subtitle = "Sep 18 – Sep 24, 2026",
+                defaultName = "Heartline_Report",
+                formats = listOf(com.heartline.phone.ui.share.FormatOption("PDF", "pdf")),
+                onReview = {},
+            )
         }
     }
 
@@ -500,4 +723,30 @@ class PhoneScreenshotTest(private val theme: String) {
     @Test fun sleepEmpty() = shot("sleep_empty") { com.heartline.phone.ui.sleep.SleepScreen(SampleData.sleepEmpty, onBack = {}) }
 
     @Test fun devModeHelp() = shot("dev_mode_help") { com.heartline.phone.ui.settings.DevModeHelpScreen(onBack = {}) }
+}
+
+@Composable
+private fun HistoryWithAlerts(alerts: List<AlertUi>, alertsOnly: Boolean) {
+    val day = LocalDate.of(2026, 9, 24)
+    val period = Period(day, 30, ZoneOffset.UTC)
+    val filter = HistoryFilter(null, Source.ALL, ResultFilter.ALL, alertsOnly)
+    val start = day.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    val events = alerts.mapIndexed { index, alert ->
+        AlertRecord(
+            alert.id,
+            alert.kind,
+            start + (10 - index) * 3_600_000L,
+            alert.bpm,
+            alert.windows,
+            read = alert.read,
+            threshold = alert.threshold,
+            context = alert.context,
+            trend = alert.trend,
+            vital = alert.vital,
+            value = alert.value,
+        )
+    }
+    val automatic = com.heartline.phone.ui.history.Automatic(start + 39_600_000L, com.heartline.shared.hr.HrContext.REST, 65, range = 60..72)
+    val rows = mapOf(day to listOf(TimelineEntry(Metric.HEART_RATE, automatic.at, automatic = listOf(automatic))))
+    HistoryScreen(period, day, HistoryPage(rows.withEvents(period, filter, events, emptyList()), null, false), filter)
 }

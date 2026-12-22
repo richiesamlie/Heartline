@@ -99,12 +99,20 @@ class LauncherViewModel(
                         com.heartline.wear.ui.sleep.WatchSleepViewModel.formatDuration(latestSleep.main!!.asleepMs)
                     else -> null
                 }
+                val supported = MetricRequirements.supportedMetrics(gatewayState.trackers)
                 LauncherState.Ready(
-                    order(MetricRequirements.supportedMetrics(gatewayState.trackers), recent, pinned, nowMs).map { metric ->
+                    order(supported, recent, pinned, nowMs).map { metric ->
                         val last = recent.firstOrNull { it.kind.metric == metric }
-                        LauncherEntry(metric, last?.let { WatchRecordFormat.lastValue(it, monitor.temperatureFahrenheit) }, last?.startedAtMs, last?.let(::severity), metric in pinned)
+                        LauncherEntry(
+                            metric,
+                            last?.let { WatchRecordFormat.lastValue(it, monitor.temperatureFahrenheit) },
+                            last?.startedAtMs,
+                            last?.let(::severity),
+                            metric in pinned,
+                            needsReview = last?.summary?.let(WatchRecordFormat::needsReview) == true,
+                        )
                     },
-                    header(recent, profile, nowMs, z, monitor.dailyGoal),
+                    header(recent, profile, nowMs, z, monitor.dailyGoal, supported),
                     sleepSummary = sleepDuration,
                 )
             }
@@ -145,12 +153,19 @@ class LauncherViewModel(
             return pinned.filter { it in supported } + rest
         }
 
-        fun header(recent: List<RecordMeta>, profile: UserProfile?, nowMs: Long, zone: ZoneId, goal: List<Metric> = DailyGoal.DEFAULT): LauncherHeader {
+        fun header(
+            recent: List<RecordMeta>,
+            profile: UserProfile?,
+            nowMs: Long,
+            zone: ZoneId,
+            goal: List<Metric> = DailyGoal.DEFAULT,
+            supported: List<Metric> = Metric.entries,
+        ): LauncherHeader {
             val now = Instant.ofEpochMilli(nowMs).atZone(zone)
             val today: LocalDate = now.toLocalDate()
             val byDay = DailyGoal.byDay(recent, zone)
             val doneToday = byDay[today].orEmpty()
-            val checks = goal.ifEmpty { DailyGoal.DEFAULT }.map { it to (it in doneToday) }
+            val checks = goal.ifEmpty { DailyGoal.DEFAULT }.filter { it in supported }.map { it to (it in doneToday) }
             return LauncherHeader(
                 part = DayPart.of(now.hour),
                 name = profile?.displayName?.takeIf { it.isNotBlank() },
@@ -165,12 +180,16 @@ class LauncherViewModel(
         /** How the last reading turned out, for the row's dot (null: nothing to judge). */
         fun severity(meta: RecordMeta): Severity? = when (val s = meta.summary) {
             is RecordSummary.Ecg -> s.result?.severity
-            is RecordSummary.BloodPressure -> when (BpCategory.of(s.systolic, s.diastolic)) {
-                BpCategory.NORMAL -> Severity.NORMAL
-                BpCategory.ELEVATED, BpCategory.HIGH_STAGE_1 -> Severity.WARN
-                BpCategory.HIGH_STAGE_2, BpCategory.CRISIS -> Severity.ALERT
+            is RecordSummary.BloodPressure -> if (WatchRecordFormat.needsReview(s)) {
+                null
+            } else {
+                when (BpCategory.of(s.systolic, s.diastolic)) {
+                    BpCategory.NORMAL -> Severity.NORMAL
+                    BpCategory.ELEVATED, BpCategory.HIGH_STAGE_1 -> Severity.WARN
+                    BpCategory.HIGH_STAGE_2, BpCategory.CRISIS -> Severity.ALERT
+                }
             }
-            is RecordSummary.Spo2 -> if (s.percent >= 95) Severity.NORMAL else if (s.percent >= 90) Severity.WARN else Severity.ALERT
+            is RecordSummary.Spo2 -> if (s.lowConfidence) null else if (s.percent >= 95) Severity.NORMAL else if (s.percent >= 90) Severity.WARN else Severity.ALERT
             is RecordSummary.Stress -> when (StressIndex.level(s.score)) {
                 StressLevel.LOW -> Severity.NORMAL
                 StressLevel.MEDIUM -> Severity.WARN

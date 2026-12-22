@@ -3,7 +3,7 @@
 
 package com.heartline.phone.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -12,6 +12,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import com.heartline.shared.design.Palette
 import com.heartline.shared.model.Metric
 import com.heartline.shared.model.Severity
@@ -60,27 +61,30 @@ data class HeartlineColors(
     }
 }
 
+/** Choose the higher contrast ink, including on custom accent buttons. */
+fun Color.ink() = if (luminance() > 0.179f) Color.Black else Color.White
+
 private fun c(argb: Long) = Color(argb)
 
 val LightHeartlineColors = with(Palette.Light) {
     HeartlineColors(
-        c(BACKGROUND), c(SURFACE), c(SURFACE_VARIANT), c(ON_BACKGROUND), c(ON_SURFACE_VARIANT), c(DIVIDER),
-        c(PRIMARY), c(ECG), c(BP), c(SPO2), c(TEMP), c(BODY), c(STRESS), c(HEART_RATE), c(SLEEP),
-        c(STATUS_NORMAL), c(STATUS_WARN), c(STATUS_ALERT), c(ECG_GRID_MAJOR), c(ECG_GRID_MINOR), c(ECG_TRACE),
+        Color(0xFFFAFAFA), Color(0xFFFFFFFF), Color(0xFFF2F2F2), Color(0xFF101010), Color(0xFF606060), Color(0xFFEAEAEA),
+        Color(0xFF171717), c(ECG), c(BP), c(SPO2), c(TEMP), c(BODY), c(STRESS), c(HEART_RATE), c(SLEEP),
+        Color(0xFF13754B), Color(0xFF925500), Color(0xFFBD2535), c(ECG_GRID_MAJOR), c(ECG_GRID_MINOR), c(ECG_TRACE),
         isDark = false,
     )
 }
 
 val DarkHeartlineColors = with(Palette.Dark) {
     HeartlineColors(
-        c(BACKGROUND), c(SURFACE), c(SURFACE_VARIANT), c(ON_BACKGROUND), c(ON_SURFACE_VARIANT), c(DIVIDER),
-        c(PRIMARY), c(ECG), c(BP), c(SPO2), c(TEMP), c(BODY), c(STRESS), c(HEART_RATE), c(SLEEP),
-        c(STATUS_NORMAL), c(STATUS_WARN), c(STATUS_ALERT), c(ECG_GRID_MAJOR), c(ECG_GRID_MINOR), c(ECG_TRACE),
+        Color(0xFF000000), Color(0xFF101010), Color(0xFF191919), Color(0xFFF8F8F8), Color(0xFFB8B8B8), Color(0xFF303030),
+        Color(0xFFF5F5F5), c(ECG), c(BP), c(SPO2), c(TEMP), c(BODY), c(STRESS), c(HEART_RATE), c(SLEEP),
+        Color(0xFF52DDA1), Color(0xFFFFC061), Color(0xFFFF6977), c(ECG_GRID_MAJOR), c(ECG_GRID_MINOR), c(ECG_TRACE),
         isDark = true,
     )
 }
 
-val LocalHeartlineColors = staticCompositionLocalOf { LightHeartlineColors }
+val LocalHeartlineColors = staticCompositionLocalOf { DarkHeartlineColors }
 
 object HeartlineTheme {
     val colors: HeartlineColors
@@ -88,12 +92,12 @@ object HeartlineTheme {
 }
 
 @Composable
-fun HeartlineTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
+fun HeartlineTheme(darkTheme: Boolean = true, content: @Composable () -> Unit) {
     val colors = if (darkTheme) DarkHeartlineColors else LightHeartlineColors
     val scheme = if (darkTheme) {
         darkColorScheme(
             primary = colors.primary,
-            onPrimary = Color.White,
+            onPrimary = colors.primary.ink(),
             background = colors.background,
             onBackground = colors.onBackground,
             surface = colors.surface,
@@ -101,13 +105,23 @@ fun HeartlineTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composa
             surfaceVariant = colors.surfaceVariant,
             onSurfaceVariant = colors.onSurfaceVariant,
             surfaceContainer = colors.surface,
+            surfaceTint = colors.surface,
+            primaryContainer = colors.surfaceVariant,
+            onPrimaryContainer = colors.onBackground,
+            secondary = colors.onBackground,
+            secondaryContainer = colors.surfaceVariant,
+            onSecondaryContainer = colors.onBackground,
+            surfaceContainerHigh = colors.surfaceVariant,
+            surfaceContainerHighest = colors.surfaceVariant,
+            surfaceContainerLow = colors.surface,
+            surfaceContainerLowest = colors.background,
             outlineVariant = colors.divider,
             error = colors.statusAlert,
         )
     } else {
         lightColorScheme(
             primary = colors.primary,
-            onPrimary = Color.White,
+            onPrimary = colors.primary.ink(),
             background = colors.background,
             onBackground = colors.onBackground,
             surface = colors.surface,
@@ -115,11 +129,21 @@ fun HeartlineTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composa
             surfaceVariant = colors.surfaceVariant,
             onSurfaceVariant = colors.onSurfaceVariant,
             surfaceContainer = colors.surface,
+            surfaceTint = colors.surface,
+            primaryContainer = colors.surfaceVariant,
+            onPrimaryContainer = colors.onBackground,
+            secondary = colors.onBackground,
+            secondaryContainer = colors.surfaceVariant,
+            onSecondaryContainer = colors.onBackground,
+            surfaceContainerHigh = colors.surfaceVariant,
+            surfaceContainerHighest = colors.surfaceVariant,
+            surfaceContainerLow = colors.surface,
+            surfaceContainerLowest = colors.background,
             outlineVariant = colors.divider,
             error = colors.statusAlert,
         )
     }
-    CompositionLocalProvider(LocalHeartlineColors provides colors) {
+    CompositionLocalProvider(LocalHeartlineColors provides colors, LocalContentColor provides colors.onBackground) {
         MaterialTheme(colorScheme = scheme, typography = HeartlineTypography, content = content)
     }
 }

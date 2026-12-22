@@ -19,7 +19,6 @@ import com.heartline.shared.hr.RangeBucket
 import com.heartline.shared.pots.PosturalStatus
 import com.heartline.shared.profile.UserProfile
 import java.io.File
-import java.util.Locale
 
 /** Everything printed on the report of rises after getting up, already localised. */
 data class PosturalReportData(
@@ -35,15 +34,15 @@ data class PosturalReportData(
     val guidance: String,
     val disclaimer: String,
     val footer: String,
-    val moreRowsFormat: String = "+%1\$d more rises not shown",
 )
 
-/** Draws the one-page A4 report (portrait) on any Canvas: a PDF page, or a bitmap for screenshots. */
+/** Draws one page of the A4 report (portrait) on any Canvas: a PDF page, or a bitmap for screenshots. */
 class PosturalReportPainter(private val regular: Typeface = Typeface.DEFAULT, private val bold: Typeface = Typeface.DEFAULT_BOLD) {
     private val text = Paint(Paint.ANTI_ALIAS_FLAG)
     private val shape = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    fun draw(canvas: Canvas, data: PosturalReportData) {
+    fun draw(canvas: Canvas, data: PosturalReportData, startRow: Int = 0): Int {
+        var nextRow = startRow
         canvas.drawColor(Color.WHITE)
         val left = MARGIN
         val width = PAGE_WIDTH - 2 * MARGIN
@@ -55,20 +54,20 @@ class PosturalReportPainter(private val regular: Typeface = Typeface.DEFAULT, pr
         write(canvas, data.status, left, y, 11f, bold, WARN)
         y += 18f
 
-        // Summary: label/value pairs in two columns.
-        data.summary.forEachIndexed { i, (label, value) ->
-            val x = left + (i % 2) * width / 2
-            val rowY = y + (i / 2) * 14f
-            text.typeface = regular
-            write(canvas, ellipsize(label, width * 0.22f, 8.5f), x, rowY, 8.5f, regular, GREY)
-            text.typeface = bold
-            write(canvas, ellipsize(value, width * 0.24f, 8.5f), x + width * 0.24f, rowY, 8.5f, bold)
-        }
-        y += ((data.summary.size + 1) / 2) * 14f + 14f
+        if (startRow == 0) {
+            // Summary: label/value pairs in two columns.
+            data.summary.forEachIndexed { i, (label, value) ->
+                val x = left + (i % 2) * width / 2
+                val rowY = y + (i / 2) * 14f
+                write(canvas, label, x, rowY, 8.5f, regular, GREY)
+                write(canvas, value, x + width * 0.24f, rowY, 8.5f, bold)
+            }
+            y += ((data.summary.size + 1) / 2) * 14f + 14f
 
-        write(canvas, data.chartTitle, left, y, 10f, bold)
-        y += 8f
-        y = chart(canvas, data, left, y, width, 130f) + 22f
+            write(canvas, data.chartTitle, left, y, 10f, bold)
+            y += 8f
+            y = chart(canvas, data, left, y, width, 130f) + 22f
+        }
 
         // Rises: a table with a header row.
         val columns = floatArrayOf(0f, 0.15f, 0.25f, 0.36f, 0.46f, 0.54f, 0.81f)
@@ -77,74 +76,37 @@ class PosturalReportPainter(private val regular: Typeface = Typeface.DEFAULT, pr
         shape.color = LINE
         canvas.drawLine(left, y, left + width, y, shape)
         y += 11f
-        val bottomLimit = PAGE_HEIGHT - MARGIN - 70f
-        val (drawnRows, nextY) = drawRows(canvas, data.rows, columns, left, width, y, bottomLimit)
-        y = nextY
-        val omitted = data.rows.size - drawnRows
-        if (omitted > 0) {
-            write(canvas, String.format(Locale.getDefault(), data.moreRowsFormat, omitted), left, y, 7.5f, regular, GREY)
-            y += 12f
-        }
-        val bottom = PAGE_HEIGHT - MARGIN
-        text.textSize = 7.5f
         text.typeface = regular
-        val disclaimerCount = lines(data.disclaimer, width).size
-        val disclaimerTop = (bottom - 14f) - (disclaimerCount - 1).coerceAtLeast(0) * (text.textSize + 2f) - text.textSize
+        text.textSize = 9f
+        val guidanceHeight = lines(data.guidance, width).size * 12f
+        text.textSize = 7.5f
+        val bottomLimit = PAGE_HEIGHT - MARGIN - 40f - guidanceHeight - lines(data.disclaimer, width).size * 10f
+        text.textSize = 8f
+        while (nextRow < data.rows.size) {
+            val cells = data.rows[nextRow].mapIndexed { i, cell ->
+                val cellWidth = (columns.getOrElse(i + 1) { 1f } - columns[i]) * width - 6f
+                lines(cell, cellWidth)
+            }
+            val height = 2f + cells.maxOf { it.size } * 10f
+            if (y + height > bottomLimit && nextRow > startRow) break
+            cells.forEachIndexed { i, parts ->
+                parts.forEachIndexed { k, part -> write(canvas, part, left + columns[i] * width, y + k * 10f, 8f, regular) }
+            }
+            nextRow++
+            y += height
+        }
         y += 10f
         text.textSize = 9f
         text.typeface = regular
         text.color = INK
-        y = wrapped(canvas, data.guidance, left, y, width, maxY = disclaimerTop - 6f) + 6f
+        y = wrapped(canvas, data.guidance, left, y, width) + 6f
 
+        val bottom = PAGE_HEIGHT - MARGIN
         text.textSize = 7.5f
         text.color = GREY
         wrappedUp(canvas, data.disclaimer, left, bottom - 14f, width)
         write(canvas, data.footer, left, bottom, 7f, regular, GREY)
-    }
-
-    internal fun omittedRowCount(data: PosturalReportData): Int {
-        val left = MARGIN
-        val width = PAGE_WIDTH - 2 * MARGIN
-        var y = MARGIN + 16f + 16f + 22f + 18f
-        y += ((data.summary.size + 1) / 2) * 14f + 14f
-        y += 8f + 130f + 11f + 22f
-        y += 4f + 11f
-        val columns = floatArrayOf(0f, 0.15f, 0.25f, 0.36f, 0.46f, 0.54f, 0.81f)
-        val bottomLimit = PAGE_HEIGHT - MARGIN - 70f
-        val (drawn, _) = drawRows(null, data.rows, columns, left, width, y, bottomLimit)
-        return (data.rows.size - drawn).coerceAtLeast(0)
-    }
-
-    private fun drawRows(
-        canvas: Canvas?,
-        rows: List<List<String>>,
-        columns: FloatArray,
-        left: Float,
-        width: Float,
-        startY: Float,
-        bottomLimit: Float,
-    ): Pair<Int, Float> {
-        var y = startY
-        var drawn = 0
-        for ((rowIdx, row) in rows.withIndex()) {
-            val limit = if (rowIdx < rows.lastIndex) bottomLimit - 12f else bottomLimit
-            if (y > limit) break
-            var height = 1
-            row.forEachIndexed { i, cell ->
-                val cellWidth = (columns.getOrElse(i + 1) { 1f } - columns[i]) * width - 6f
-                // Up to two lines a cell (how the wearer felt can be long), then cut.
-                text.textSize = 8f
-                text.typeface = regular
-                val parts = lines(cell, cellWidth).let { if (it.size > 2) listOf(it[0], ellipsize(it.drop(1).joinToString(" "), cellWidth, 8f)) else it }
-                if (canvas != null) {
-                    parts.forEachIndexed { k, part -> write(canvas, ellipsize(part, cellWidth, 8f), left + columns[i] * width, y + k * 10f, 8f, regular) }
-                }
-                height = maxOf(height, parts.size)
-            }
-            y += 12f + (height - 1) * 10f
-            drawn++
-        }
-        return drawn to y
+        return nextRow
     }
 
     /** Daily bars from the resting to the held rate, on a round-number axis; returns the y below. */
@@ -178,57 +140,37 @@ class PosturalReportPainter(private val regular: Typeface = Typeface.DEFAULT, pr
         canvas.drawText(value, x, y, text)
     }
 
-    private fun ellipsize(value: String, max: Float, size: Float): String {
-        text.textSize = size
-        if (text.measureText(value) <= max) return value
-        var cut = value
-        while (cut.isNotEmpty() && text.measureText("$cut…") > max) cut = cut.dropLast(1)
-        return "$cut…"
-    }
-
     private fun lines(value: String, width: Float): List<String> {
         val out = mutableListOf<String>()
         var line = ""
         for (word in value.split(' ')) {
-            val candidate = if (line.isEmpty()) word else "$line $word"
-            if (text.measureText(candidate) <= width) {
-                line = candidate
+            if (text.measureText(word) > width) {
+                if (line.isNotEmpty()) out += line
+                line = word
+                while (text.measureText(line) > width) {
+                    val count = text.breakText(line, true, width, null).coerceAtLeast(1)
+                    out += line.take(count)
+                    line = line.drop(count)
+                }
                 continue
             }
-            if (line.isNotEmpty()) {
+            val candidate = if (line.isEmpty()) word else "$line $word"
+            if (text.measureText(candidate) > width && line.isNotEmpty()) {
                 out += line
-                line = ""
-            }
-            if (text.measureText(word) <= width) {
                 line = word
             } else {
-                for (ch in word) {
-                    val part = line + ch
-                    if (text.measureText(part) > width && line.isNotEmpty()) {
-                        out += line
-                        line = ch.toString()
-                    } else {
-                        line = part
-                    }
-                }
+                line = candidate
             }
         }
         if (line.isNotEmpty()) out += line
         return out
     }
 
-    /** Draws [value] from [y] down above [maxY]; returns the y below it. */
-    private fun wrapped(canvas: Canvas, value: String, x: Float, y: Float, width: Float, maxY: Float = Float.POSITIVE_INFINITY): Float {
-        val step = text.textSize + 3f
+    /** Draws [value] from [y] down; returns the y below it. */
+    private fun wrapped(canvas: Canvas, value: String, x: Float, y: Float, width: Float): Float {
         val all = lines(value, width)
-        var drawn = 0
-        for (i in all.indices) {
-            val lineY = y + i * step
-            if (lineY > maxY) break
-            canvas.drawText(all[i], x, lineY, text)
-            drawn++
-        }
-        return y + drawn * step
+        all.forEachIndexed { i, l -> canvas.drawText(l, x, y + i * (text.textSize + 3f), text) }
+        return y + all.size * (text.textSize + 3f)
     }
 
     /** Draws [value] so its last line sits at [y]. */
@@ -270,7 +212,7 @@ class PosturalReportBuilder(
                 when (state.status) {
                     PosturalStatus.EASING -> R.string.postural_status_easing
                     PosturalStatus.PATTERN -> R.string.postural_status_pattern
-                    PosturalStatus.NONE -> R.string.ai_postural_status_none
+                    PosturalStatus.NONE -> R.string.postural_status_none
                 },
             ),
             summary = listOf(
@@ -309,7 +251,6 @@ class PosturalReportBuilder(
             guidance = context.getString(R.string.postural_report_guidance),
             disclaimer = context.getString(R.string.postural_not_diagnosis) + " " + context.getString(R.string.not_a_diagnosis),
             footer = context.getString(R.string.postural_report_footer, version),
-            moreRowsFormat = context.getString(R.string.postural_report_more_rows),
         )
     }
 
@@ -320,9 +261,18 @@ class PosturalReportBuilder(
         )
         val document = PdfDocument()
         try {
-            val page = document.startPage(PdfDocument.PageInfo.Builder(PosturalReportPainter.PAGE_WIDTH, PosturalReportPainter.PAGE_HEIGHT, 1).create())
-            painter.draw(page.canvas, data(state, profile, name))
-            document.finishPage(page)
+            val report = data(state, profile, name)
+            var row = 0
+            var number = 1
+            do {
+                val info = PdfDocument.PageInfo.Builder(PosturalReportPainter.PAGE_WIDTH, PosturalReportPainter.PAGE_HEIGHT, number++).create()
+                val page = document.startPage(info)
+                try {
+                    row = painter.draw(page.canvas, report, row)
+                } finally {
+                    document.finishPage(page)
+                }
+            } while (row < report.rows.size)
             val dir = File(context.cacheDir, "reports").apply { mkdirs() }
             com.heartline.phone.export.pruneCacheDir(dir)
             val file = File(dir, fileName)

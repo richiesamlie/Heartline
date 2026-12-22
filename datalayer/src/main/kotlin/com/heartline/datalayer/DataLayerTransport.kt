@@ -141,17 +141,24 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
     /** First peer running Heartline, for remote activity launches. */
     suspend fun peerNodeId(): String? = peers().firstOrNull()?.id
 
-    override suspend fun send(path: String, data: ByteArray): Boolean = sendMessage(path, data, routine = true)
+    override suspend fun send(path: String, data: ByteArray): Boolean = sendMessage(path, data, routine = true, single = false)
 
-    override suspend fun sendImmediate(path: String, data: ByteArray): Boolean = sendMessage(path, data, routine = false)
+    override suspend fun sendToOne(path: String, data: ByteArray): Boolean = sendMessage(path, data, routine = false, single = true)
 
-    private suspend fun sendMessage(path: String, data: ByteArray, routine: Boolean): Boolean {
+    override suspend fun sendImmediate(path: String, data: ByteArray): Boolean = sendMessage(path, data, routine = false, single = false)
+
+    private suspend fun sendMessage(path: String, data: ByteArray, routine: Boolean, single: Boolean): Boolean {
         val targets = lookup(routine = routine, recordFound = false) ?: return false
         if (targets.isEmpty()) {
             HLog.w(TAG, "send $path: no peer${nextLookup()}")
             return false
         }
-        val ok = targets.map { node ->
+        val selected = if (single) {
+            listOf(targets.sortedBy { it.id }.firstOrNull { it.isNearby } ?: targets.minBy { it.id })
+        } else {
+            targets
+        }
+        val ok = selected.map { node ->
             safeDataLayer(
                 false,
                 onError = { HLog.w(TAG, "sendMessage $path to ${node.id} failed", it) },

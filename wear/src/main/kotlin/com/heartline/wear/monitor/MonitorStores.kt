@@ -32,15 +32,21 @@ import com.heartline.shared.hr.WatchActivity
 import com.heartline.shared.irn.IrnState
 import com.heartline.shared.stress.StressHistory
 import com.heartline.shared.vitals.VitalsHistory
+import com.heartline.shared.bp.BpSafety
 import com.heartline.shared.model.EcgResult
+import com.heartline.shared.model.Temperature
 import com.heartline.shared.sleep.SleepEpoch
 import com.heartline.shared.sleep.StagedSleepSummary
+import com.heartline.shared.sync.AlertDelivery
+import com.heartline.shared.sync.AlertRead
 import com.heartline.shared.sync.Protocol
+import com.heartline.shared.sync.inQuietHours
 import com.heartline.wear.MainActivity
 import com.heartline.wear.R
 import com.heartline.wear.data.WatchRecordStore
 import com.heartline.wear.format.WatchRecordFormat
 import com.heartline.wear.sensor.SyncScheduler
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,7 +84,7 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
     /** A change made on the watch, stamped now so it wins over the phone's older copy. */
     @Synchronized
     fun change(transform: (MonitorSettings) -> MonitorSettings): MonitorSettings =
-        transform(mutable.value).copy(updatedAtMs = now()).also(::update)
+        transform(mutable.value).copy(updatedAtMs = maxOf(now(), mutable.value.updatedAtMs + 1)).also(::update)
 
     /** Latest background heart rate, for the complication and tile. */
     var latestHeartRate: Int?
@@ -89,6 +95,29 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
 
     /** Today's heart rate (latest, lowest, highest) for tiles and complications; changes once a minute. */
     val heart: StateFlow<HeartToday?> = heartState.asStateFlow()
+
+    /** Clears persisted history and all in-memory caches (including staged sleep and activity). */
+    @Synchronized
+    fun clearHistory(settings: MonitorSettings = mutable.value) {
+        check(prefs.edit().clear().putString(KEY, Protocol.json.encodeToString(settings)).commit())
+        cachedIrnState = null
+        cachedMonitorState = null
+        limitsLoaded = false
+        cachedLimits = null
+        cachedActivity = null
+        activityMutable.value = ActivityTimeline()
+        stagedSleepLoaded = false
+        cachedStagedSleep = null
+        stagedSleepMutable.value = null
+        activitySigLoaded = false
+        cachedActivitySig = null
+        cachedVitals = null
+        cachedStress = null
+        pendingSpo2RecheckLoaded = false
+        cachedPendingSpo2Recheck = null
+        heartState.value = null
+        mutable.value = settings
+    }
 
     @Synchronized
     fun recordHeartRate(bpm: Int, day: Long = localDay(), hour: Int = localHour()) {
@@ -535,10 +564,17 @@ object HeartHours {
 }
 
 /** Watch notifications: the ongoing monitoring notice and heart alerts. */
-class WatchNotifier(private val context: Context) {
+class WatchNotifier(private val context: Context, private val settings: () -> MonitorSettings = { MonitorSettings() }) {
+    private val saved = context.getSharedPreferences("watch_alerts", Context.MODE_PRIVATE)
+    private val cancelled = mutableMapOf<String, Long>()
     private val manager = context.getSystemService(NotificationManager::class.java)
 
     init {
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_DEVICES, context.getString(R.string.channel_link_requests), NotificationManager.IMPORTANCE_DEFAULT).apply {
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            },
+        )
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_MONITOR, context.getString(R.string.channel_monitor), NotificationManager.IMPORTANCE_MIN).apply {
                 lockscreenVisibility = Notification.VISIBILITY_PRIVATE
@@ -568,8 +604,52 @@ class WatchNotifier(private val context: Context) {
         .setContentIntent(openApp())
         .build()
 
-    fun alert(alert: HealthAlert, fahrenheit: Boolean = false) {
-        val (title, text) = AlertText.of(alert, context::getString, fahrenheit = fahrenheit)
+    fun getAlert(id: String): HealthAlert? = saved.getString(id, null)?.let {
+        runCatching { Protocol.json.decodeFromString<HealthAlert>(it) }.getOrNull()
+    }
+
+    /** A cancellation may race the off-wrist check on another listener thread. */
+    @Synchronized
+    fun dismiss(id: String) {
+        val now = System.currentTimeMillis()
+        cancelled.entries.removeAll { it.value <= now }
+        cancelled[id] = now + AlertDelivery.TIMEOUT_MS
+        manager.cancel(id, 0)
+    }
+
+    private fun allowed(channel: String) = manager.areNotificationsEnabled() &&
+        manager.getNotificationChannel(channel)?.importance != NotificationManager.IMPORTANCE_NONE &&
+        (
+            android.os.Build.VERSION.SDK_INT < 33 ||
+                context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            )
+
+    /** Missing off-body hardware gives no signal. Only known off-wrist or charging suppresses the post. */
+    suspend fun alert(alert: HealthAlert, expiresAtMs: Long = Long.MAX_VALUE): Boolean {
+        if (System.currentTimeMillis() >= expiresAtMs || !allowed(CHANNEL_ALERTS) || Charging.isCharging(context)) return false
+        if (alert.inQuietHours(settings())) return false
+        val wrist = WristState(context)
+        try {
+            wrist.start()
+            for (i in 1..5) {
+                if (wrist.offBodyReported) break
+                delay(100)
+            }
+            if (wrist.offBody) return false
+        } catch (_: SecurityException) {
+            return false
+        } finally {
+            wrist.stop()
+        }
+        return post(alert, expiresAtMs)
+    }
+
+    @Synchronized
+    private fun post(alert: HealthAlert, expiresAtMs: Long): Boolean {
+        val now = System.currentTimeMillis()
+        if (now >= expiresAtMs || (cancelled[alert.id] ?: 0L) > now) return false
+        if (saved.contains(alert.id)) return true
+        val (title, text) = AlertText.of(alert, context::getString, fahrenheit = settings().temperatureFahrenheit)
         val publicAlert = NotificationCompat.Builder(context, CHANNEL_ALERTS)
             .setSmallIcon(R.drawable.ic_heart)
             .setContentTitle(context.getString(R.string.channel_alerts))
@@ -584,7 +664,10 @@ class WatchNotifier(private val context: Context) {
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
-            .setContentIntent(openApp())
+            .setWhen(alert.atMs)
+            .setLocalOnly(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(deepLink(alert.id.hashCode(), "alerts/${alert.id}"))
         if (alert.kind == AlertKind.IRREGULAR_RHYTHM) {
             // Checking with an ECG right away is the most useful next step.
             builder.addAction(R.drawable.ic_heart, context.getString(R.string.alert_take_ecg), deepLink(5, MainActivity.ROUTE_ECG))
@@ -593,7 +676,22 @@ class WatchNotifier(private val context: Context) {
             // A minute of slow breathing, right from the notice.
             builder.addAction(R.drawable.ic_heart, context.getString(R.string.alert_breathe), deepLink(6, MainActivity.ROUTE_BREATHE))
         }
-        manager.notify(alert.id.hashCode(), builder.build())
+        return try {
+            manager.notify(alert.id, 0, builder.build())
+            // The deep link and duplicate suppression survive process recreation. Bound local history.
+            val edit = saved.edit()
+            if (saved.all.size >= 50) {
+                val oldest = saved.all.keys.minByOrNull { getAlert(it)?.atMs ?: 0L }
+                oldest?.let {
+                    edit.remove(it)
+                    manager.cancel(it, 0)
+                }
+            }
+            edit.putString(alert.id, Protocol.json.encodeToString(alert.copy(watchPosted = true))).apply()
+            true
+        } catch (_: SecurityException) {
+            false
+        }
     }
 
     /** Opens [route] in the app (heartline://watch/<route>), not just the home screen. */
@@ -609,10 +707,12 @@ class WatchNotifier(private val context: Context) {
      * round by itself. This shows when the app was closed; it replaces (never stacks on) the last one.
      */
     fun calibrationRequest(round: Int) {
+        if (!allowed(CHANNEL_DEVICES)) return
         val open = deepLink(1, MainActivity.ROUTE_BP_CALIBRATION)
         manager.notify(
             CALIBRATION_ID,
-            NotificationCompat.Builder(context, CHANNEL_ALERTS)
+            NotificationCompat.Builder(context, CHANNEL_DEVICES)
+                .setLocalOnly(true)
                 .setSmallIcon(R.drawable.ic_heart)
                 .setContentTitle(context.getString(R.string.bp_calibration_round, round))
                 .setContentText(context.getString(R.string.bp_calibrate_notification, round))
@@ -631,10 +731,12 @@ class WatchNotifier(private val context: Context) {
 
     /** Fallback when the phone's direct launch failed: tapping opens the requested screen itself. */
     fun openRequest(route: String) {
+        if (!allowed(CHANNEL_DEVICES)) return
         val open = deepLink(4, route)
         manager.notify(
             OPEN_ID,
-            NotificationCompat.Builder(context, CHANNEL_ALERTS)
+            NotificationCompat.Builder(context, CHANNEL_DEVICES)
+                .setLocalOnly(true)
                 .setSmallIcon(R.drawable.ic_heart)
                 .setContentTitle(context.getString(R.string.open_request_title))
                 .setContentText(context.getString(R.string.open_request_text))
@@ -652,6 +754,7 @@ class WatchNotifier(private val context: Context) {
         const val CALIBRATION_ID = 2
         const val CHANNEL_MONITOR = "monitor"
         const val CHANNEL_ALERTS = "alerts"
+        const val CHANNEL_DEVICES = "devices"
         const val MONITOR_ID = 1
 
         fun cancelOpenRequest(context: Context) {
@@ -723,10 +826,11 @@ class WatchMonitorOutput(
         enqueueBatch(HrBatch(id = java.util.UUID.randomUUID().toString(), minutes = emptyList(), activities = changes))
     }
 
-    override suspend fun enqueueAlert(alert: HealthAlert) {
+    override suspend fun deliver(alert: HealthAlert) {
+        val posted = notifier.alert(alert)
         // Why it fired, so a notice can be checked from an exported log.
         HLog.i("Heartline/Alert", "fired ${alert.describe()}")
-        store.enqueueMessage(alert.id, Protocol.ALERT, Protocol.json.encodeToString(alert).encodeToByteArray())
+        store.enqueueMessage(alert.id, Protocol.ALERT, Protocol.json.encodeToString(alert.copy(watchPosted = posted)).encodeToByteArray())
         sync.schedule()
     }
 
@@ -739,7 +843,12 @@ class WatchMonitorOutput(
     override suspend fun updatePersistedMonitorState(transform: (MonitorState) -> MonitorState): MonitorState =
         settings.updateMonitorState(transform)
 
-    override fun notify(alert: HealthAlert) = notifier.alert(alert, fahrenheit = settings.settings.value.temperatureFahrenheit)
+    suspend fun markAlertRead(alertId: String) {
+        notifier.dismiss(alertId)
+        val read = AlertRead(java.util.UUID.randomUUID().toString(), alertId)
+        store.enqueueMessage(read.id, Protocol.ALERT_READ, Protocol.json.encodeToString(read).encodeToByteArray())
+        sync.schedule()
+    }
 
     override fun latestMinute(bpm: Int) {
         settings.recordHeartRate(bpm)
@@ -754,10 +863,17 @@ class WatchMonitorOutput(
 /** Title and text of a heart alert, naming the limit, the wearer's normal and what they were doing (watch strings). */
 object AlertText {
     fun of(alert: HealthAlert, string: (Int) -> String, fahrenheit: Boolean = false): Pair<String, String> {
+        val sys = alert.bpSystolic
+        val dia = alert.bpDiastolic
+        if (sys != null && dia != null) {
+            val high = BpSafety.of(sys, dia) == BpSafety.VERY_HIGH
+            val title = string(if (high) R.string.alert_bp_high_title else R.string.alert_bp_low_title).format(sys, dia)
+            return title to string(if (high) R.string.bp_safety_high else R.string.bp_safety_low)
+        }
         val bpm = alert.bpm
         val limit = alert.threshold
         val normal = alert.normal
-        val change = alert.value?.let { "%.1f".format(WatchRecordFormat.toDisplayDelta(it, fahrenheit)) } ?: ""
+        val change = alert.value?.let { Temperature.format(it.toDouble(), fahrenheit, delta = true).removePrefix("+").substringBefore(" ") } ?: ""
         return when {
             alert.vital == VitalAlert.SPO2_LOW -> string(R.string.alert_spo2_low_title) to if (bpm != null && limit != null) {
                 string(R.string.alert_spo2_low_text).format(bpm, limit)
@@ -770,6 +886,8 @@ object AlertText {
                 string(if (fahrenheit) R.string.alert_temp_text_f else R.string.alert_temp_text).format(change)
             alert.vital == VitalAlert.COMBINED -> string(R.string.alert_combined_title) to
                 string(if (fahrenheit) R.string.alert_combined_text_f else R.string.alert_combined_text).format(change)
+            alert.trend == HeartTrend.POSTURAL_RISE ->
+                string(R.string.alert_postural_title) to string(R.string.alert_postural_text).format(alert.value?.toInt() ?: 0, normal ?: 0, bpm ?: 0)
             alert.trend == HeartTrend.ELEVATED_RESTING -> string(R.string.alert_trend_title) to if (bpm != null && normal != null) {
                 string(R.string.alert_trend_text).format(bpm, normal)
             } else {

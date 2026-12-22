@@ -45,11 +45,9 @@ class BackgroundHeartTest {
             batches += batch
         }
 
-        override suspend fun enqueueAlert(alert: HealthAlert) {
+        override suspend fun deliver(alert: HealthAlert) {
             alerts += alert
         }
-
-        override fun notify(alert: HealthAlert) = Unit
     }
 
     @Test
@@ -203,9 +201,7 @@ class BackgroundHeartTest {
 
             override suspend fun enqueueBatch(batch: HrBatch) = Unit
 
-            override suspend fun enqueueAlert(alert: HealthAlert) = Unit
-
-            override fun notify(alert: HealthAlert) = Unit
+            override suspend fun deliver(alert: HealthAlert) = Unit
         }
 
         val zone = java.time.ZoneOffset.UTC

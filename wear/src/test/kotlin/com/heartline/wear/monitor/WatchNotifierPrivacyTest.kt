@@ -18,11 +18,12 @@ import org.junit.Assert.assertNotNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
+import kotlinx.coroutines.runBlocking
 
 @RunWith(AndroidJUnit4::class)
 class WatchNotifierPrivacyTest {
     @Test
-    fun watchChannelsAndNotificationsHideDetailsOnLockScreen() {
+    fun watchChannelsAndNotificationsHideDetailsOnLockScreen() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Application>()
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val manager = app.getSystemService(NotificationManager::class.java)
@@ -31,11 +32,13 @@ class WatchNotifierPrivacyTest {
 
         assertEquals(Notification.VISIBILITY_PRIVATE, manager.getNotificationChannel(WatchNotifier.CHANNEL_MONITOR).lockscreenVisibility)
         assertEquals(Notification.VISIBILITY_PRIVATE, manager.getNotificationChannel(WatchNotifier.CHANNEL_ALERTS).lockscreenVisibility)
+        assertEquals(Notification.VISIBILITY_PRIVATE, manager.getNotificationChannel(WatchNotifier.CHANNEL_DEVICES).lockscreenVisibility)
 
         assertEquals(Notification.VISIBILITY_PRIVATE, notifier.monitoring().visibility)
 
         notifier.alert(HealthAlert("w-alert-1", AlertKind.HIGH_HEART_RATE, 1_000L, bpm = 152))
-        val alertNotif = shadows.getNotification("w-alert-1".hashCode())
+        val alertNotif = shadows.getNotification("w-alert-1", 0)
+        assertNotNull(alertNotif)
         assertEquals(Notification.VISIBILITY_PRIVATE, alertNotif.visibility)
         assertNotNull(alertNotif.publicVersion)
         val publicTitle = shadowOf(alertNotif.publicVersion).contentTitle.toString()

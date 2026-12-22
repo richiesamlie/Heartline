@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Copyright (C) 2026 Selin and Heartline contributors -->
+<resources>
+    <string name="watch_alert_unavailable">提醒已不可用，请在手机上查看提醒历史。</string>
+    <string name="watch_alert_open_report">在手机查看报告</string>
+    <string name="watch_alert_open">重新检查</string>
+    <string name="watch_alert_breathe">呼吸放松</string>
+    <string name="watch_check_history">查看历史</string>
+    <string name="watch_record_synced">已同步至手机</string>
+    <string name="watch_record_pending">已保存在手表，等待同步。</string>
+    <string name="watch_record_missing">此记录已不在手表上。</string>
+    <string name="watch_check_sync">检查连接</string>
+    <string name="watch_retry">重试</string>
+    <string name="watch_unknown">无结果</string>
+    <string name="watch_details">详情</string>
+    <string name="watch_cuff_high">明显偏高 · 请用袖带血压计复核</string>
+    <string name="watch_cuff_low">偏低 · 请用袖带血压计复核</string>
+    <string name="watch_estimate">估算值</string>
+    <string name="watch_confidence_low">置信度偏低</string>
+    <string name="watch_temp_ambient">环境温度 %1$s</string>
+    <string name="watch_stress_score">%1$d/100 · %2$s</string>
+    <string name="watch_hr_range">%1$d–%2$d bpm</string>
+    <string name="watch_oxygen">血氧</string>
+    <string name="watch_beat">实时心率</string>
+    <string name="watch_press_options">测量选项</string>
+    <string name="watch_home_offline">离线 · 已保存在本地</string>
+    <string name="watch_home_checkin">下次打卡</string>
+    <string name="watch_home_goal_done">目标已完成</string>
+    <string name="watch_home_next">下一步</string>
+    <string name="watch_home_checking">正在读取你的测量项…</string>
+    <string name="watch_heart_monitoring">监测</string>
+    <string name="watch_preferences">偏好设置</string>
+    <string name="watch_help">帮助与关于</string>
+    <string name="watch_notifications">健康提醒</string>
+    <string name="watch_alerts_enabled">已在此手表允许</string>
+    <string name="watch_alerts_disabled">手表端已关闭</string>
+    <string name="watch_permissions_settings">设置</string>
+    <string name="watch_notification_permissions">允许在此手表接收健康提醒吗？你可在“设置”中更改。</string>
+    <string name="watch_loading_sensors">正在检查传感器</string>
+    <string name="watch_see_phone">请在手机上查看详情。</string>
+    <string name="watch_alert_action_ecg">测心电图</string>
+    <string name="watch_alert_action_bp">重新测量</string>
+    <string name="watch_alert_action_spo2">测血氧</string>
+    <string name="watch_alert_action_hr">测心率</string>
+    <string name="watch_alert_action_temp">测皮温</string>
+    <string name="watch_try_again">再试一次</string>
+    <string name="watch_measure_again">重新测量</string>
+    <string name="watch_hr_live_plot">动态脉搏引导</string>
+    <string name="watch_trace">实时信号</string>
+    <string name="watch_breathing_complete">现在感觉如何？</string>
+    <string name="watch_more">更多</string>
+    <string name="watch_history_footer">更早的记录请前往手机查看。</string>
+    <string name="watch_history_view">最近记录</string>
+    <string name="watch_sync_last">上次检查 %1$s</string>
+    <string name="watch_history_time">%1$s · %2$s</string>
+</resources>

@@ -126,9 +126,7 @@ class BackgroundArbitrationTest {
 
             override suspend fun enqueueBatch(batch: HrBatch) = Unit
 
-            override suspend fun enqueueAlert(alert: HealthAlert) = Unit
-
-            override fun notify(alert: HealthAlert) = Unit
+            override suspend fun deliver(alert: HealthAlert) = Unit
         }
         val coordinator = RemoteMeasureCoordinator({ true }, {}, CoroutineScope(Dispatchers.Unconfined))
         startKoin {

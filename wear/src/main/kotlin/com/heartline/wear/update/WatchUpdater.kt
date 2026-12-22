@@ -145,14 +145,24 @@ class WatchUpdateStore(context: Context, installedVersion: String) {
 }
 
 /** Finds, downloads, verifies and installs watch updates from GitHub releases. */
-class WatchUpdater(
+class WatchUpdater internal constructor(
     private val context: Context,
     private val source: WatchReleaseSource,
     private val store: WatchUpdateStore,
     private val installedVersion: String,
     val enabled: Boolean,
     private val scope: CoroutineScope? = null,
+    private val packageVerifier: ((File) -> Unit)? = null,
 ) {
+    constructor(
+        context: Context,
+        source: WatchReleaseSource,
+        store: WatchUpdateStore,
+        installedVersion: String,
+        enabled: Boolean,
+        scope: CoroutineScope? = null,
+    ) : this(context, source, store, installedVersion, enabled, scope, packageVerifier = null)
+
     sealed interface DownloadState {
         val version: String
 
@@ -228,6 +238,15 @@ class WatchUpdater(
             }
             val file = File(dir(), name)
             Files.move(part.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            try {
+                verifyPackage(file)
+            } catch (e: InvalidPackage) {
+                file.delete()
+                part.delete()
+                store.clearReady()
+                HLog.w(TAG, "$name: invalid package, deleted", e)
+                throw e
+            }
             store.setReady(WatchUpdateStore.Ready(version, file.name, expected.lowercase()))
             HLog.i(TAG, "downloaded and verified $name: ready to install")
             file
@@ -340,7 +359,15 @@ class WatchUpdater(
 
     /** Verifies package name and signing certificates, then commits the package installer session. */
     suspend fun install(apk: File) = withContext(Dispatchers.IO) {
-        verifyApkMatchesApp(apk)
+        try {
+            verifyPackage(apk)
+        } catch (e: InvalidPackage) {
+            apk.delete()
+            deletePartFiles()
+            store.clearReady()
+            HLog.w(TAG, "${apk.name}: invalid package, deleted", e)
+            throw e
+        }
         HLog.i(TAG, "installing ${apk.name}")
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -362,6 +389,11 @@ class WatchUpdater(
         } finally {
             session.close()
         }
+    }
+
+    private fun verifyPackage(apk: File) {
+        val verifier = packageVerifier
+        if (verifier != null) verifier(apk) else verifyApkMatchesApp(apk)
     }
 
     private fun verifyApkMatchesApp(apk: File) {

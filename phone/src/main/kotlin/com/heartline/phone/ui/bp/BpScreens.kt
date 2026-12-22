@@ -79,7 +79,7 @@ import com.heartline.phone.ui.components.TonalPillButton
 import com.heartline.phone.ui.components.describe
 import com.heartline.phone.ui.components.gutter
 import com.heartline.phone.ui.components.icon
-import com.heartline.phone.ui.settings.OneUiSwitch
+import com.heartline.phone.ui.components.OneUiSwitch
 import com.heartline.phone.ui.theme.HeartlineColors
 import com.heartline.phone.ui.theme.HeartlineTheme
 import com.heartline.shared.bp.BpCategory
@@ -108,6 +108,8 @@ fun BpHomeScreen(
     onValidate: (Int?, Int?) -> Boolean = { _, _ -> true },
     listState: LazyListState = rememberLazyListState(),
     onShare: (() -> Unit)? = null,
+    onHistory: (() -> Unit)? = null,
+    onReading: ((String) -> Unit)? = null,
     onProfileChange: (BpProfile) -> Unit = {},
 ) {
     var validating by remember { mutableStateOf(false) }
@@ -127,50 +129,52 @@ fun BpHomeScreen(
         listState = listState,
         actions = { if (onShare != null && state.latest != null) ShareAction(onShare) },
     ) {
-        item {
-            RoundedCard(Modifier.gutter()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        if (state.calibrated) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
-                        contentDescription = null,
-                        tint = if (state.calibrated) colors.statusNormal else colors.statusWarn,
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            stringResource(if (state.calibrated) R.string.bp_calibrated else R.string.bp_needs_calibration),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.onBackground,
+        fun androidx.compose.foundation.lazy.LazyListScope.calibration() {
+            item {
+                RoundedCard(Modifier.gutter()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            if (state.calibrated) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = if (state.calibrated) colors.statusNormal else colors.statusWarn,
                         )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                stringResource(if (state.calibrated) R.string.bp_calibrated else R.string.bp_needs_calibration),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = colors.onBackground,
+                            )
+                            Text(
+                                if (state.calibrated) stringResource(R.string.bp_days_left, state.daysLeft) else stringResource(R.string.bp_calibration_why),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    state.calibrationSpan?.let { span ->
+                        Spacer(Modifier.height(6.dp))
                         Text(
-                            if (state.calibrated) stringResource(R.string.bp_days_left, state.daysLeft) else stringResource(R.string.bp_calibration_why),
+                            pluralStringResource(R.plurals.bp_calibration_span, state.cuffChecksInCalibration, span.first, span.last, state.cuffChecksInCalibration),
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                         )
                     }
-                }
-                state.calibrationSpan?.let { span ->
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        pluralStringResource(R.plurals.bp_calibration_span, state.cuffChecksInCalibration, span.first, span.last, state.cuffChecksInCalibration),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
-                }
-                Spacer(Modifier.height(14.dp))
-                if (state.calibrated) {
-                    onMeasureOnWatch?.let { measure ->
-                        PillButton(stringResource(R.string.action_measure_now), onClick = measure, color = colors.bp)
+                    Spacer(Modifier.height(14.dp))
+                    if (state.calibrated) {
+                        TonalPillButton(stringResource(R.string.bp_recalibrate), onClick = onCalibrate)
                         Spacer(Modifier.height(8.dp))
+                        TonalPillButton(stringResource(R.string.bp_profile_title), onClick = { editingProfile = true })
+                    } else {
+                        // The watch never measures without a valid calibration: this is the only way forward.
+                        PillButton(stringResource(R.string.bp_calibrate_first), onClick = onCalibrate, color = colors.bp)
                     }
-                    TonalPillButton(stringResource(R.string.bp_recalibrate), onClick = onCalibrate)
-                    Spacer(Modifier.height(8.dp))
-                    TonalPillButton(stringResource(R.string.bp_profile_title), onClick = { editingProfile = true })
-                } else {
-                    // The watch never measures without a valid calibration: this is the only way forward.
-                    PillButton(stringResource(R.string.bp_calibrate_first), onClick = onCalibrate, color = colors.bp)
                 }
             }
+        }
+        if (!state.calibrated) calibration()
+        if (state.calibrated && onMeasureOnWatch != null) {
+            item { PillButton(stringResource(R.string.action_measure_now), onClick = onMeasureOnWatch, color = colors.bp, modifier = Modifier.gutter()) }
         }
         if (state.drift != null || state.recalibrate) {
             item {
@@ -232,7 +236,7 @@ fun BpHomeScreen(
                     Spacer(Modifier.height(14.dp))
                     if (latest.wideRange) {
                         Text(stringResource(R.string.bp_wide_range), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                    } else {
+                    } else if (latest.safety == BpSafety.NONE && !latest.beyondCalibration) {
                         CategoryScale(latest.category)
                     }
                 }
@@ -343,6 +347,7 @@ fun BpHomeScreen(
                             },
                             showDivider = i < rows.lastIndex || state.readings.size > 8,
                             dividerStart = 46.dp,
+                            onClick = onReading?.let { open -> { open(r.id) } },
                         )
                     }
                     if (state.readings.size > 8) {
@@ -356,6 +361,8 @@ fun BpHomeScreen(
                 }
             }
         }
+        if (state.calibrated) calibration()
+        onHistory?.let { open -> item { TonalPillButton(stringResource(R.string.tab_history), open, Modifier.gutter()) } }
         item {
             Text(
                 stringResource(R.string.bp_disclaimer),
@@ -779,17 +786,29 @@ private fun BpProfileDialog(profile: BpProfile, onDismiss: () -> Unit, onSave: (
 @Composable
 private fun CuffEntry(state: CalibrationUi, onSubmit: (Int?, Int?, Int?) -> Unit) {
     val colors = HeartlineTheme.colors
-    var sys by remember(state.round) { mutableStateOf("") }
-    var dia by remember(state.round) { mutableStateOf("") }
-    var pulse by remember(state.round) { mutableStateOf("") }
+    var sys by rememberSaveable(state.round) { mutableStateOf("") }
+    var dia by rememberSaveable(state.round) { mutableStateOf("") }
+    var pulse by rememberSaveable(state.round) { mutableStateOf("") }
     CardTitle(stringResource(R.string.bp_enter_cuff, state.round))
     Spacer(Modifier.height(4.dp))
     Text(stringResource(R.string.bp_enter_cuff_hint), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
     Spacer(Modifier.height(12.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        NumberField(stringResource(R.string.bp_sys), sys, { sys = it }, Modifier.weight(1f))
-        NumberField(stringResource(R.string.bp_dia), dia, { dia = it }, Modifier.weight(1f))
-        NumberField(stringResource(R.string.bp_pulse_short), pulse, { pulse = it }, Modifier.weight(1f))
+    if (androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            NumberField(stringResource(R.string.bp_sys), sys, { sys = it }, Modifier.fillMaxWidth())
+            NumberField(stringResource(R.string.bp_dia), dia, { dia = it }, Modifier.fillMaxWidth())
+            NumberField(stringResource(R.string.bp_pulse_short), pulse, { pulse = it }, Modifier.fillMaxWidth())
+        }
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            NumberField(stringResource(R.string.bp_sys), sys, { sys = it }, Modifier.weight(1f))
+            NumberField(stringResource(R.string.bp_dia), dia, { dia = it }, Modifier.weight(1f))
+            NumberField(stringResource(R.string.bp_pulse_short), pulse, { pulse = it }, Modifier.weight(1f))
+        }
+    }
+    if (state.cuffSaveError) {
+        Spacer(Modifier.height(8.dp))
+        Text(stringResource(R.string.bp_cuff_save_error), style = MaterialTheme.typography.bodySmall, color = colors.statusAlert)
     }
     if (state.inputError) {
         Spacer(Modifier.height(8.dp))
@@ -800,6 +819,7 @@ private fun CuffEntry(state: CalibrationUi, onSubmit: (Int?, Int?, Int?) -> Unit
         stringResource(if (state.round < 3) R.string.bp_next_round else R.string.bp_finish),
         onClick = { onSubmit(sys.toIntOrNull(), dia.toIntOrNull(), pulse.toIntOrNull()) },
         color = colors.bp,
+        enabled = !state.savingCuff && sys.isNotBlank() && dia.isNotBlank(),
     )
 }
 

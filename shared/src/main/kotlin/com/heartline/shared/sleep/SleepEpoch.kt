@@ -219,6 +219,13 @@ class SleepEpochAccumulator(
         return drained
     }
 
+    /** Clears all buffered motion and heart-rate epoch buckets and sequence counters. */
+    fun clear() {
+        motBuckets.clear()
+        hrBuckets.clear()
+        hrSeq = 0
+    }
+
     private fun summarizeEpoch(epochStart: Long): SleepEpoch {
         val mot = motBuckets[epochStart]
         val hr = hrBuckets[epochStart]

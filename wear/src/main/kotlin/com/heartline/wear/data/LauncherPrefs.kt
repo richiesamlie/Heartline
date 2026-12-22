@@ -19,6 +19,12 @@ class LauncherPrefs(context: Context) {
         prefs.getString(KEY, null).orEmpty().split(',').mapNotNull { n -> Metric.entries.firstOrNull { it.name == n } }
 
     @Synchronized
+    fun reset() {
+        prefs.edit().clear().apply()
+        state.value = emptyList()
+    }
+
+    @Synchronized
     fun toggle(metric: Metric) {
         val next = if (metric in state.value) state.value - metric else state.value + metric
         prefs.edit().putString(KEY, next.joinToString(",") { it.name }).apply()

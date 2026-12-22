@@ -41,6 +41,11 @@ class RecordRepository internal constructor(
 ) : RecordSink {
     private val writeLock = Mutex()
 
+    fun observeRange(fromMs: Long, untilMs: Long): Flow<List<HealthRecord>> =
+        dao.observeRange(fromMs, untilMs).map { list -> list.mapNotNull { it.decode() } }
+
+    fun previousReading(beforeMs: Long): Flow<Long?> = dao.previousReading(beforeMs)
+
     fun observe(kind: RecordKind): Flow<List<HealthRecord>> = dao.observe(kind).map { list -> list.mapNotNull { it.decode() } }
 
     fun observeLatest(kind: RecordKind, limit: Int): Flow<List<HealthRecord>> =

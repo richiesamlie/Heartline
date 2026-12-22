@@ -106,7 +106,13 @@ data class HealthAlert(
      */
     val vital: VitalAlert? = null,
     /** The value behind a vital notice: SpO2 in %, or the temperature change in °C. */
-    val value: Float? = null
+    val value: Float? = null,
+    /** Set for a phone-confirmed cuff follow-up. Keeps the v1 kind as a compatibility field. */
+    val bpRecordId: String? = null,
+    val bpSystolic: Int? = null,
+    val bpDiastolic: Int? = null,
+    /** Whether Wear OS accepted this event's notification. Older senders leave it unknown. */
+    val watchPosted: Boolean? = null
 )
 
 /**

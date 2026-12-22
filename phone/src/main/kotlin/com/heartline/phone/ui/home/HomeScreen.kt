@@ -19,11 +19,20 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import com.heartline.bubbles.icons.Bedtime
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,9 +45,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.heartline.datalayer.headline
 import com.heartline.phone.R
 import com.heartline.phone.format.label
 import com.heartline.phone.link.WatchLinkUi
+import com.heartline.phone.report.interpretation
 import com.heartline.phone.summary.TileValue
 import com.heartline.phone.ui.bp.bpCategory
 import com.heartline.phone.ui.components.IconBadge
@@ -47,6 +58,7 @@ import com.heartline.phone.ui.components.MiniWave
 import com.heartline.phone.ui.components.ReachabilityScaffold
 import com.heartline.phone.ui.components.ResultBadge
 import com.heartline.phone.ui.components.RoundedCard
+import com.heartline.phone.ui.components.SectionHeader
 import com.heartline.phone.ui.components.WatchLinkCard
 import com.heartline.phone.ui.components.gutter
 import com.heartline.phone.ui.components.icon
@@ -70,6 +82,9 @@ fun HomeScreen(
     /** A downloaded update waiting to be installed. */
     updateReady: String? = null,
     onUpdates: () -> Unit = {},
+    unread: Int = state.hrMeta?.unreadAlerts ?: 0,
+    onAlerts: () -> Unit = {},
+    today: (@Composable () -> Unit)? = null,
     onInstallUpdate: () -> Unit = onUpdates,
 ) {
     val latest = state.latestEcg
@@ -81,12 +96,20 @@ fun HomeScreen(
     }
     ReachabilityScaffold(
         title = homeGreeting(state),
-        subtitle = connectedName?.let { stringResource(R.string.home_watch_connected, it) },
+        subtitle = connectedName?.let { stringResource(R.string.home_watch_connected, it.substringBeforeLast(" (")) },
         listState = listState,
+        actions = {
+            IconButton(onClick = onAlerts) {
+                BadgedBox(badge = { if (unread > 0) Badge { Text(unread.toString()) } }) {
+                    Icon(Icons.Rounded.Notifications, stringResource(R.string.alerts_title), tint = HeartlineTheme.colors.primary)
+                }
+            }
+        },
     ) {
         if (watchLink != null && watchLink.probe != PeerProbe.REACHABLE) {
             item { WatchLinkCard(watchLink, onRetry = onWatchRetry, onOpenWatch = onOpenWatch, modifier = Modifier.gutter()) }
         }
+        today?.let { content -> item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { content() } } }
         updateReady?.let { version ->
             item {
                 RoundedCard(Modifier.gutter()) {
@@ -101,14 +124,18 @@ fun HomeScreen(
         // A watch on another version runs other monitoring algorithms: its notices may not match this app.
         versionMismatch?.let { (watch, phone) ->
             item {
-                RoundedCard(Modifier.gutter()) {
-                    com.heartline.phone.ui.components.CardTitle(stringResource(R.string.home_watch_version_title))
+                var expanded by rememberSaveable { mutableStateOf(false) }
+                RoundedCard(Modifier.gutter(), onClick = { expanded = !expanded }) {
+                    com.heartline.phone.ui.components.CardTitle(stringResource(R.string.home_watch_version_title) + if (expanded) "  −" else "  +")
                     Spacer(Modifier.height(6.dp))
-                    SmallCaption(stringResource(R.string.home_watch_version_text, watch, phone))
+                    if (expanded) SmallCaption(stringResource(R.string.home_watch_version_text, watch, phone))
                     Spacer(Modifier.height(12.dp))
                     com.heartline.phone.ui.components.TonalPillButton(stringResource(R.string.home_watch_version_action), onClick = onUpdates)
                 }
             }
+        }
+        item {
+            SectionHeader(stringResource(R.string.dash_health))
         }
         item {
             MetricCard(
@@ -120,8 +147,9 @@ fun HomeScreen(
                 if (latest == null) {
                     SmallCaption(stringResource(R.string.ecg_empty_title))
                 } else {
+                    latest.toSummary().interpretation.headline()?.let { Text(stringResource(it), color = HeartlineTheme.colors.onBackground) }
                     ResultBadge(latest.result)
-                    latest.averageBpm?.let {
+                    latest.summaryBpm?.let {
                         Spacer(Modifier.height(4.dp))
                         SmallCaption(stringResource(R.string.ecg_bpm_value, it))
                     }
@@ -485,7 +513,7 @@ private fun StatusPill(text: String, color: Color) {
 
 @Composable
 private fun SmallCaption(text: String) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = HeartlineTheme.colors.onSurfaceVariant, maxLines = 2)
+    Text(text, style = MaterialTheme.typography.bodySmall, color = HeartlineTheme.colors.onSurfaceVariant, maxLines = Int.MAX_VALUE)
 }
 
 /** Samsung Health-style tile: coloured icon, metric name and time, then free content. */
@@ -530,7 +558,7 @@ private fun CompactCardShell(
                     title,
                     style = MaterialTheme.typography.titleSmall,
                     color = colors.onBackground,
-                    maxLines = 2,
+                    maxLines = Int.MAX_VALUE,
                     modifier = Modifier.weight(1f).padding(top = 4.dp),
                 )
                 Spacer(Modifier.width(8.dp))

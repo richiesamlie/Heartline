@@ -85,8 +85,22 @@ data class HeartRateUi(
     val dayByActivity: Map<HrContext, List<RangeBucket>> = emptyMap(),
     /** The link to the report of rises after getting up; null until a pattern was found. */
     val postural: PosturalBanner? = null,
+    val today: LocalDate = LocalDate.now(),
 ) {
-    fun toShareSummary() = HeartRateShareSummary(latestBpm, latestTime, restingBpm, minBpm, maxBpm, week, weekDates, hrvTodayMs)
+    fun toShareSummary() = HeartRateShareSummary(
+        latestBpm = latestBpm,
+        latestTime = latestTime,
+        restingBpm = restingBpm,
+        minBpm = minBpm,
+        maxBpm = maxBpm,
+        week = week,
+        weekDates = weekDates,
+        hrvTodayMs = hrvTodayMs,
+        today = today,
+        day = day,
+        dayByActivity = dayByActivity,
+        month = month,
+    )
 }
 
 data class AlertUi(
@@ -108,6 +122,8 @@ data class AlertUi(
     val value: Float? = null,
     /** Sent by a watch app version other than the phone's (older algorithms), or null. */
     val otherWatchVersion: String? = null,
+    val event: com.heartline.shared.hr.HealthAlert? = null,
+    val phonePosted: Boolean? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -176,6 +192,7 @@ class HeartRateViewModel(
             val zoneMinutes = if (zoneBounds.isNotEmpty()) HeartSummaries.zones(todays, zoneBounds) else emptyList()
             val exercise = todays.filter { it.activity == HrContext.EXERCISE }
             HeartRateUi(
+                today = currentToday,
                 latestBpm = latest?.avgBpm,
                 latestTime = latest?.let { "${formatter.date(it.minuteStartMs)} ${formatter.time(it.minuteStartMs)}" },
                 restingBpm = HeartSummaries.resting(todays),
@@ -230,8 +247,28 @@ class AlertsViewModel(
         list.map { it.toUi(HeartSummaries.ecgFollowUp(it, recordings)) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    fun markRead(id: String) = viewModelScope.launch { repository.markAlertRead(id) }
+
     fun markRead() = viewModelScope.launch { repository.markAlertsRead() }
 
     private fun AlertRecord.toUi(ecgRegular: Boolean?) =
-        AlertUi(id, kind, formatter.date(atMs), formatter.time(atMs), bpm, windowCount, read, threshold, context, ecgRegular, normal, trend, vital, value, watchVersion?.takeIf { it != phoneVersion })
+        AlertUi(
+            id = id,
+            kind = kind,
+            date = formatter.date(atMs),
+            time = formatter.time(atMs),
+            bpm = bpm,
+            windows = windowCount,
+            read = read,
+            threshold = threshold,
+            context = context,
+            ecgRegular = ecgRegular,
+            normal = normal,
+            trend = trend,
+            vital = vital,
+            value = value,
+            otherWatchVersion = watchVersion?.takeIf { it != phoneVersion },
+            event = toHealthAlert(),
+            phonePosted = phonePosted,
+        )
 }

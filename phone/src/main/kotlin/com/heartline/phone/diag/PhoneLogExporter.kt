@@ -317,7 +317,11 @@ class PhoneLogExporter(
             }
             val name = (if (kind == null) file.name else RawSessions.fileName(log.header.startedAtMs, kind, log.header.id)).removeSuffix(".hlbp")
             // Sessions saved before their notes were redacted can still hold the user's names and birth date.
-            zip.entry("sessions/$name/header.json") { it.write(HLog.redact(SessionCsv.header(log.header)).toByteArray()) }
+            val redactedHeader = log.header.copy(
+                notes = log.header.notes.mapValues { (_, v) -> HLog.redact(v) },
+                events = log.header.events.map { e -> e.copy(detail = HLog.redact(e.detail)) },
+            )
+            zip.entry("sessions/$name/header.json") { it.write(SessionCsv.header(redactedHeader).toByteArray()) }
             log.streams.forEach { stream -> zip.entry("sessions/$name/${SessionCsv.fileName(stream)}") { SessionCsv.write(stream, it) } }
         }
     }
@@ -331,7 +335,7 @@ class PhoneLogExporter(
             w.write("id,kind,start,startMs,durationMs,sampleRateHz,sampleCount,note,summary\n")
             all.forEach { r ->
                 val summaryJson = Protocol.json.encodeToString<RecordSummary>(r.summary)
-                w.write(listOf(r.id, r.kind.name, TIME.format(Instant.ofEpochMilli(r.startedAtMs)), r.startedAtMs, r.durationMs, r.sampleRateHz, r.sampleCount, HLog.redact(r.note.orEmpty()), HLog.redact(summaryJson)).joinToString(",") { csv(it.toString()) })
+                w.write(listOf(r.id, r.kind.name, TIME.format(Instant.ofEpochMilli(r.startedAtMs)), r.startedAtMs, r.durationMs, r.sampleRateHz, r.sampleCount, HLog.redact(r.note.orEmpty()), summaryJson).joinToString(",") { csv(it.toString()) })
                 w.write("\n")
             }
             w.flush()

@@ -605,4 +605,35 @@ class HeartRepositoryTest {
         repo.markAlertsRead()
         assertEquals(0, repo.unreadAlertCount.first())
     }
+
+    @Test
+    fun sleepTablesAreErasedByDeleteAllAndIncludedInPreviousReading() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val records = com.heartline.phone.data.RecordRepository(
+            db.records(),
+            com.heartline.phone.data.WaveStore(java.io.File(ctx.cacheDir, "waves-test-${System.nanoTime()}")),
+        )
+        val activityAt = 5_000_000L
+        val epochAt = 6_000_000L
+        repo.storeBatch(
+            HrBatch(
+                id = "sleep-erase-test",
+                minutes = emptyList(),
+                activities = listOf(com.heartline.shared.hr.ActivityChange(activityAt, com.heartline.shared.hr.WatchActivity.ASLEEP)),
+                sleepEpochs = listOf(SleepEpoch(epochAt, nMot = 10, nHr = 5)),
+            ),
+        )
+        repo.replaceSleepStagesForDay(
+            20_000L,
+            listOf(SleepStageEpoch(epochAt, SleepStage.DEEP, 0.05f, 0.15f, 0.75f, 0.05f)),
+        )
+        assertEquals(epochAt, records.previousReading(7_000_000L).first())
+        assertEquals(activityAt, records.previousReading(5_500_000L).first())
+
+        repo.deleteAll()
+        assertTrue(repo.activitiesSinceOnce(0L).isEmpty())
+        assertTrue(repo.allSleepEpochs().isEmpty())
+        assertTrue(repo.allSleepStages().isEmpty())
+        assertEquals(null, records.previousReading(7_000_000L).first())
+    }
 }

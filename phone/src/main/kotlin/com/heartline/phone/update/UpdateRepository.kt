@@ -142,4 +142,8 @@ class UpdateRepository internal constructor(
         }
         return previous
     }
+
+    suspend fun reset() {
+        store.edit { it.clear() }
+    }
 }

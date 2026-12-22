@@ -41,7 +41,12 @@ class PhoneSyncService : WearableListenerService() {
                 HLog.w("Heartline/Sync", "message ${event.path} failed", e)
             }
         }
-        if (event.path == Protocol.MEASURE_STATE || event.path == Protocol.MEASURE_CANCEL) {
+        if (
+            event.path == Protocol.MEASURE_STATE ||
+            event.path == Protocol.MEASURE_CANCEL ||
+            event.path == Protocol.ALERT_RECEIPT ||
+            event.path == Protocol.ERASE_ACK
+        ) {
             scope.launch { handleTask() }
         } else {
             messageQueue.submit(handleTask)

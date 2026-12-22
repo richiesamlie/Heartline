@@ -23,47 +23,65 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import com.heartline.bubbles.icons.EditNote
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.heartline.datalayer.headline
 import com.heartline.phone.R
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyListState
 import com.heartline.phone.report.EcgDetailRows
+import com.heartline.phone.report.analysis
+import com.heartline.phone.report.detailMetrics
+import com.heartline.phone.report.interpretation
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import com.heartline.phone.share.AiTarget
 import com.heartline.phone.ui.components.CardRow
 import com.heartline.phone.ui.components.CardTitle
 import com.heartline.phone.ui.components.Chip
 import com.heartline.phone.ui.components.EcgStrip
 import com.heartline.phone.ui.components.LinkButton
 import com.heartline.phone.ui.components.MiniWave
-import com.heartline.phone.ui.components.PillButton
 import com.heartline.phone.ui.components.ReachabilityScaffold
+import com.heartline.phone.ui.components.ResultActions
 import com.heartline.phone.ui.components.ResultBadge
 import com.heartline.phone.ui.components.RoundedCard
 import com.heartline.phone.ui.components.SectionHeader
 import com.heartline.phone.ui.components.StatColumn
 import com.heartline.phone.ui.components.TonalPillButton
-import com.heartline.phone.format.explanation
+import com.heartline.phone.ui.components.ValueTrend
 import com.heartline.phone.format.label
 import com.heartline.phone.ui.components.gutter
+import com.heartline.phone.ui.history.Guidance
+import com.heartline.phone.ui.share.AssistantTargets
+import com.heartline.phone.ui.share.LocalPdfAssistants
 import com.heartline.phone.ui.theme.HeartlineTheme
+import com.heartline.phone.ui.theme.ink
 import com.heartline.shared.model.EcgResult
+import com.heartline.shared.model.MeasurementQuality
+import com.heartline.shared.model.RecordSummary
+import com.heartline.shared.model.TrendPoint
+import kotlinx.coroutines.launch
 
 @Composable
 fun EcgHomeScreen(
     state: EcgListState,
     onBack: (() -> Unit)? = null,
     onOpenRecord: (String) -> Unit = {},
+    onShareLatest: (() -> Unit)? = null,
     onViewAll: () -> Unit = {},
     onRecordOnWatch: () -> Unit = {},
 ) {
@@ -72,16 +90,24 @@ fun EcgHomeScreen(
         title = stringResource(R.string.metric_ecg),
         subtitle = latest?.let { stringResource(R.string.ecg_last_recorded, "${it.date} ${it.time}") },
         onBack = onBack,
+        actions = { if (latest != null && onShareLatest != null) ResultActions(onShareLatest) },
     ) {
         if (latest == null) {
-            if (!state.loading) item { EmptyCard(stringResource(R.string.ecg_empty_title), stringResource(R.string.ecg_empty_body)) }
+            if (state.loading) {
+                item { LinearProgressIndicator(Modifier.fillMaxWidth().gutter()) }
+            } else {
+                item { EmptyCard(stringResource(R.string.ecg_empty_title), stringResource(R.string.ecg_empty_body)) }
+            }
         } else {
             item {
                 RoundedCard(Modifier.gutter(), onClick = { onOpenRecord(latest.id) }) {
                     CardTitle(stringResource(R.string.ecg_latest))
                     Spacer(Modifier.height(14.dp))
+                    latest.toSummary().interpretation.headline()?.let {
+                        Text(stringResource(it), style = MaterialTheme.typography.titleLarge, color = HeartlineTheme.colors.onBackground)
+                    }
                     ResultBadge(latest.result, large = true)
-                    latest.averageBpm?.let {
+                    latest.summaryBpm?.let {
                         Text(
                             stringResource(R.string.ecg_bpm_value, it),
                             style = MaterialTheme.typography.bodyMedium,
@@ -104,6 +130,29 @@ fun EcgHomeScreen(
             }
         }
         item { TonalPillButton(stringResource(R.string.action_record_on_watch), onClick = onRecordOnWatch, modifier = Modifier.gutter(), color = HeartlineTheme.colors.ecg) }
+        if (state.records.size > 1) {
+            item {
+                RoundedCard(Modifier.gutter()) {
+                    CardTitle(stringResource(R.string.trend_ecg))
+                    Spacer(Modifier.height(12.dp))
+                    val records = state.records.take(14).reversed()
+                    val dated = records.all { it.startedAtMs != null }
+                    ValueTrend(
+                        records.mapIndexed { i, r ->
+                            val result = r.toSummary().interpretation
+                            TrendPoint(
+                                at = if (dated) requireNotNull(r.startedAtMs) else i.toLong(),
+                                value = r.summaryBpm?.toFloat(),
+                                unit = "bpm",
+                                quality = if (result.quality == MeasurementQuality.UNKNOWN) MeasurementQuality.USABLE else result.quality,
+                                label = "${r.date} · ${r.time} · ${stringResource(result.headline() ?: r.result.label)}",
+                            )
+                        },
+                        HeartlineTheme.colors.ecg,
+                    )
+                }
+            }
+        }
         item {
             RoundedCard(Modifier.gutter()) {
                 CardTitle(stringResource(R.string.ecg_how_to))
@@ -123,18 +172,9 @@ fun EcgHomeScreen(
             }
         }
         if (state.records.isNotEmpty()) {
-            item { SectionHeader(stringResource(R.string.ecg_recent)) }
-            item {
-                RoundedCard(Modifier.gutter(), contentPadding = 0.dp) {
-                    val recent = state.records.take(4)
-                    recent.forEachIndexed { i, record ->
-                        EcgRecordRow(record, showDivider = i < recent.lastIndex, onClick = { onOpenRecord(record.id) })
-                    }
-                }
-            }
             item {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    LinkButton(stringResource(R.string.action_view_all), onClick = onViewAll)
+                    LinkButton(stringResource(R.string.tab_history), onClick = onViewAll)
                 }
             }
         }
@@ -156,7 +196,7 @@ private fun StepNumber(n: Int) {
         contentAlignment = Alignment.Center,
         modifier = Modifier.size(26.dp).clip(CircleShape).background(HeartlineTheme.colors.ecg),
     ) {
-        Text("$n", style = MaterialTheme.typography.labelMedium, color = androidx.compose.ui.graphics.Color.White)
+        Text("$n", style = MaterialTheme.typography.labelMedium, color = HeartlineTheme.colors.ecg.ink())
     }
 }
 
@@ -165,7 +205,7 @@ fun EcgRecordRow(record: EcgRecordUi, showDivider: Boolean, onClick: () -> Unit)
     val colors = HeartlineTheme.colors
     CardRow(
         title = stringResource(record.result.label),
-        subtitle = listOfNotNull(record.date, record.time, record.averageBpm?.let { stringResource(R.string.ecg_bpm_value, it) })
+        subtitle = listOfNotNull(record.date, record.time, record.summaryBpm?.let { stringResource(R.string.ecg_bpm_value, it) })
             .joinToString(" · "),
         leading = {
             Box(Modifier.size(10.dp).clip(CircleShape).background(colors.severity(record.result.severity)))
@@ -236,16 +276,44 @@ fun EcgHistoryScreen(
 fun EcgDetailScreen(
     record: EcgRecordUi,
     onBack: (() -> Unit)? = null,
-    onSharePdf: () -> Unit = {},
+    onShare: () -> Unit = {},
+    onHistory: (() -> Unit)? = null,
+    onRepeat: (() -> Unit)? = null,
     onDelete: () -> Unit = {},
     onEditSymptoms: () -> Unit = {},
+    onAsk: ((AiTarget) -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
 ) {
     val colors = HeartlineTheme.colors
+    val summary = record.toSummary()
+    val interpretation = summary.interpretation
+    val finding = interpretation.headline()
+    val res = LocalContext.current.resources
+    val scope = rememberCoroutineScope()
+    val inset = with(LocalDensity.current) { 72.dp.roundToPx() }
     ReachabilityScaffold(
-        title = stringResource(record.result.label),
-        subtitle = "${record.date} · ${record.time}",
+        title = stringResource(finding ?: record.result.label),
+        subtitle = listOfNotNull(
+            if (finding != null) stringResource(com.heartline.datalayer.R.string.ecg_classification, stringResource(record.result.label)) else null,
+            "${record.date} · ${record.time}",
+        ).joinToString("\n"),
         onBack = onBack,
+        actions = {
+            ResultActions(
+                share = onShare,
+                edit = onEditSymptoms,
+                details = record.metrics?.let {
+                    {
+                        // Header, stats, optional trace items, interpretation and guidance.
+                        val traceItems = listOf(record.waveNote != null, record.samples?.isNotEmpty() == true && record.sampleRateHz > 0).count { it }
+                        scope.launch { listState.animateScrollToItem(4 + traceItems, -inset) }
+                        Unit
+                    }
+                },
+                history = onHistory,
+                delete = onDelete,
+            )
+        },
         listState = listState,
     ) {
         item {
@@ -253,7 +321,7 @@ fun EcgDetailScreen(
                 Row {
                     StatColumn(
                         stringResource(R.string.ecg_avg_hr),
-                        record.averageBpm?.let { stringResource(R.string.ecg_bpm_value, it) } ?: "–",
+                        record.summaryBpm?.let { stringResource(R.string.ecg_bpm_value, it) } ?: "–",
                         Modifier.weight(1f),
                     )
                     StatColumn(stringResource(R.string.ecg_duration), "${record.durationSec} ${stringResource(R.string.unit_seconds)}", Modifier.weight(1f))
@@ -261,22 +329,61 @@ fun EcgDetailScreen(
             }
         }
         val samples = record.samples
-        if (samples != null) {
+        record.waveNote?.let { note ->
+            item {
+                RoundedCard(Modifier.gutter()) {
+                    Text(stringResource(note), style = MaterialTheme.typography.bodyMedium, color = colors.onBackground)
+                }
+            }
+        }
+        if (samples != null && samples.isNotEmpty() && record.sampleRateHz > 0) {
             item {
                 EcgStripCard(samples, record.sampleRateHz, noisySeconds = record.metrics?.noisySeconds.orEmpty())
             }
         }
-        record.metrics?.let { metrics ->
+        item {
+            RoundedCard(Modifier.gutter()) {
+                CardTitle(stringResource(R.string.ecg_about_result))
+                Spacer(Modifier.height(10.dp))
+                interpretation.analysis(res, record.metrics).forEachIndexed { index, text ->
+                    Text(
+                        text,
+                        style = if (index == 2) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleSmall,
+                        color = if (index == 2 && interpretation.disagreement) colors.statusWarn else colors.onBackground,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                record.metrics?.let { m ->
+                    Spacer(Modifier.height(12.dp))
+                    Text(stringResource(com.heartline.datalayer.R.string.ecg_quality_score, m.qualityScore), style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+        }
+        item {
+            Guidance(
+                RecordSummary.Ecg(record.summaryBpm, record.result, 0f, record.symptoms, record.metrics),
+                Modifier.gutter(),
+            )
+        }
+        summary.detailMetrics?.let { metrics ->
             item {
-                val res = LocalContext.current.resources
-                val rows = remember(metrics) { EcgDetailRows.rows(res, metrics) }
                 RoundedCard(Modifier.gutter()) {
                     CardTitle(stringResource(R.string.ecg_details_title))
-                    Spacer(Modifier.height(8.dp))
-                    rows.forEach { (label, value) ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.Top) {
-                            Text(label, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, modifier = Modifier.weight(0.45f))
-                            Text(value, style = MaterialTheme.typography.bodyMedium, color = colors.onBackground, modifier = Modifier.weight(0.55f))
+                    val large = LocalDensity.current.fontScale > 1.2f
+                    // Phone second opinion is shown above with AF-score gating; keep Algorithm 4 beat breakdown rows here.
+                    EcgDetailRows.rows(res, metrics.copy(secondOpinion = null)).forEach { (label, value) ->
+                        val spacing = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                        if (large || value.length > 20 || label.length > 28) {
+                            Column(spacing) {
+                                Text(label, style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                                Text(value, color = colors.onBackground)
+                            }
+                        } else {
+                            Row(spacing, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Text(label, Modifier.weight(1f), color = colors.onSurfaceVariant)
+                                Text(value, color = colors.onBackground, style = MaterialTheme.typography.titleSmall)
+                            }
                         }
                     }
                 }
@@ -307,29 +414,19 @@ fun EcgDetailScreen(
                 }
             }
         }
-        item {
-            RoundedCard(Modifier.gutter()) {
-                CardTitle(stringResource(R.string.ecg_about_result))
-                Spacer(Modifier.height(8.dp))
-                Text(stringResource(record.result.explanation), style = MaterialTheme.typography.bodyMedium, color = colors.onBackground)
-                Spacer(Modifier.height(12.dp))
-                Text(stringResource(R.string.not_a_diagnosis), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            }
+        onAsk?.let { ask ->
+            item { Box(Modifier.gutter()) { AssistantTargets(LocalPdfAssistants.current, ask) } }
         }
-        item {
-            Column(Modifier.gutter().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                PillButton(stringResource(R.string.action_share_pdf), onClick = onSharePdf)
-                Spacer(Modifier.height(4.dp))
-                LinkButton(stringResource(R.string.action_delete), onClick = onDelete, color = colors.statusAlert)
-            }
+        onRepeat?.let { repeat ->
+            item { TonalPillButton(stringResource(R.string.measure_again), repeat, Modifier.gutter(), color = colors.ecg) }
         }
     }
 }
 
-
 /** The full recording on ECG paper; scrolls horizontally like a printed strip. */
 @Composable
 fun EcgStripCard(samples: FloatArray, sampleRateHz: Int, modifier: Modifier = Modifier, noisySeconds: List<Int> = emptyList()) {
+    var zoom by rememberSaveable { mutableStateOf(1) }
     RoundedCard(modifier.gutter(), contentPadding = 0.dp) {
         Box(
             Modifier
@@ -341,11 +438,12 @@ fun EcgStripCard(samples: FloatArray, sampleRateHz: Int, modifier: Modifier = Mo
             EcgStrip(
                 samples,
                 sampleRateHz,
-                mmSize = 3.4.dp,
+                mmSize = (3.4f * zoom).dp,
                 contentDescription = stringResource(R.string.a11y_ecg_strip, durationSec),
                 noisySeconds = noisySeconds,
             )
         }
+        LinkButton(stringResource(com.heartline.datalayer.R.string.ecg_zoom, zoom), { zoom = if (zoom == 1) 2 else 1 }, Modifier.gutter())
         Text(
             if (noisySeconds.isEmpty()) stringResource(R.string.ecg_strip_caption) else stringResource(R.string.ecg_strip_caption) + " " + stringResource(R.string.ecg_noise_legend),
             style = MaterialTheme.typography.bodySmall,

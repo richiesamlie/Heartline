@@ -633,8 +633,7 @@ class VitalsWorker(context: Context, params: WorkerParameters) :
             output.enqueueBatch(HrBatch(UUID.randomUUID().toString(), emptyList(), spo2 = spo2Samples, skinTemp = temps, vitals = limits, spo2Attempts = attempts))
         }
         alerts.forEach {
-            output.enqueueAlert(it)
-            output.notify(it)
+            output.deliver(it)
         }
         if (spo2Samples.isNotEmpty() || temps.isNotEmpty() || alerts.isNotEmpty()) {
             HLog.i(TAG, "vitals: context=$context spo2=${spo2Samples.map { it.percent }} temp=${temps.map { it.skinC }} alerts=${alerts.map { it.vital }}")

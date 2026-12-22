@@ -6,6 +6,7 @@ package com.heartline.shared.bp
 import com.heartline.shared.dsp.Biquad
 import com.heartline.shared.dsp.filtFilt
 import com.heartline.shared.dsp.forwardFillNonFinite
+import com.heartline.shared.dsp.hasAcceptableNonFiniteGaps
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -397,9 +398,13 @@ class HybridBpModel(private val embedder: PpgEmbedder = MorphologyEmbedder) {
 object PapageiInput {
     const val FS = 125
     const val SEGMENT = FS * 10
+    private const val MAX_GAP_SECONDS = 0.25
+    private const val MAX_GAP_SHARE = 0.05
 
     fun segments(raw: FloatArray, fs: Int, polarity: Boolean? = null): List<FloatArray> {
         if (fs <= 0 || raw.size < fs * 10 || raw.size < 2) return emptyList()
+        val maxGapRun = maxOf(2, (MAX_GAP_SECONDS * fs).toInt())
+        if (raw.none { it.isFinite() }) return emptyList()
         val finite = raw.forwardFillNonFinite()
         val filtered = finite.filtFilt(Biquad.highPass(0.5, fs.toDouble()), Biquad.lowPass(12.0, fs.toDouble()))
         val x = if (PpgFeatures.shouldInvert(finite, filtered, polarity)) FloatArray(filtered.size) { -filtered[it] } else filtered
@@ -420,6 +425,9 @@ object PapageiInput {
             smooth[i] * (1 - f) + smooth[i + 1] * f
         }
         return (0..resampled.size - SEGMENT step SEGMENT).mapNotNull { start ->
+            val srcFrom = (start.toLong() * fs / FS).toInt().coerceIn(0, raw.size)
+            val srcTo = (((start + SEGMENT).toLong() * fs) / FS).toInt().coerceIn(srcFrom, raw.size)
+            if (!raw.hasAcceptableNonFiniteGaps(srcFrom, srcTo, maxGapRun, MAX_GAP_SHARE)) return@mapNotNull null
             val seg = resampled.copyOfRange(start, start + SEGMENT)
             if (seg.any { !it.isFinite() }) return@mapNotNull null
             val mean = seg.average().toFloat()

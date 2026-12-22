@@ -76,7 +76,24 @@ object SampleData {
         bpm: Int,
         symptoms: List<Symptom> = emptyList(),
         samples: FloatArray? = null,
-    ) = EcgRecordUi(id, month, date, time, result, bpm, symptoms, 30, SyntheticEcg.SAMPLE_RATE_HZ, samples, samples?.let { metrics(it) })
+    ) = EcgRecordUi(
+        id,
+        month,
+        date,
+        time,
+        result,
+        bpm,
+        symptoms,
+        30,
+        SyntheticEcg.SAMPLE_RATE_HZ,
+        samples,
+        samples?.let { metrics(it) },
+        startedAtMs = when (id) {
+            "e1" -> java.time.Instant.parse("2026-09-24T09:41:05Z").toEpochMilli()
+            "e2" -> java.time.Instant.parse("2026-09-21T22:15:05Z").toEpochMilli()
+            else -> null
+        },
+    )
 
     /** Real analysis of the sample waveform, with a fixed recording time (24 Sep 2026, 09:41:05 UTC). */
     private fun metrics(samples: FloatArray) = com.heartline.shared.ecg.EcgAnalyzer.analyze(
@@ -95,6 +112,26 @@ object SampleData {
             record("e6", "August 2026", "Aug 22", "1:47 PM", EcgResult.HIGH_HEART_RATE, 126),
             record("e7", "August 2026", "Aug 3", "9:05 AM", EcgResult.SINUS_RHYTHM, 70),
         )
+    }
+
+    val fastEcg: EcgRecordUi by lazy {
+        val wave = ecg(104.0)
+        val analysis = metrics(wave).copy(
+            algorithm = 3,
+            averageBpm = 104,
+            minBpm = 101,
+            maxBpm = 107,
+            qualityScore = 99,
+            beats = 52,
+            meanRrMs = 574,
+            prMs = 128,
+            sdnnMs = 14,
+            rmssdMs = 23,
+            note = com.heartline.shared.model.EcgNote.SINUS_FAST,
+            poorReason = com.heartline.shared.model.EcgPoorReason.NONE,
+            secondOpinion = EcgResult.INCONCLUSIVE,
+        )
+        ecgRecords.first().copy(result = EcgResult.INCONCLUSIVE, averageBpm = 104, samples = wave, metrics = analysis)
     }
 
     val ecgList get() = EcgListState(ecgRecords, loading = false)
@@ -123,6 +160,7 @@ object SampleData {
         val day = com.heartline.shared.hr.HrBuckets.of(minutes, 30)
         val week = (0 until 7).map { i -> com.heartline.shared.hr.RangeBucket(i, 48 + i % 3, 118 + (i * 7) % 20, 66) }
         HeartRateUi(
+            today = java.time.LocalDate.of(2026, 9, 21),
             latestBpm = 64,
             latestTime = "Today 9:41 AM",
             restingBpm = 56,

@@ -105,7 +105,7 @@ class ReportExportTest {
     }
 
     @Test
-    fun posturalPainterReportsOmittedRowsWhenFortyRisesOverflowPage() {
+    fun posturalPainterPaginatesWhenFortyFiveRisesOverflowFirstPage() {
         val base = com.heartline.phone.report.PosturalReportBuilder(context, "0.1.0", java.time.ZoneOffset.UTC, java.util.Locale.US)
             .data(SampleData.posturalReport, name = "Alex")
         val longRows = List(45) { i ->
@@ -113,13 +113,21 @@ class ReportExportTest {
         }
         val overflowing = base.copy(rows = longRows)
         val painter = com.heartline.phone.report.PosturalReportPainter()
-        val omitted = painter.omittedRowCount(overflowing)
-        assertTrue("expected omitted > 0 for 45 rows, was $omitted", omitted > 0)
         val bitmap = Bitmap.createBitmap(
             com.heartline.phone.report.PosturalReportPainter.PAGE_WIDTH,
             com.heartline.phone.report.PosturalReportPainter.PAGE_HEIGHT,
             Bitmap.Config.ARGB_8888,
         )
-        painter.draw(Canvas(bitmap), overflowing)
+        val afterPage1 = painter.draw(Canvas(bitmap), overflowing, 0)
+        assertTrue("expected first page to draw some rows and defer rest, was $afterPage1", afterPage1 in 1 until overflowing.rows.size)
+        var next = afterPage1
+        var pages = 1
+        while (next < overflowing.rows.size && pages < 10) {
+            val advanced = painter.draw(Canvas(bitmap), overflowing, next)
+            assertTrue("expected pagination progress beyond $next, got $advanced", advanced > next)
+            next = advanced
+            pages++
+        }
+        assertEquals(overflowing.rows.size, next)
     }
 }

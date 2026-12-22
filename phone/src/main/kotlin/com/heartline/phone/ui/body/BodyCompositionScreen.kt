@@ -6,11 +6,6 @@ package com.heartline.phone.ui.body
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -20,39 +15,40 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
-import com.heartline.bubbles.icons.ExpandLess
-import com.heartline.bubbles.icons.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -61,92 +57,157 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.heartline.bubbles.icons.AccessibilityNew
+import com.heartline.bubbles.icons.DonutLarge
+import com.heartline.bubbles.icons.ExpandLess
+import com.heartline.bubbles.icons.ExpandMore
+import com.heartline.bubbles.icons.FitnessCenter
+import com.heartline.bubbles.icons.LocalFireDepartment
+import com.heartline.bubbles.icons.MonitorWeight
+import com.heartline.bubbles.icons.WaterDrop
 import com.heartline.phone.R
+import com.heartline.phone.share.reportTime
 import com.heartline.phone.ui.components.CardTitle
-import com.heartline.phone.ui.components.Chip
+import com.heartline.phone.ui.components.MetricValue
 import com.heartline.phone.ui.components.ReachabilityScaffold
+import com.heartline.phone.ui.components.ResultActions
 import com.heartline.phone.ui.components.RoundedCard
-import com.heartline.phone.ui.components.SectionHeader
 import com.heartline.phone.ui.components.TonalPillButton
+import com.heartline.phone.ui.components.ValueTrend
 import com.heartline.phone.ui.components.gutter
 import com.heartline.phone.ui.ecg.EmptyCard
+import com.heartline.phone.ui.history.details
+import com.heartline.phone.ui.history.displayValue
+import com.heartline.phone.ui.history.summaryRequest
+import com.heartline.phone.ui.share.AssistantTargets
+import com.heartline.phone.ui.share.ExportTrend
+import com.heartline.phone.ui.share.LocalAssistants
+import com.heartline.phone.ui.share.ShareRequest
 import com.heartline.phone.ui.theme.HeartlineColors
 import com.heartline.phone.ui.theme.HeartlineTheme
+import com.heartline.phone.ui.theme.LocalReduceMotion
 import com.heartline.shared.body.BodyLevel
 import com.heartline.shared.body.BodyRange
 import com.heartline.shared.body.BodyReport
-import com.heartline.shared.body.BodyType
+import com.heartline.shared.model.RecordSummary
+import com.heartline.shared.model.TrendPoint
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/**
- * Body composition, one long page that reveals more as it scrolls (the title collapses into the
- * top bar): a hero ring of the latest result, the weight / body fat / muscle / fat mass trend,
- * a card per measure with its reference range and change, the body type grid, the sensor's own
- * values and the history. Every block animates in as it scrolls into view.
- */
 @Composable
 fun BodyCompositionScreen(
     state: BodyDetailUi,
     onBack: (() -> Unit)? = null,
+    onHistory: (() -> Unit)? = null,
+    onReports: (() -> Unit)? = null,
     onMeasureOnWatch: (() -> Unit)? = null,
     animate: Boolean = true,
     listState: LazyListState = rememberLazyListState(),
     advancedOpen: Boolean = false,
+    onDelete: (() -> Unit)? = null,
+    onShare: ((ShareRequest) -> Unit)? = null,
 ) {
     val colors = HeartlineTheme.colors
     val color = colors.body
     val latest = state.latest
+    val motion = animate && !LocalReduceMotion.current
+    val available = BodyTrend.entries.filter { option -> state.entries.any { it.report.reliable && option.of(it.report) != null } }
+    var selected by rememberSaveable { mutableStateOf(BodyTrend.BODY_FAT) }
+    val trend = selected.takeIf { latest != null && it.of(latest.report) != null } ?: available.firstOrNull() ?: BodyTrend.BODY_FAT
+    var span by rememberSaveable { mutableStateOf(BodySpan.QUARTER) }
+    val context = LocalContext.current
+    fun request(entry: BodyEntryUi): ShareRequest {
+        val report = entry.report
+        val points = state.points(trend, span)
+        val chart = if (!report.reliable || points.size < 2) {
+            null
+        } else {
+            ExportTrend(
+                context.getString(trend.label) + " · " + context.getString(span.label),
+                trend.unit,
+                points,
+            )
+        }
+        val raw = entry.raw ?: RecordSummary.BodyComposition(
+            report.bodyFatPercent,
+            report.skeletalMuscleKg,
+            report.bodyWaterKg,
+            report.bmrKcal,
+            report.weightKg,
+            report.heightCm,
+            report.fatMassKg,
+            report.skeletalMusclePercent,
+            report.fatFreeMassKg,
+            report.fatFreePercent,
+            report.impedanceOhm,
+            report.phaseAngleDeg,
+        )
+        val lines = listOf(reportTime(entry.atMs), raw.displayValue(context.resources, false)) + raw.details(context.resources, false)
+        val assessment = when {
+            !report.reliable -> context.getString(R.string.body_unreliable)
+            !report.hasReference -> context.getString(R.string.body_no_reference)
+            else -> listOfNotNull(
+                report.fatLevel?.let { context.getString(R.string.body_fat_percent) + " · " + context.getString(it.label) },
+                report.muscleLevel?.let { context.getString(R.string.body_trend_muscle) + " · " + context.getString(it.label) },
+            ).joinToString(" · ").ifEmpty { context.getString(R.string.body_no_reference) }
+        }
+        return summaryRequest(
+            context,
+            "BODY_COMPOSITION",
+            context.getString(R.string.metric_body),
+            (lines + assessment + context.getString(R.string.not_a_diagnosis)).distinct().joinToString("\n"),
+            chart,
+        ).copy(readingText = lines.joinToString("\n"), assessment = assessment)
+    }
     ReachabilityScaffold(
         title = stringResource(R.string.metric_body),
         subtitle = latest?.let { stringResource(R.string.bp_last_measured, "${it.date} ${it.time}") },
         onBack = onBack,
         listState = listState,
+        actions = {
+            if (latest != null && onShare != null) {
+                ResultActions(
+                    share = { onShare(request(latest)) },
+                    history = onHistory,
+                    delete = onDelete,
+                )
+            }
+        },
     ) {
-        onMeasureOnWatch?.let { measure ->
-            item { TonalPillButton(stringResource(R.string.action_measure_on_watch), onClick = measure, modifier = Modifier.gutter(), color = color) }
-        }
         if (latest == null) {
             item { EmptyCard(stringResource(R.string.ecg_empty_title), stringResource(R.string.metric_empty_body)) }
         } else {
             val r = latest.report
-            val prev = state.previous?.report
-            item(key = "hero") { Appear(animate) { t -> HeroCard(r, color, t) } }
-            if (state.entries.size >= 2) item(key = "trend") { Appear(animate) { t -> TrendCard(state, color, t, animate) } }
-            item(key = "measures") { SectionHeader(stringResource(R.string.body_section_measures)) }
-            val stats = buildList {
-                r.weightKg?.let { add(StatUi(R.string.body_weight, it, "kg", prev?.weightKg, null, better = 0)) }
-                r.bmi?.let { add(StatUi(R.string.body_bmi, it, "", prev?.bmi, r.ranges.bmi to it, better = 0)) }
-                add(StatUi(R.string.body_fat_percent, r.bodyFatPercent, "%", prev?.bodyFatPercent, r.ranges.bodyFat?.let { it to r.bodyFatPercent }, better = -1))
-                r.fatMassKg?.let { add(StatUi(R.string.body_fat_mass, it, "kg", prev?.fatMassKg, null, better = -1)) }
-                r.skeletalMuscleKg?.let { add(StatUi(R.string.body_trend_muscle, it, "kg", prev?.skeletalMuscleKg, r.ranges.muscle?.let { m -> r.skeletalMusclePercent?.let { p -> m to p } }, better = 1)) }
-                r.bodyWaterKg?.let { add(StatUi(R.string.detail_water, it, "kg", prev?.bodyWaterKg, r.ranges.water?.let { w -> r.bodyWaterPercent?.let { p -> w to p } }, better = 0)) }
-                r.bmrKcal?.let { add(StatUi(R.string.detail_bmr, it.toFloat(), "kcal", prev?.bmrKcal?.toFloat(), null, better = 0, decimals = 0)) }
-                r.fatFreeMassKg?.let { add(StatUi(R.string.body_fat_free, it, "kg", prev?.fatFreeMassKg, null, better = 1)) }
+            item(key = "overview") { Appear(motion, 240) { BodyOverview(r, trend) } }
+            if (r.reliable && r.shares != null) item(key = "ring") { Appear(motion, 650) { t -> HeroCard(r, color, t) } }
+            item(key = "measures") { BodyTiles(state, trend) { selected = it } }
+            if (r.reliable) {
+                item(key = "trend") { TrendCard(state, color, available, trend, span, { selected = it }, { span = it }) }
+                item(key = "comparison") { CompositionBands(r, colors) }
             }
-            stats.chunked(2).forEachIndexed { i, pair ->
-                item(key = "stats-$i") {
-                    Appear(animate) { t ->
-                        Row(Modifier.gutter(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            pair.forEach { StatCard(it, state.entries, colors, t, Modifier.weight(1f)) }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
-                        }
+            item(key = "advanced") { Appear(motion) { AdvancedCard(r, colors, advancedOpen) } }
+            if (onShare != null) {
+                item {
+                    Box(Modifier.gutter()) {
+                        AssistantTargets(LocalAssistants.current, { onShare(request(latest).copy(destination = it)) }, asText = true)
                     }
                 }
             }
-            r.bodyType?.let { type -> item(key = "type") { Appear(animate) { t -> BodyTypeCard(type, color, t, animate) } } }
-            item(key = "advanced") { Appear(animate) { AdvancedCard(r, colors, advancedOpen) } }
-            item(key = "history-title") { SectionHeader(stringResource(R.string.bp_history)) }
-            item(key = "history") { Appear(animate) { t -> HistoryCard(state.entries.take(12), colors, t) } }
         }
+        onMeasureOnWatch?.let { measure ->
+            item { TonalPillButton(stringResource(R.string.action_measure_on_watch), onClick = measure, modifier = Modifier.gutter(), color = color) }
+        }
+        onReports?.let { open -> item { TonalPillButton(stringResource(R.string.tab_reports), open, Modifier.gutter()) } }
         item {
             Text(
                 stringResource(R.string.about_body),
@@ -160,304 +221,303 @@ fun BodyCompositionScreen(
 
 /** Fades and slides a block in the first time it scrolls into view, and hands its 0 → 1 progress to [content]. */
 @Composable
-private fun Appear(animate: Boolean, durationMs: Int = 900, content: @Composable (Float) -> Unit) {
-    val a = remember { Animatable(if (animate) 0f else 1f) }
-    LaunchedEffect(Unit) { a.animateTo(1f, tween(durationMs, easing = FastOutSlowInEasing)) }
+private fun Appear(animate: Boolean, durationMs: Int = 340, content: @Composable (Float) -> Unit) {
+    var seen by rememberSaveable { mutableStateOf(false) }
+    val a = remember { Animatable(if (animate && !seen) 0f else 1f) }
+    LaunchedEffect(Unit) {
+        seen = true
+        a.animateTo(1f, tween(durationMs, easing = FastOutSlowInEasing))
+    }
     val t = a.value
     Box(Modifier.graphicsLayer { alpha = t.coerceIn(0f, 1f); translationY = (1 - t) * 40.dp.toPx() }) { content(t) }
 }
 
+private fun Float.visiblePrecision() = (this * 10f).roundToInt() / 10f
+
+private fun BodyTrend.formatted(value: Float): String = when (this) {
+    BodyTrend.BMR -> "%,d".format(value.roundToInt())
+    else -> "%.1f".format(value)
+}
+
+@Composable
+private fun BodyOverview(r: BodyReport, trend: BodyTrend) {
+    val c = HeartlineTheme.colors
+    val current = trend.takeIf { it.of(r) != null } ?: BodyTrend.BODY_FAT
+    RoundedCard(Modifier.gutter()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(current.label), color = c.onSurfaceVariant)
+                current.of(r)?.takeIf { it.isFinite() }?.let {
+                    MetricValue(current.formatted(it), current.unit, large = true)
+                }
+                r.weightKg?.takeIf { current != BodyTrend.WEIGHT }?.let { Text("%.1f kg".format(it), style = MaterialTheme.typography.titleMedium) }
+                r.bmi?.takeIf { current != BodyTrend.BMI }?.let { Text("BMI %.1f".format(it), color = c.onSurfaceVariant) }
+            }
+            // Symbolic outline, independent of body shape and reported values.
+            Canvas(Modifier.size(102.dp, 136.dp)) {
+                val k = size.height / 136
+                val centerX = size.width / 2
+                fun p(x: Float, y: Float) = Offset(centerX + x * k, y * k)
+                drawCircle(Brush.radialGradient(listOf(c.body.copy(.20f), Color.Transparent)), size.width * .52f)
+                for (i in 1..3) drawCircle(c.body.copy(.13f), size.width * (.21f + i * .093f), style = Stroke(k * .8f))
+                drawCircle(c.body, 9 * k, p(0f, 14f), style = Stroke(2 * k))
+                listOf(-1f, 1f).forEach { side ->
+                    fun stroke(vararg xy: Int) {
+                        val path = Path()
+                        xy.toList().chunked(2).forEachIndexed { index, pair ->
+                            val point = p(pair[0] * side, pair[1].toFloat())
+                            if (index == 0) path.moveTo(point.x, point.y) else path.lineTo(point.x, point.y)
+                        }
+                        drawPath(path, c.body, style = Stroke(1.8f * k, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    }
+                    stroke(5, 22, 6, 27, 21, 32, 24, 47, 33, 72, 30, 76, 21, 60, 16, 45, 12, 59, 15, 76, 11, 103, 9, 124, 13, 130, 4, 130, 0, 79)
+                }
+                drawLine(c.body.copy(.55f), p(-36f, 59f), p(36f, 59f), k)
+                drawCircle(c.body, 3 * k, p(36f, 59f))
+            }
+        }
+        if (!r.reliable) Text(stringResource(R.string.body_unreliable), color = c.statusWarn)
+        Spacer(Modifier.height(6.dp))
+        Text(stringResource(R.string.body_sensor_source), style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
+    }
+}
+
 @Composable
 private fun HeroCard(r: BodyReport, color: Color, t: Float) {
-    val colors = HeartlineTheme.colors
-    val fatColor = colors.statusWarn
-    val otherColor = colors.onSurfaceVariant.copy(alpha = 0.35f)
+    val shares = r.shares ?: return
+    val inks = listOf(Color(0xFFF2A65A), color, Color(0xFF928BAF))
+    val labels = listOf(R.string.body_fat_mass, R.string.body_trend_muscle, R.string.body_remaining)
+    var selected by rememberSaveable { mutableStateOf(0) }
+    val large = LocalDensity.current.fontScale > 1.15f
     RoundedCard(Modifier.gutter()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(156.dp), contentAlignment = Alignment.Center) {
-                val shares = r.shares
-                Canvas(Modifier.fillMaxSize()) {
-                    val stroke = 16.dp.toPx()
-                    val inset = stroke / 2 + 4.dp.toPx()
-                    val arc = Size(size.width - inset * 2, size.height - inset * 2)
-                    drawArc(colors.surfaceVariant, 0f, 360f, false, Offset(inset, inset), arc, style = Stroke(stroke))
-                    val segs = shares?.let { listOf(it[0] to fatColor, it[1] to color, it[2] to otherColor) } ?: listOf(r.bodyFatPercent / 100f to fatColor)
-                    var start = -90f
-                    segs.forEach { (share, c) ->
-                        val sweep = 360f * share * t
-                        if (sweep > 3f) {
-                            // Soft glow behind each segment, then the segment, with a small gap between segments.
-                            drawArc(c.copy(alpha = 0.16f), start + 1.5f, sweep - 3f, false, Offset(inset, inset), arc, style = Stroke(stroke * 1.8f))
-                            drawArc(c, start + 1.5f, sweep - 3f, false, Offset(inset, inset), arc, style = Stroke(stroke))
-                        }
-                        start += 360f * share * t
-                    }
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        String.format(Locale.US, "%.1f", r.bodyFatPercent * t),
-                        style = MaterialTheme.typography.displaySmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.onBackground,
-                    )
-                    Text(stringResource(R.string.body_fat_percent_short), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-                }
-            }
-            Spacer(Modifier.width(18.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                r.weightKg?.let { HeroFigure(stringResource(R.string.body_weight), String.format(Locale.US, "%.1f", it * t), "kg") }
-                r.bmi?.let { HeroFigure(stringResource(R.string.body_bmi), String.format(Locale.US, "%.1f", it * t), "") }
-                r.bodyType?.let {
-                    Text(
-                        stringResource(it.label),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = color,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(color.copy(alpha = 0.16f))
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
-                }
-            }
-        }
-        if (r.shares != null) {
-            Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                listOf(
-                    Triple(fatColor, R.string.body_legend_fat, r.fatMassKg),
-                    Triple(color, R.string.body_legend_muscle, r.skeletalMuscleKg),
-                    Triple(otherColor, R.string.body_legend_other, r.weightKg?.let { w -> w - (r.fatMassKg ?: 0f) - (r.skeletalMuscleKg ?: 0f) }),
-                ).forEach { (c, label, kg) ->
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.size(10.dp).clip(RoundedCornerShape(50)).background(c))
-                        Text(
-                            stringResource(label) + (kg?.let { " " + String.format(Locale.US, "%.1f kg", it) } ?: ""),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HeroFigure(label: String, value: String, unit: String) {
-    val colors = HeartlineTheme.colors
-    Column {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, color = colors.onBackground)
-            if (unit.isNotEmpty()) Text(" $unit", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, modifier = Modifier.padding(bottom = 2.dp))
-        }
-    }
-}
-
-@Composable
-private fun TrendCard(state: BodyDetailUi, color: Color, t: Float, animate: Boolean) {
-    val colors = HeartlineTheme.colors
-    var trend by rememberSaveable { mutableStateOf(BodyTrend.WEIGHT) }
-    var span by rememberSaveable { mutableStateOf(BodySpan.QUARTER) }
-    val points = state.points(trend, span)
-    RoundedCard(Modifier.gutter()) {
-        CardTitle(stringResource(R.string.body_trend_title))
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-            BodyTrend.entries.forEach { Chip(stringResource(it.label), it == trend, onClick = { trend = it }) }
-        }
-        Spacer(Modifier.height(14.dp))
-        // The line re-draws itself whenever the series or span changes.
-        val draw = remember(trend, span) { Animatable(if (animate) 0f else 1f) }
-        LaunchedEffect(trend, span) { draw.animateTo(1f, tween(1_100, easing = FastOutSlowInEasing)) }
-        LineChart(points, color, draw.value * t, unit = trend.unit, modifier = Modifier.fillMaxWidth().height(170.dp))
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            BodySpan.entries.forEach { Chip(stringResource(it.label), it == span, onClick = { span = it }) }
-        }
-        Spacer(Modifier.height(16.dp))
-        Row {
-            listOf(
-                Triple(BodyTrend.WEIGHT, R.string.body_weight, 0),
-                Triple(BodyTrend.FAT_MASS, R.string.body_fat_mass, -1),
-                Triple(BodyTrend.MUSCLE, R.string.detail_muscle, 1),
-            ).forEach { (tr, label, better) ->
-                val d = state.change(tr, span)
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(label), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-                    Text(
-                        d?.let { String.format(Locale.US, "%+.1f kg", it) } ?: "–",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = d?.let { deltaColor(it, better, colors) } ?: colors.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** A line with a gradient fill that draws itself left to right ([progress]); tap for a point's value. */
-@Composable
-private fun LineChart(points: List<Pair<Long, Float>>, color: Color, progress: Float, unit: String, modifier: Modifier) {
-    val colors = HeartlineTheme.colors
-    var selected by remember(points) { mutableIntStateOf(points.lastIndex) }
-    if (points.size < 2) {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            Text(stringResource(R.string.body_trend_more), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-        }
-        return
-    }
-    val min = points.minOf { it.second }
-    val max = points.maxOf { it.second }
-    val pad = ((max - min) * 0.25f).coerceAtLeast(0.5f)
-    val lo = min - pad
-    val hi = max + pad
-    val t0 = points.first().first
-    val t1 = points.last().first
-    Column(modifier) {
-        Text(
-            String.format(Locale.US, "%.1f %s", points[selected.coerceIn(0, points.lastIndex)].second, unit).trim(),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = colors.onBackground,
-        )
-        Canvas(
-            Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .pointerInput(points) {
-                    detectTapGestures { tap ->
-                        selected = points.indices.minBy { i -> abs(xOf(points[i].first, t0, t1, size.width.toFloat()) - tap.x) }
+        Box(Modifier.align(Alignment.CenterHorizontally).size(174.dp), contentAlignment = Alignment.Center) {
+            Canvas(
+                Modifier.fillMaxSize().pointerInput(shares) {
+                    detectTapGestures { point ->
+                        val d = point - size.let { Offset(it.width / 2f, it.height / 2f) }
+                        if (d.getDistance() < size.width * .29f) return@detectTapGestures
+                        val position = ((kotlin.math.atan2(d.y, d.x) / (2 * Math.PI) + 1.25) % 1).toFloat()
+                        selected = shares.indices.firstOrNull { shares.take(it + 1).sum() > position } ?: 0
                     }
                 },
-        ) {
-            val w = size.width
-            val h = size.height
-            fun y(v: Float) = h - (v - lo) / (hi - lo) * h
-            val xy = points.map { Offset(xOf(it.first, t0, t1, w), y(it.second)) }
-            // Guide lines.
-            for (k in 0..3) drawLine(colors.divider, Offset(0f, h * k / 3f), Offset(w, h * k / 3f), strokeWidth = 1.dp.toPx())
-            val line = Path().apply {
-                moveTo(xy[0].x, xy[0].y)
-                for (i in 1 until xy.size) {
-                    val a = xy[i - 1]
-                    val b = xy[i]
-                    val mid = (a.x + b.x) / 2
-                    cubicTo(mid, a.y, mid, b.y, b.x, b.y)
+            ) {
+                val inset = 15.dp.toPx()
+                val extent = Size(size.width - 2 * inset, size.height - 2 * inset)
+                var angle = -90f
+                shares.forEachIndexed { i, part ->
+                    val arc = part * 360f * t
+                    if (arc > 2f) {
+                        drawArc(
+                            inks[i],
+                            angle + 1f,
+                            arc - 2f,
+                            false,
+                            Offset(inset, inset),
+                            extent,
+                            style = Stroke((if (i == selected) 23 else 14).dp.toPx()),
+                        )
+                    }
+                    angle += arc
                 }
             }
-            val shown = w * progress
-            clipRect(0f, -20f, shown + 8f, h + 20f) {
-                val fill = Path().apply {
-                    addPath(line)
-                    lineTo(xy.last().x, h)
-                    lineTo(xy.first().x, h)
-                    close()
-                }
-                drawPath(fill, Brush.verticalGradient(listOf(color.copy(alpha = 0.35f), color.copy(alpha = 0f)), startY = 0f, endY = h))
-                drawPath(line, color, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-                xy.forEachIndexed { i, p ->
-                    val sel = i == selected
-                    drawCircle(colors.surface, radius = (if (sel) 7 else 4).dp.toPx(), center = p)
-                    drawCircle(color, radius = (if (sel) 5 else 3).dp.toPx(), center = p)
-                }
+            val percent = when (selected) {
+                0 -> r.bodyFatPercent
+                1 -> r.skeletalMusclePercent ?: shares[1] * 100
+                else -> shares[2] * 100
             }
-            if (progress >= 1f) {
-                val p = xy[selected.coerceIn(0, xy.lastIndex)]
-                drawLine(color.copy(alpha = 0.4f), Offset(p.x, 0f), Offset(p.x, h), strokeWidth = 1.5.dp.toPx())
-            }
-        }
-    }
-}
-
-private fun xOf(t: Long, t0: Long, t1: Long, w: Float): Float = if (t1 == t0) w / 2 else (t - t0).toFloat() / (t1 - t0) * w
-
-private data class StatUi(
-    val label: Int,
-    val value: Float,
-    val unit: String,
-    val previous: Float?,
-    val range: Pair<BodyRange, Float>?,
-    /** +1: higher is better, −1: lower is better, 0: neither (the change is shown neutral). */
-    val better: Int,
-    val decimals: Int = 1,
-)
-
-@Composable
-private fun StatCard(s: StatUi, entries: List<BodyEntryUi>, colors: HeartlineColors, t: Float, modifier: Modifier) {
-    val level = s.range?.let { (range, v) -> range.level(v) }
-    RoundedCard(modifier, contentPadding = 16.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(s.label), style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 1)
-            level?.let {
-                Text(
-                    stringResource(it.label),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = it.color(colors),
-                    modifier = Modifier.clip(RoundedCornerShape(50)).background(it.color(colors).copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 2.dp),
-                )
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        Row(verticalAlignment = Alignment.Bottom) {
-            val v = s.value * t
             Text(
-                if (s.decimals == 0) "${v.roundToInt()}" else String.format(Locale.US, "%.1f", v),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.onBackground,
+                "%.1f%%".format(percent),
+                modifier = Modifier.widthIn(max = 106.dp),
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 1,
+                autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 23.sp),
             )
-            if (s.unit.isNotEmpty()) Text(" ${s.unit}", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(bottom = 3.dp))
         }
-        s.previous?.let { p ->
-            val d = s.value - p
-            if (abs(d) >= if (s.decimals == 0) 1f else 0.05f) {
-                Text(
-                    (if (d > 0) "▲ " else "▼ ") + if (s.decimals == 0) "${abs(d).roundToInt()}" else String.format(Locale.US, "%.1f", abs(d)),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = deltaColor(d, s.better, colors),
-                )
+        labels.forEachIndexed { i, id ->
+            Row(
+                Modifier.fillMaxWidth()
+                    .background(if (selected == i) inks[i].copy(.12f) else Color.Transparent, RoundedCornerShape(14.dp))
+                    .semantics { this.selected = selected == i }
+                    .clickable { selected = i }
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(10.dp).background(inks[i], RoundedCornerShape(50)))
+                val mass = "%.1f kg".format(shares[i] * requireNotNull(r.weightKg))
+                if (large) {
+                    Column(Modifier.padding(10.dp)) {
+                        Text(stringResource(id))
+                        Text(mass, style = MaterialTheme.typography.titleSmall)
+                    }
+                } else {
+                    Text(stringResource(id), Modifier.weight(1f).padding(horizontal = 10.dp))
+                    Text(mass, style = MaterialTheme.typography.titleSmall)
+                }
             }
         }
-        Spacer(Modifier.height(8.dp))
-        if (s.range != null) {
-            RangeBar(s.range.first, s.range.second, t, colors, Modifier.fillMaxWidth().height(12.dp))
-        } else {
-            // No reference range: a sparkline of the recent history instead.
-            val series = entries.take(10).reversed().mapNotNull { e -> statValue(s.label, e.report) }
-            Sparkline(series, colors.body, t, Modifier.fillMaxWidth().height(22.dp))
-        }
     }
-}
-
-private fun statValue(label: Int, r: BodyReport): Float? = when (label) {
-    R.string.body_weight -> r.weightKg
-    R.string.body_fat_mass -> r.fatMassKg
-    R.string.detail_bmr -> r.bmrKcal?.toFloat()
-    R.string.body_fat_free -> r.fatFreeMassKg
-    else -> null
 }
 
 @Composable
-private fun Sparkline(values: List<Float>, color: Color, t: Float, modifier: Modifier) {
-    Canvas(modifier) {
-        if (values.size < 2) return@Canvas
-        val lo = values.min()
-        val hi = values.max().let { if (it - lo < 1e-3f) lo + 1f else it }
-        val pts = values.mapIndexed { i, v -> Offset(size.width * i / (values.size - 1), size.height - (v - lo) / (hi - lo) * size.height * 0.8f - size.height * 0.1f) }
-        val path = Path().apply {
-            moveTo(pts[0].x, pts[0].y)
-            pts.drop(1).forEach { lineTo(it.x, it.y) }
-        }
-        clipRect(0f, -4f, size.width * t + 4f, size.height + 4f) {
-            drawPath(path, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-            drawCircle(color, 3.dp.toPx(), pts.last())
+private fun BodyTiles(state: BodyDetailUi, selected: BodyTrend, select: (BodyTrend) -> Unit) {
+    val c = HeartlineTheme.colors
+    val r = state.latest?.report ?: return
+    val prior = state.entries.drop(1).firstOrNull { it.report.reliable }?.report
+    val columns = if (LocalDensity.current.fontScale > 1.2f) 1 else 2
+    Column(Modifier.gutter(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        CardTitle(stringResource(R.string.body_section_measures))
+        if (prior != null && r.reliable) Text(stringResource(R.string.body_change_note), style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
+        BodyTrend.entries.filter { it.of(r)?.isFinite() == true }.chunked(columns).forEach { group ->
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                group.forEach { option ->
+                    val value = requireNotNull(option.of(r))
+                    val ink = when (option) {
+                        BodyTrend.WATER, BodyTrend.WATER_PERCENT -> c.spo2
+                        BodyTrend.BODY_FAT, BodyTrend.FAT_MASS -> c.statusWarn
+                        BodyTrend.BMI, BodyTrend.BMR -> c.bp
+                        else -> c.body
+                    }
+                    val data = remember(state, option) { state.points(option, BodySpan.ALL).takeLast(12).map { it.first to it.second.visiblePrecision() } }
+                    RoundedCard(Modifier.weight(1f).semantics { this.selected = selected == option }, onClick = { select(option) }, contentPadding = 15.dp) {
+                        val symbol = when (option) {
+                            BodyTrend.WATER, BodyTrend.WATER_PERCENT -> Icons.Rounded.WaterDrop
+                            BodyTrend.MUSCLE, BodyTrend.MUSCLE_PERCENT -> Icons.Rounded.FitnessCenter
+                            BodyTrend.BMI, BodyTrend.WEIGHT -> Icons.Rounded.MonitorWeight
+                            BodyTrend.BMR -> Icons.Rounded.LocalFireDepartment
+                            BodyTrend.LEAN, BodyTrend.LEAN_PERCENT -> Icons.Rounded.AccessibilityNew
+                            else -> Icons.Rounded.DonutLarge
+                        }
+                        Icon(
+                            symbol,
+                            null,
+                            Modifier.padding(bottom = 7.dp).size(28.dp)
+                                .background(ink.copy(.10f), RoundedCornerShape(10.dp)).padding(5.dp),
+                            tint = ink,
+                        )
+                        Text(stringResource(option.label), style = MaterialTheme.typography.labelMedium, color = if (selected == option) ink else c.onSurfaceVariant)
+                        Text(option.formatted(value) + " " + option.unit, style = MaterialTheme.typography.titleMedium)
+                        if (r.reliable && prior != null) {
+                            option.of(prior)?.let {
+                                val delta = value.visiblePrecision() - it.visiblePrecision()
+                                val difference = if (delta == 0f) {
+                                    stringResource(R.string.body_stable)
+                                } else {
+                                    (if (option == BodyTrend.BMR) "%+.0f" else "%+.1f").format(delta) + " " +
+                                        if (option.unit == "%") stringResource(R.string.body_percent_points) else option.unit
+                                }
+                                Text(difference, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
+                            }
+                        }
+                        if (r.reliable && data.size >= 2 && data.last().first > data.first().first) {
+                            Canvas(Modifier.fillMaxWidth().padding(top = 10.dp).height(28.dp)) {
+                                val lo = data.minOf { it.second }
+                                val hi = data.maxOf { it.second }
+                                fun point(sample: Pair<Long, Float>) = Offset(
+                                    (sample.first - data.first().first).toFloat() / (data.last().first - data.first().first) * size.width,
+                                    if (lo == hi) size.height / 2 else size.height * (1 - (sample.second - lo) / (hi - lo)),
+                                )
+                                data.zipWithNext { x, y -> drawLine(ink, point(x), point(y), 2.dp.toPx(), StrokeCap.Round) }
+                            }
+                        }
+                    }
+                }
+                if (group.size < columns) Spacer(Modifier.weight(1f))
+            }
         }
     }
 }
 
-/** Low / standard / high (/ very high) bands, and a marker that slides to the value. */
+@Composable
+private fun TrendCard(
+    state: BodyDetailUi,
+    color: Color,
+    available: List<BodyTrend>,
+    trend: BodyTrend,
+    span: BodySpan,
+    select: (BodyTrend) -> Unit,
+    range: (BodySpan) -> Unit,
+) {
+    val end = state.latest?.atMs ?: return
+    val points = state.entries.filter { entry ->
+        span.days?.let { entry.atMs >= end - it * 86400000L } ?: true
+    }.map { entry -> TrendPoint(entry.atMs, trend.of(entry.report)?.takeIf { entry.report.reliable && it.isFinite() }?.visiblePrecision(), trend.unit) }
+    RoundedCard(Modifier.gutter()) {
+        CardTitle(stringResource(R.string.body_trend_title))
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            available.forEach { option ->
+                TextButton(onClick = { select(option) }) { Text(stringResource(option.label), color = if (option == trend) color else HeartlineTheme.colors.onSurfaceVariant) }
+            }
+        }
+        if (points.count { it.value != null } >= 2) {
+            ValueTrend(points, if (trend == BodyTrend.WATER) HeartlineTheme.colors.spo2 else color, decimals = if (trend == BodyTrend.BMR) 0 else 1)
+        } else {
+            Text(stringResource(R.string.body_history_hint), color = HeartlineTheme.colors.onSurfaceVariant)
+        }
+
+        FlowRow {
+            BodySpan.entries.forEach { option ->
+                TextButton(onClick = { range(option) }) { Text(stringResource(option.label), color = if (span == option) color else HeartlineTheme.colors.onSurfaceVariant) }
+            }
+        }
+        state.change(trend, span)?.takeIf { it.visiblePrecision() != 0f }?.let { change ->
+            Text(
+                stringResource(R.string.body_delta, "%+.1f".format(change), if (trend.unit == "%") stringResource(R.string.body_percent_points) else trend.unit),
+                color = HeartlineTheme.colors.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompositionBands(r: BodyReport, colors: HeartlineColors) {
+    RoundedCard(Modifier.gutter()) {
+        CardTitle(stringResource(R.string.analysis_body))
+
+        @Composable
+        fun band(title: Int, value: Float, range: BodyRange?) {
+            Spacer(Modifier.height(12.dp))
+            AdvancedRow(stringResource(title), "%.1f%%".format(value), colors)
+            if (r.hasReference && range != null) {
+                RangeBar(range, value, 1f, colors, Modifier.fillMaxWidth().height(16.dp))
+                range.level(value)?.let { level ->
+                    Text(stringResource(R.string.body_band, stringResource(level.label), range.low, range.high), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                }
+            }
+        }
+        if (r.hasReference) {
+            r.bodyType?.let { type ->
+                Spacer(Modifier.height(6.dp))
+                Text(stringResource(R.string.body_matrix), Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.titleSmall)
+                Canvas(Modifier.fillMaxWidth().height(132.dp)) {
+                    val w = size.width / 3
+                    val h = size.height / 3
+                    for (x in 0..2) {
+                        for (y in 0..2) {
+                            val active = x == type.column && y == 2 - type.row
+                            drawRoundRect(
+                                if (active) colors.body.copy(.20f) else colors.surfaceVariant,
+                                Offset(x * w + 3.dp.toPx(), y * h + 3.dp.toPx()),
+                                Size(w - 6.dp.toPx(), h - 6.dp.toPx()),
+                                CornerRadius(10.dp.toPx()),
+                            )
+                            if (active) drawCircle(colors.body, 7.dp.toPx(), Offset((x + .5f) * w, (y + .5f) * h))
+                        }
+                    }
+                }
+                Text(stringResource(R.string.body_type_axes), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                AdvancedRow(stringResource(R.string.body_fat_percent), stringResource(type.fat.label), colors)
+                AdvancedRow(stringResource(R.string.body_trend_muscle), stringResource(type.muscle.label), colors)
+            }
+        }
+        band(R.string.body_fat_percent, r.bodyFatPercent, r.ranges.bodyFat)
+        r.bodyWaterPercent?.let { band(R.string.detail_water, it, r.ranges.water) }
+        r.skeletalMusclePercent?.let { band(R.string.body_muscle_percent, it, r.ranges.muscle) }
+        Spacer(Modifier.height(12.dp))
+        Text(stringResource(if (r.hasReference) R.string.body_reference else R.string.body_no_reference), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+    }
+}
+
 @Composable
 private fun RangeBar(range: BodyRange, value: Float, t: Float, colors: HeartlineColors, modifier: Modifier) {
     Canvas(modifier) {
@@ -477,78 +537,9 @@ private fun RangeBar(range: BodyRange, value: Float, t: Float, colors: Heartline
         val r = size.height / 2
         val mx = (x(value) * t).coerceIn(r, w - r)
         drawCircle(colors.surface, r, Offset(mx, y))
-        drawCircle(range.level(value)?.color(colors) ?: colors.onSurfaceVariant, r - 2.5.dp.toPx(), Offset(mx, y))
-    }
-}
-
-@Composable
-private fun BodyTypeCard(type: BodyType, color: Color, t: Float, animate: Boolean) {
-    val colors = HeartlineTheme.colors
-    val pulse = if (animate) {
-        val inf = rememberInfiniteTransition(label = "type")
-        val p by inf.animateFloat(0f, 1f, infiniteRepeatable(tween(1_600, easing = LinearEasing), RepeatMode.Restart), label = "p")
-        p
-    } else {
-        0.4f
-    }
-    RoundedCard(Modifier.gutter()) {
-        CardTitle(stringResource(R.string.body_type_title))
-        Spacer(Modifier.height(4.dp))
-        Text(stringResource(type.description), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-        Spacer(Modifier.height(14.dp))
-        Row {
-            // Y axis: body fat, high at the top.
-            Column(Modifier.width(56.dp).height(64.dp * 3), verticalArrangement = Arrangement.SpaceAround) {
-                listOf(R.string.level_high, R.string.level_standard, R.string.level_low).forEach {
-                    Text(stringResource(it), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                }
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (row in 2 downTo 0) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (col in 0..2) {
-                            val cell = BodyType.entries.first { it.row == row && it.column == col }
-                            val mine = cell == type
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .height(58.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (mine) color.copy(alpha = 0.22f * t) else colors.surfaceVariant),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (mine) {
-                                    Canvas(Modifier.fillMaxSize()) {
-                                        drawCircle(color.copy(alpha = 0.35f * (1 - pulse)), radius = (8f + 18f * pulse).dp.toPx() * t)
-                                        drawCircle(color, radius = 7.dp.toPx() * t)
-                                    }
-                                }
-                                Text(
-                                    stringResource(cell.label),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (mine) colors.onBackground else colors.onSurfaceVariant,
-                                    fontWeight = if (mine) FontWeight.SemiBold else FontWeight.Normal,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.align(Alignment.BottomCenter).padding(start = 2.dp, end = 2.dp, bottom = 4.dp),
-                                    maxLines = 2,
-                                )
-                            }
-                        }
-                    }
-                }
-                Row {
-                    listOf(R.string.level_low, R.string.level_standard, R.string.level_high).forEach {
-                        Text(stringResource(it), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f).padding(start = 4.dp))
-                    }
-                }
-            }
+        range.level(value)?.let { level ->
+            drawCircle(level.color(colors), r - 2.5.dp.toPx(), Offset(mx, y))
         }
-        Text(
-            stringResource(R.string.body_type_axes),
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.onSurfaceVariant,
-            modifier = Modifier.padding(top = 8.dp),
-        )
     }
 }
 
@@ -575,20 +566,18 @@ private fun AdvancedCard(r: BodyReport, colors: HeartlineColors, initiallyOpen: 
                 r.phaseAngleDeg?.let { pa ->
                     Column {
                         AdvancedRow(stringResource(R.string.body_phase_angle), String.format(Locale.US, "%.1f°", pa), colors)
-                        r.ranges.phaseAngle?.let { phaseRange ->
-                            Spacer(Modifier.height(6.dp))
-                            RangeBar(phaseRange, pa, 1f, colors, Modifier.fillMaxWidth().height(12.dp))
+                        Spacer(Modifier.height(6.dp))
+                        if (r.hasReference && r.reliable) {
+                            r.ranges.phaseAngle?.let { RangeBar(it, pa, 1f, colors, Modifier.fillMaxWidth().height(12.dp)) }
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(stringResource(R.string.body_phase_angle_about), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     }
                 }
-                r.impedanceOhm?.let { AdvancedRow(stringResource(R.string.body_impedance), String.format(Locale.US, "%.0f Ω", it), colors) }
+                r.impedanceOhm?.let { AdvancedRow(stringResource(R.string.body_impedance), String.format(Locale.US, "%.1f Ω", it), colors) }
                 r.skeletalMusclePercent?.let { AdvancedRow(stringResource(R.string.body_muscle_percent), String.format(Locale.US, "%.1f %%", it), colors) }
                 r.bodyWaterPercent?.let { AdvancedRow(stringResource(R.string.body_water_percent), String.format(Locale.US, "%.1f %%", it), colors) }
-                r.fatFreeMassKg?.let { ffm ->
-                    r.weightKg?.let { w -> AdvancedRow(stringResource(R.string.body_fat_free_percent), String.format(Locale.US, "%.1f %%", 100f * ffm / w), colors) }
-                }
+                r.fatFreePercent?.let { AdvancedRow(stringResource(R.string.body_fat_free_percent), "%.1f %%".format(it), colors) }
                 r.heightCm?.let { AdvancedRow(stringResource(R.string.body_height_used), String.format(Locale.US, "%.0f cm", it), colors) }
             }
         }
@@ -597,51 +586,14 @@ private fun AdvancedCard(r: BodyReport, colors: HeartlineColors, initiallyOpen: 
 
 @Composable
 private fun AdvancedRow(label: String, value: String, colors: HeartlineColors) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f))
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, modifier = Modifier.padding(end = 12.dp))
         Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.onBackground)
     }
 }
 
-@Composable
-private fun HistoryCard(entries: List<BodyEntryUi>, colors: HeartlineColors, t: Float) {
-    RoundedCard(Modifier.gutter(), contentPadding = 0.dp) {
-        entries.forEachIndexed { i, e ->
-            val r = e.report
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer { alpha = ((t * entries.size) - i * 0.6f).coerceIn(0f, 1f) }
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-            ) {
-                Box(Modifier.size(10.dp).clip(RoundedCornerShape(50)).background(r.fatLevel?.color(colors) ?: colors.body))
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        String.format(Locale.US, "%.1f %%", r.bodyFatPercent) + (r.weightKg?.let { String.format(Locale.US, " · %.1f kg", it) } ?: ""),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.onBackground,
-                    )
-                    Text("${e.date} · ${e.time}", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                }
-                r.skeletalMuscleKg?.let {
-                    Text(String.format(Locale.US, "%.1f kg", it), style = MaterialTheme.typography.labelLarge, color = colors.body)
-                }
-            }
-            if (i < entries.lastIndex) Box(Modifier.fillMaxWidth().padding(start = 42.dp).height(1.dp).background(colors.divider))
-        }
-    }
-}
-
-private fun deltaColor(d: Float, better: Int, colors: HeartlineColors): Color = when {
-    better == 0 || abs(d) < 0.05f -> colors.onSurfaceVariant
-    (d > 0) == (better > 0) -> colors.statusNormal
-    else -> colors.statusWarn
-}
-
 private fun BodyLevel.color(colors: HeartlineColors): Color = when (this) {
-    BodyLevel.LOW -> Color(0xFF4A90E2)
+    BodyLevel.LOW -> colors.spo2
     BodyLevel.STANDARD -> colors.statusNormal
     BodyLevel.HIGH -> colors.statusWarn
     BodyLevel.VERY_HIGH -> colors.statusAlert
@@ -657,6 +609,13 @@ private val BodyLevel.label: Int
 
 private val BodyTrend.label: Int
     get() = when (this) {
+        BodyTrend.BMI -> R.string.body_bmi
+        BodyTrend.BMR -> R.string.detail_bmr
+        BodyTrend.LEAN -> R.string.body_fat_free
+        BodyTrend.MUSCLE_PERCENT -> R.string.body_muscle_percent
+        BodyTrend.WATER_PERCENT -> R.string.body_water_percent
+        BodyTrend.LEAN_PERCENT -> R.string.body_fat_free_percent
+        BodyTrend.WATER -> R.string.detail_water
         BodyTrend.WEIGHT -> R.string.body_weight
         BodyTrend.BODY_FAT -> R.string.body_fat_percent_short
         BodyTrend.MUSCLE -> R.string.body_trend_muscle
@@ -665,40 +624,17 @@ private val BodyTrend.label: Int
 
 private val BodyTrend.unit: String
     get() = when (this) {
-        BodyTrend.BODY_FAT -> "%"
+        BodyTrend.BODY_FAT, BodyTrend.MUSCLE_PERCENT, BodyTrend.WATER_PERCENT, BodyTrend.LEAN_PERCENT -> "%"
+        BodyTrend.BMI -> ""
+        BodyTrend.BMR -> "kcal/day"
         else -> "kg"
     }
 
 private val BodySpan.label: Int
     get() = when (this) {
+        BodySpan.WEEK -> R.string.body_week
         BodySpan.MONTH -> R.string.span_month
         BodySpan.QUARTER -> R.string.span_quarter
         BodySpan.YEAR -> R.string.span_year
         BodySpan.ALL -> R.string.span_all
-    }
-
-val BodyType.label: Int
-    get() = when (this) {
-        BodyType.SLIM -> R.string.body_type_slim
-        BodyType.LEAN -> R.string.body_type_lean
-        BodyType.ATHLETIC -> R.string.body_type_athletic
-        BodyType.UNDER_EXERCISED -> R.string.body_type_under_exercised
-        BodyType.BALANCED -> R.string.body_type_balanced
-        BodyType.MUSCULAR -> R.string.body_type_muscular
-        BodyType.HIDDEN_OVERWEIGHT -> R.string.body_type_hidden_overweight
-        BodyType.OVERFAT -> R.string.body_type_overfat
-        BodyType.SOLIDLY_BUILT -> R.string.body_type_solidly_built
-    }
-
-private val BodyType.description: Int
-    get() = when (this) {
-        BodyType.SLIM -> R.string.body_type_slim_about
-        BodyType.LEAN -> R.string.body_type_lean_about
-        BodyType.ATHLETIC -> R.string.body_type_athletic_about
-        BodyType.UNDER_EXERCISED -> R.string.body_type_under_exercised_about
-        BodyType.BALANCED -> R.string.body_type_balanced_about
-        BodyType.MUSCULAR -> R.string.body_type_muscular_about
-        BodyType.HIDDEN_OVERWEIGHT -> R.string.body_type_hidden_overweight_about
-        BodyType.OVERFAT -> R.string.body_type_overfat_about
-        BodyType.SOLIDLY_BUILT -> R.string.body_type_solidly_built_about
     }

@@ -44,7 +44,30 @@ data class AlertRecord(
     val vital: VitalAlert? = null,
     val value: Float? = null,
     val watchVersion: String? = null,
-)
+    val bpRecordId: String? = null,
+    val bpSystolic: Int? = null,
+    val bpDiastolic: Int? = null,
+    val watchPosted: Boolean? = null,
+    val phonePosted: Boolean? = null,
+    val pendingSinceMs: Long? = null,
+) {
+    fun toHealthAlert() = HealthAlert(
+        id = id,
+        kind = kind,
+        atMs = atMs,
+        bpm = bpm,
+        threshold = threshold,
+        context = context,
+        normal = normal,
+        trend = trend,
+        vital = vital,
+        value = value,
+        bpRecordId = bpRecordId,
+        bpSystolic = bpSystolic,
+        bpDiastolic = bpDiastolic,
+        watchPosted = watchPosted,
+    )
+}
 
 /** Stored background SpO2 try exposed by [HeartRepository]. */
 data class Spo2AttemptRecord(
@@ -57,20 +80,39 @@ data class Spo2AttemptRecord(
 /** Heart-rate trends, vitals, stress samples, and alerts stored in Room on the phone. */
 class HeartRepository internal constructor(
     private val dao: HeartDao,
+    private val onRead: (String) -> Unit = {},
 ) {
     /** Background stress readings since [fromMs], and the latest awake one. */
     fun stressSince(fromMs: Long): Flow<List<StressSample>> = dao.stressSince(fromMs).map { list -> list.map { it.toSample() } }
+
+    fun stressBetween(fromMs: Long, untilMs: Long): Flow<List<StressSample>> =
+        dao.stressBetween(fromMs, untilMs).map { list -> list.map { it.toSample() } }
 
     val latestStress: Flow<StressSample?> = dao.latestStress().map { it?.toSample() }
 
     /** Background blood oxygen and skin temperature since [fromMs]. */
     fun spo2Since(fromMs: Long): Flow<List<Spo2Sample>> = dao.spo2Since(fromMs).map { list -> list.map { it.toSample() } }
 
+    fun oxygenBetween(fromMs: Long, untilMs: Long): Flow<List<Spo2Sample>> =
+        dao.oxygenBetween(fromMs, untilMs).map { list -> list.map { it.toSample() } }
+
     fun tempsSince(fromMs: Long): Flow<List<TempSample>> = dao.tempsSince(fromMs).map { list -> list.map { it.toSample() } }
+
+    fun temperaturesBetween(fromMs: Long, untilMs: Long): Flow<List<TempSample>> =
+        dao.temperaturesBetween(fromMs, untilMs).map { list -> list.map { it.toSample() } }
 
     /** The watch's background SpO2 tries since [fromMs]. */
     fun spo2AttemptsSince(fromMs: Long): Flow<List<Spo2AttemptRecord>> =
         dao.spo2AttemptsSince(fromMs).map { list -> list.map { it.toRecord() } }
+
+    fun attemptsBetween(fromMs: Long, untilMs: Long): Flow<List<Spo2AttemptRecord>> =
+        dao.attemptsBetween(fromMs, untilMs).map { list -> list.map { it.toRecord() } }
+
+    fun standProbesBetweenFlow(fromMs: Long, untilMs: Long): Flow<List<StandProbe>> =
+        dao.observeStandProbes(fromMs, untilMs).map { list -> list.map { it.toProbe() } }
+
+    fun alertsBetween(fromMs: Long, untilMs: Long): Flow<List<AlertRecord>> =
+        dao.alertsBetween(fromMs, untilMs).map { list -> list.map { it.toRecord() } }
 
     /** The newest background reading of each kind (Home tiles, widgets). */
     val backgroundLatest: Flow<BackgroundLatest> =
@@ -202,19 +244,37 @@ class HeartRepository internal constructor(
             pruneBeforeDay = sleepDay - SLEEP_STAGES_KEPT_DAYS,
         )
 
+    suspend fun pressureAlert(recordId: String, atMs: Long, reading: com.heartline.shared.model.RecordSummary.BloodPressure, pendingSinceMs: Long? = System.currentTimeMillis()): Boolean {
+        if (!reading.confirmed || reading.safety == com.heartline.shared.bp.BpSafety.NONE) return false
+        val kind = if (reading.safety == com.heartline.shared.bp.BpSafety.VERY_HIGH) AlertKind.HIGH_HEART_RATE else AlertKind.LOW_HEART_RATE
+        return storeAlert(
+            HealthAlert(
+                id = "bp-$recordId",
+                kind = kind,
+                atMs = atMs,
+                bpm = null,
+                bpRecordId = recordId,
+                bpSystolic = reading.systolic,
+                bpDiastolic = reading.diastolic,
+            ),
+            pendingSinceMs = pendingSinceMs,
+        )
+    }
+
     /**
      * Stores an alert idempotently (the watch resends alerts until acknowledged).
      *
      * @return true when [alert] is newly stored and should notify; false when already stored.
      */
-    suspend fun storeAlert(alert: HealthAlert, watchVersion: String? = null): Boolean {
+    suspend fun storeAlert(alert: HealthAlert, watchVersion: String? = null, pendingSinceMs: Long? = null): Boolean {
+        val delivered = alert.watchPosted == true
         val row = dao.insertAlert(
             AlertEntity(
-                alert.id,
-                alert.kind,
-                alert.atMs,
-                alert.bpm,
-                alert.windowStartsMs.size,
+                id = alert.id,
+                kind = alert.kind,
+                atMs = alert.atMs,
+                bpm = alert.bpm,
+                windowCount = alert.windowStartsMs.size,
                 threshold = alert.threshold,
                 context = alert.context,
                 normal = alert.normal,
@@ -222,14 +282,38 @@ class HeartRepository internal constructor(
                 vital = alert.vital,
                 value = alert.value,
                 watchVersion = watchVersion,
+                bpRecordId = alert.bpRecordId,
+                bpSystolic = alert.bpSystolic,
+                bpDiastolic = alert.bpDiastolic,
+                watchPosted = alert.watchPosted,
+                phonePosted = if (delivered) false else null,
+                pendingSinceMs = if (delivered) null else pendingSinceMs,
             ),
         )
         return row != -1L
     }
 
+    suspend fun deleteReadingAlerts(recordId: String) = dao.deleteReadingAlerts(recordId)
+
+    suspend fun pendingAlerts(): List<AlertRecord> = dao.pendingAlerts().map { it.toRecord() }
+
+    suspend fun alertById(id: String): AlertRecord? = dao.alertById(id)?.toRecord()
+
+    suspend fun finishDelivery(id: String, watchPosted: Boolean?, phonePosted: Boolean): Int =
+        dao.finishDelivery(id, watchPosted, phonePosted)
+
+    suspend fun markAlertRead(id: String): Int = dao.markAlertRead(id).also { updated ->
+        if (updated > 0) onRead(id)
+    }
+
     val unreadAlertCount: Flow<Int> = dao.unreadAlertCount()
 
-    suspend fun markAlertsRead() = dao.markAlertsRead()
+    suspend fun markAlertsRead(): List<String> {
+        val ids = dao.unreadAlertIds()
+        ids.chunked(500).forEach { dao.markRead(it) }
+        ids.forEach(onRead)
+        return ids
+    }
 
     companion object {
         /** The SpO2 tries are for the "today" card and a look back; two weeks is plenty. */
@@ -261,8 +345,27 @@ class HeartRepository internal constructor(
 
         internal fun Spo2AttemptEntity.toRecord() = Spo2AttemptRecord(tsMs, outcome, percent, retryAtMs)
 
-        internal fun AlertEntity.toRecord() =
-            AlertRecord(id, kind, atMs, bpm, windowCount, read, threshold, context, normal, trend, vital, value, watchVersion)
+        internal fun AlertEntity.toRecord() = AlertRecord(
+            id = id,
+            kind = kind,
+            atMs = atMs,
+            bpm = bpm,
+            windowCount = windowCount,
+            read = read,
+            threshold = threshold,
+            context = context,
+            normal = normal,
+            trend = trend,
+            vital = vital,
+            value = value,
+            watchVersion = watchVersion,
+            bpRecordId = bpRecordId,
+            bpSystolic = bpSystolic,
+            bpDiastolic = bpDiastolic,
+            watchPosted = watchPosted,
+            phonePosted = phonePosted,
+            pendingSinceMs = pendingSinceMs,
+        )
 
         internal fun StandProbe.toEntity() = StandProbeEntity(startMs, Protocol.json.encodeToString(ListSerializer(StandReading.serializer()), readings), stepsPerMinute)
 

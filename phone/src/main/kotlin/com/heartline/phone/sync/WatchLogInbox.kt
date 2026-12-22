@@ -21,9 +21,11 @@ class WatchLogInbox(
     private val archive: WatchLogArchive,
     private val idleMs: Long = IDLE_MS,
     private val ackRetryMs: Long = ACK_RETRY_MS,
+    private val canStore: () -> Boolean = { true },
     private val ack: suspend (ArchiveAck) -> Boolean
 ) {
     suspend fun receive(type: String, name: String, input: InputStream) {
+        if (!canStore()) return
         val size = IdleTimeoutInputStream(input, idleMs).use { watched ->
             runCatching { withContext(Dispatchers.IO) { archive.receive(type, name, watched) } }
                 .onFailure { e ->
