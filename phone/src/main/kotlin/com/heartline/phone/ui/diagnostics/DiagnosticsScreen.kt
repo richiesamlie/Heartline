@@ -71,6 +71,7 @@ fun DiagnosticsScreen(
     onBack: (() -> Unit)? = null,
     onEnabled: (Boolean) -> Unit = {},
     onExport: () -> Unit = {},
+    onLocalExport: (() -> Unit)? = null,
     onDelete: () -> Unit = {},
 ) {
     val colors = HeartlineTheme.colors
@@ -96,7 +97,21 @@ fun DiagnosticsScreen(
         AlertDialog(
             onDismissRequest = { prompt = null },
             title = { Text(title) },
-            text = { Text(message) },
+            text = {
+                androidx.compose.foundation.layout.Column {
+                    Text(message)
+                    if (exporting && onLocalExport != null) {
+                        TextButton(
+                            onClick = {
+                                prompt = null
+                                onLocalExport()
+                            },
+                        ) {
+                            Text(stringResource(R.string.diag_export_phone_only))
+                        }
+                    }
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     prompt = null
@@ -127,7 +142,7 @@ fun DiagnosticsScreen(
                 Spacer(Modifier.height(16.dp))
                 val progress = ui.progress
                 val saved = ui.saved
-                val error = ui.error
+                val errorText = ui.errorRes?.let { stringResource(it) } ?: ui.error
                 when {
                     progress != null -> {
                         val parts = progress.parts
@@ -154,22 +169,27 @@ fun DiagnosticsScreen(
                     }
                     else -> {
                         if (saved != null) {
-                            if (saved.watchReached && saved.missingParts == 0) {
+                            if ((saved.watchReached || saved.phoneOnly) && saved.missingParts == 0) {
                                 Result(Icons.Rounded.CheckCircle, colors.statusNormal, stringResource(R.string.diag_saved, saved.file))
                             } else {
                                 Text(stringResource(R.string.diag_partial_export, saved.file), color = colors.statusWarn)
                             }
-                            if (!saved.watchReached) Result(Icons.Rounded.ErrorOutline, colors.statusWarn, stringResource(R.string.diag_watch_unreachable))
+                            if (!saved.watchReached && !saved.phoneOnly) {
+                                Result(Icons.Rounded.ErrorOutline, colors.statusWarn, stringResource(R.string.diag_watch_unreachable))
+                            }
                             if (saved.missingParts > 0) {
                                 Result(Icons.Rounded.ErrorOutline, colors.statusWarn, stringResource(R.string.diag_watch_missing, saved.missingParts))
                             }
                             Spacer(Modifier.height(12.dp))
                         }
-                        if (error != null) {
-                            Result(Icons.Rounded.ErrorOutline, colors.statusWarn, stringResource(R.string.diag_failed, error))
+                        if (errorText != null) {
+                            Result(Icons.Rounded.ErrorOutline, colors.statusWarn, stringResource(R.string.diag_failed, errorText))
                             Spacer(Modifier.height(12.dp))
                         }
-                        PillButton(stringResource(R.string.diag_export), onClick = { prompt = "export" })
+                        PillButton(
+                            stringResource(if (errorText == null) R.string.diag_export else R.string.diag_try_again),
+                            onClick = { prompt = "export" },
+                        )
                     }
                 }
                 if (!ui.enabled) {

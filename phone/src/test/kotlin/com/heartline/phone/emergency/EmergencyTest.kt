@@ -31,12 +31,50 @@ class EmergencyTest {
     }
 
     @Test
+    fun confirmedAlertsHaveAnIndependentCooldownAndRequireTheOriginalSettings() {
+        val p = Protection(enabled = true, contacts = listOf(Contact()), triggers = setOf(Trigger.HIGH))
+        val e = EmergencyEpisode(
+            id = "event",
+            at = 1L,
+            signals = listOf(Signal(Trigger.HIGH)),
+            phase = EmergencyPhase.SUBMITTED,
+            revision = p.revision,
+            due = 60L,
+            boot = 7,
+            origin = EmergencyOrigin.HEALTH_ALERT,
+        )
+        assertTrue(e.eligible(p, 7))
+        assertFalse(e.eligible(p, 8))
+        assertFalse(e.eligible(p.copy(revision = "changed"), 7))
+        assertFalse(e.eligible(p.copy(enabled = false), 7))
+        assertFalse(e.copy(signals = listOf(Signal(Trigger.TEST))).eligible(p, 7))
+        assertTrue(e.blocks(Trigger.HIGH))
+        assertFalse(e.blocks(Trigger.LOW))
+        for (status in listOf(EmergencyPhase.FAILED, EmergencyPhase.CANCELLED, EmergencyPhase.EXPIRED, EmergencyPhase.MANUAL_ONLY, EmergencyPhase.UNAVAILABLE)) {
+            assertFalse(e.copy(phase = status).blocks(Trigger.HIGH))
+        }
+    }
+
+    @Test
+    fun threeRecipientsAndMultipleSegmentsDoNotImplyDelivery() {
+        val parts = listOf("a", "b", "c").flatMap { id -> (0..2).map { EmergencyReceipt("event", id, it, DeliveryState.DELIVERED) } }
+        assertEquals(EmergencyPhase.DELIVERED, deliveryState(parts))
+        assertEquals(DeliveryState.SUBMITTED, deliveryState(parts + EmergencyReceipt("event", "a", 3, DeliveryState.SUBMITTED)))
+        assertEquals(EmergencyPhase.PARTIAL, deliveryState(parts + EmergencyReceipt("event", "a", 3, DeliveryState.FAILED)))
+        assertEquals(EmergencyPhase.FAILED, deliveryState(parts.map { it.copy(status = DeliveryState.FAILED) }))
+        assertEquals(EmergencyPhase.UNKNOWN, deliveryState(emptyList()))
+        assertEquals("+989123456789", normalizeDigits("+۹۸۹۱۲٣٤٥٦٧٨٩"))
+    }
+
+    @Test
     fun deadlineCannotSendTooSoonOrAfterReboot() {
         assertFalse(validDeadline(boot = 3, currentBoot = 3, remaining = 1L, early = false))
         assertTrue(validDeadline(boot = 3, currentBoot = 3, remaining = 0L, early = false))
         assertTrue(validDeadline(boot = 3, currentBoot = 3, remaining = 59_000L, early = true))
         assertFalse(validDeadline(boot = 3, currentBoot = 4, remaining = 0L, early = false))
-        assertFalse(validDeadline(boot = 3, currentBoot = 3, remaining = -5_001L, early = false))
+        assertTrue(validDeadline(boot = 3, currentBoot = 3, remaining = -15_000L, early = false))
+        assertTrue(validDeadline(boot = 3, currentBoot = 3, remaining = -30_000L, early = false))
+        assertFalse(validDeadline(boot = 3, currentBoot = 3, remaining = -30_001L, early = false))
         assertFalse(validDeadline(boot = -1, currentBoot = -1, remaining = 0L, early = false))
     }
 

@@ -251,13 +251,15 @@ internal fun Countdown(
                                 onClick = cancel,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black),
-                            ) { Text(stringResource(R.string.emergency_action_safe)) }
+                            ) {
+                                Text(stringResource(if (simulation) R.string.emergency_action_stop_practice else R.string.emergency_action_safe_cancel))
+                            }
                         }
                         if (!simulation && seconds > 0L) {
                             OutlinedButton(onClick = send, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                                 Text(
                                     stringResource(if (floating) R.string.emergency_action_open_heartline else R.string.emergency_action_send_now),
-                                    color = Color.White,
+                                    color = if (floating) Color.White else accent,
                                 )
                             }
                         }

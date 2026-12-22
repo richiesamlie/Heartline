@@ -164,6 +164,28 @@ class DiagnosticsTest {
         assertEquals(3, csv.size)
         assertTrue(csv[2].endsWith(",1210,"))
         assertTrue(entries.getValue("sessions/${folders.first()}/header.json").contains("\"startedAtMs\""))
+        assertTrue(entries.containsKey("export-status.txt"))
+        val status = entries.getValue("export-status.txt")
+        assertTrue(status.contains("Phone: 0 readable, 0 damaged, 1 unavailable"))
+        assertTrue(status.contains("Watch: 0 readable, 0 damaged, 1 unavailable"))
+        assertTrue(status.contains("Total missing or damaged parts: 2"))
+
+        val phoneOnlyBytes = ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(phoneOnlyBytes).use { zip ->
+            exporter.writeAll(
+                zip,
+                PhoneLogExporter.LogParts("phone head\n", emptyList(), null),
+                PhoneLogExporter.WatchParts(PhoneLogExporter.LogParts("", emptyList(), null, reached = false), emptyList()),
+                phoneOnly = true,
+            )
+        }
+        val phoneOnlyEntries = linkedMapOf<String, String>()
+        java.util.zip.ZipInputStream(phoneOnlyBytes.toByteArray().inputStream()).use { zip ->
+            generateSequence { zip.nextEntry }.forEach { phoneOnlyEntries[it.name] = zip.readBytes().decodeToString() }
+        }
+        assertTrue(phoneOnlyEntries.containsKey("phone.log"))
+        assertFalse(phoneOnlyEntries.containsKey("watch.log"))
+        assertTrue(phoneOnlyEntries.getValue("export-status.txt").contains("Watch logs skipped by request"))
     }
 
     @Test

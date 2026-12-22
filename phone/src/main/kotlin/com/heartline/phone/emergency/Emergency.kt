@@ -34,10 +34,17 @@ enum class Trigger {
 
 /** Stable episode lifecycle codes stored in Room and sent over `/hl/v1/help`. */
 object EmergencyPhase {
+    const val DETECTED = "Detected"
+    const val CHECKING = "Checking"
     const val COUNTDOWN = "Countdown"
     const val MANUAL_ONLY = "Manual only"
     const val SUBMITTING = "Submitting"
     const val SUBMITTED = "Submitted"
+    const val SENT = "Sent"
+    const val DELIVERED = "Delivered"
+    const val FAILED = "Failed"
+    const val PARTIAL = "Partial"
+    const val UNKNOWN = "Unknown"
     const val CHECK_DELIVERY = "Check delivery"
     const val CANCELLED = "Cancelled"
     const val EXPIRED = "Expired"
@@ -62,6 +69,7 @@ object EmergencyOrigin {
 /** Stable per-SMS-part delivery states stored in Room. */
 object DeliveryState {
     const val UNKNOWN = "Unknown"
+    const val SUBMITTED = "Submitted"
     const val SENT = "Sent"
     const val DELIVERED = "Delivered"
     const val FAILED = "Failed"
@@ -72,10 +80,31 @@ enum class EmergencyReadiness {
     NOT_SET_UP,
     OFF,
     FINISH_SETUP,
-    ACTION_REQUIRED,
+    ACTION_REQUIRED_SMS,
+    ACTION_REQUIRED_SIM,
+    ACTION_REQUIRED_SMS_UNAVAILABLE,
+    ACTION_REQUIRED_NOTIFICATIONS,
+    ACTION_REQUIRED_ALARMS,
     MANUAL_SOS,
     CONFIRM_EACH,
+    CONFIGURED_FINISH_SETUP,
     AUTOMATIC_READY,
+    REVIEW_SETTINGS,
+    ;
+
+    val isActionRequired: Boolean
+        get() = this in ACTION_REQUIRED_STATES
+
+    companion object {
+        private val ACTION_REQUIRED_STATES = setOf(
+            ACTION_REQUIRED_SMS,
+            ACTION_REQUIRED_SIM,
+            ACTION_REQUIRED_SMS_UNAVAILABLE,
+            ACTION_REQUIRED_NOTIFICATIONS,
+            ACTION_REQUIRED_ALARMS,
+            REVIEW_SETTINGS,
+        )
+    }
 }
 
 @Serializable
@@ -260,7 +289,7 @@ fun formatEmergencyMessage(
 
 /** Monotonic time is valid only on the same boot. A late alarm cannot resurrect an incident. */
 internal fun validDeadline(boot: Int, currentBoot: Int, remaining: Long, early: Boolean): Boolean =
-    boot >= 0 && boot == currentBoot && remaining in -5_000L..(if (early) 60_000L else 0L)
+    boot >= 0 && boot == currentBoot && remaining in -30_000L..(if (early) 60_000L else 0L)
 
 /** A contact's delivery status is only as good as the least certain SMS segment. */
 internal fun combinedStatus(parts: List<EmergencyReceipt>): String = when {
@@ -268,5 +297,36 @@ internal fun combinedStatus(parts: List<EmergencyReceipt>): String = when {
     parts.any { it.status == DeliveryState.FAILED } -> DeliveryState.FAILED
     parts.any { it.status == DeliveryState.UNKNOWN } -> DeliveryState.UNKNOWN
     parts.all { it.status == DeliveryState.DELIVERED } -> DeliveryState.DELIVERED
+    parts.any { it.status == DeliveryState.SUBMITTED } -> DeliveryState.SUBMITTED
     else -> DeliveryState.SENT
 }
+
+internal fun deliveryState(parts: List<EmergencyReceipt>): String = when {
+    parts.isEmpty() -> EmergencyPhase.UNKNOWN
+    parts.all { it.status == DeliveryState.FAILED } -> EmergencyPhase.FAILED
+    parts.any { it.status == DeliveryState.FAILED } -> EmergencyPhase.PARTIAL
+    else -> combinedStatus(parts)
+}
+
+internal val deliveryPhases = setOf(
+    EmergencyPhase.SUBMITTED,
+    EmergencyPhase.SENT,
+    EmergencyPhase.DELIVERED,
+    EmergencyPhase.PARTIAL,
+    EmergencyPhase.UNKNOWN,
+    EmergencyPhase.CHECK_DELIVERY,
+)
+
+internal fun EmergencyEpisode.blocks(kind: Trigger): Boolean =
+    phase in deliveryPhases && signals.any { it.kind == kind }
+
+internal fun EmergencyEpisode.eligible(p: Protection, currentBoot: Int): Boolean =
+    boot >= 0 &&
+        boot == currentBoot &&
+        revision == p.revision &&
+        p.ready &&
+        signals.isNotEmpty() &&
+        signals.all { it.kind in p.triggers && it.kind in Trigger.entries.take(4) }
+
+internal fun normalizeDigits(value: String): String =
+    value.map { it.digitToIntOrNull()?.digitToChar() ?: it }.joinToString("")

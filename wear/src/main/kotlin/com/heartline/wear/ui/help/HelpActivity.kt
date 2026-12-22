@@ -44,12 +44,21 @@ import java.util.UUID
 class HelpActivity : ComponentActivity() {
     private val transport: DataLayerTransport by inject()
     private val helpStore: WatchHelpStore by inject()
+    private var currentRequest = ""
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(STATE_REQUEST, currentRequest)
+        super.onSaveInstanceState(outState)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val initialDue = helpStore.activeDueMs()
         val active = initialDue > System.currentTimeMillis()
-        val id = if (active) helpStore.currentId() else UUID.randomUUID().toString()
+        val id = intent.getStringExtra(WatchHelpStore.EXTRA_CANCEL_ID)
+            ?: savedInstanceState?.getString(STATE_REQUEST)
+            ?: if (active) helpStore.currentId() else UUID.randomUUID().toString()
+        currentRequest = id
         val practice = id.startsWith("practice-")
         val fromNotice = intent.hasExtra(WatchHelpStore.EXTRA_CANCEL_ID)
         val cancelTarget = intent.getStringExtra(WatchHelpStore.EXTRA_CANCEL_ID)
@@ -57,8 +66,10 @@ class HelpActivity : ComponentActivity() {
             HeartlineWearTheme {
                 var confirm by remember { mutableStateOf(false) }
                 var offerDialer by remember { mutableStateOf(false) }
-                var busy by remember { mutableStateOf(false) }
+                var busy by remember { mutableStateOf(helpStore.isSubmitted(id)) }
                 var status by remember { mutableStateOf("") }
+                var statusCode by remember { mutableStateOf("") }
+                var unconfirmed by remember { mutableStateOf(false) }
                 var left by remember { mutableLongStateOf(initialDue - System.currentTimeMillis()) }
                 val scope = rememberCoroutineScope()
                 val cancellingText = stringResource(R.string.help_status_cancelling)
@@ -67,18 +78,26 @@ class HelpActivity : ComponentActivity() {
                 val dialerUnavailableText = stringResource(R.string.help_status_dialer_unavailable)
 
                 fun send(action: String) {
-                    if (busy) return
+                    if (busy && action != "status") return
                     busy = true
+                    unconfirmed = false
+                    if (action == "sos" || action == "now") helpStore.markSubmitted(id)
                     status = if (action == "cancel") cancellingText else contactingText
                     scope.launch {
+                        val payload = if (action == "status") {
+                            "status|$id"
+                        } else {
+                            "$action|$id|${System.currentTimeMillis()}"
+                        }
                         val sent = runCatching {
                             transport.sendToOne(
                                 WatchHelpStore.HELP_PATH,
-                                "$action|$id|${System.currentTimeMillis()}".encodeToByteArray(),
+                                payload.encodeToByteArray(),
                             )
                         }.getOrDefault(false)
                         delay(if (sent) 7_000L else 0L)
-                        if (helpStore.replyId() != id) {
+                        if (!helpStore.hasResult(id)) {
+                            unconfirmed = true
                             status = unconfirmedText
                             offerDialer = !practice && action != "cancel"
                         }
@@ -86,14 +105,27 @@ class HelpActivity : ComponentActivity() {
                 }
 
                 LaunchedEffect(id) {
+                    var retries = 0
                     while (true) {
                         left = initialDue - System.currentTimeMillis()
-                        if (helpStore.replyId() == id) {
-                            val code = helpStore.replyStatusCode()
+                        if (helpStore.hasResult(id)) {
+                            val code = helpStore.resultCode(id)
+                            statusCode = code
+                            unconfirmed = false
                             status = helpStore.statusText(code)
                             offerDialer = !practice && helpStore.shouldOfferDialer(code)
                             busy = true
-                            break
+                            if (helpStore.isTerminalStatus(code)) break
+                        }
+                        if (!practice && (busy || (active && left <= 0L)) && ++retries % 40 == 0 && retries <= 240) {
+                            launch {
+                                runCatching {
+                                    transport.sendToOne(
+                                        WatchHelpStore.HELP_PATH,
+                                        "status|$id".encodeToByteArray(),
+                                    )
+                                }
+                            }
                         }
                         delay(250L)
                     }
@@ -133,6 +165,19 @@ class HelpActivity : ComponentActivity() {
                                 status.ifEmpty { stringResource(R.string.help_status_check_phone) },
                                 textAlign = TextAlign.Center,
                             )
+                            if (active && left > 0L && !helpStore.hasResult(id) && unconfirmed) {
+                                Button(
+                                    onClick = {
+                                        busy = false
+                                        send("cancel")
+                                    },
+                                ) { Text(stringResource(R.string.help_action_retry_cancel)) }
+                            }
+                            if (!practice && helpStore.canCheckStatus(statusCode)) {
+                                Button(onClick = { send("status") }) {
+                                    Text(stringResource(R.string.help_action_check_status))
+                                }
+                            }
                             if (offerDialer) {
                                 Button(
                                     onClick = {
@@ -176,5 +221,9 @@ class HelpActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private companion object {
+        const val STATE_REQUEST = "request"
     }
 }

@@ -35,6 +35,20 @@ class WatchHelpStore(
 
     fun replyStatusCode(): String = prefs.getString(KEY_STATUS, "").orEmpty()
 
+    fun hasResult(id: String): Boolean = prefs.contains("$PREFIX_RESULT$id")
+
+    fun resultCode(id: String): String = prefs.getString("$PREFIX_RESULT$id", "").orEmpty()
+
+    fun isSubmitted(id: String): Boolean = prefs.getString(KEY_SUBMITTED, null) == id
+
+    fun markSubmitted(id: String) {
+        prefs.edit().putString(KEY_SUBMITTED, id).apply()
+    }
+
+    fun isTerminalStatus(code: String): Boolean = code in TERMINAL_CODES
+
+    fun canCheckStatus(code: String): Boolean = code !in FINAL_RECEIPT_CODES
+
     fun shouldShowGuide(): Boolean =
         prefs.getBoolean(KEY_GUIDE, false) && !prefs.getBoolean(KEY_LEARNED, false)
 
@@ -48,6 +62,7 @@ class WatchHelpStore(
         }
 
     @SuppressLint("MissingPermission")
+    @Synchronized
     fun receive(data: String) {
         val parts = data.split('|')
         if (parts.size < 3) return
@@ -56,17 +71,31 @@ class WatchHelpStore(
                 prefs.edit().putBoolean(KEY_GUIDE, parts[2] == "on").apply()
             }
             "end" -> {
+                val id = parts[1]
+                val code = parts[2]
+                val rank = parts.getOrNull(3)?.toIntOrNull() ?: if (code == "Submitting") 1 else 2
+                if (rank < prefs.getInt("$PREFIX_RANK$id", -1)) return
+                val now = System.currentTimeMillis()
                 val edit = prefs.edit()
-                    .putString(KEY_REPLY, parts[1])
-                    .putString(KEY_STATUS, parts[2])
-                if (prefs.getString(KEY_ID, "") == parts[1]) {
+                    .putString(KEY_REPLY, id)
+                    .putString(KEY_STATUS, code)
+                    .putString("$PREFIX_RESULT$id", code)
+                    .putInt("$PREFIX_RANK$id", rank)
+                    .putLong("$PREFIX_RECEIVED$id", now)
+                prefs.all.forEach { (key, time) ->
+                    if (key.startsWith(PREFIX_RECEIVED) && time is Long && now - time > STALE_RESULT_MS && key != "$PREFIX_RECEIVED$id") {
+                        val old = key.removePrefix(PREFIX_RECEIVED)
+                        edit.remove(key).remove("$PREFIX_RESULT$old").remove("$PREFIX_RANK$old")
+                    }
+                }
+                if (prefs.getString(KEY_ID, "") == id) {
                     notifications.cancel(NOTICE_ID)
                     edit.remove(KEY_DUE)
                 }
                 edit.apply()
             }
             "start" -> {
-                if (parts.size != 4 || parts[1] == prefs.getString(KEY_REPLY, "")) return
+                if (parts.size != 4 || prefs.getInt("$PREFIX_RANK${parts[1]}", -1) > 0) return
                 if (
                     parts[1].startsWith(PRACTICE_PREFIX) &&
                     prefs.getLong(KEY_DUE, 0L) > System.currentTimeMillis() &&
@@ -114,8 +143,17 @@ class WatchHelpStore(
         }
     }
 
-    /** Resolves typed wire trigger codes from the phone into localized watch strings. */
-    fun triggerText(code: String): String = context.getString(
+    /** Resolves typed wire trigger codes (single or comma-separated) into localized watch strings. */
+    fun triggerText(code: String): String {
+        val codes = code.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        return if (codes.isEmpty()) {
+            context.getString(R.string.help_label)
+        } else {
+            codes.joinToString { triggerOne(it) }
+        }
+    }
+
+    private fun triggerOne(code: String): String = context.getString(
         when (code) {
             "HIGH" -> R.string.help_trigger_high
             "LOW" -> R.string.help_trigger_low
@@ -132,7 +170,13 @@ class WatchHelpStore(
     /** Resolves typed wire phase codes from the phone into localized watch status strings. */
     fun statusText(code: String): String = context.getString(
         when (code) {
+            "Submitting" -> R.string.help_phase_submitting
             "Submitted" -> R.string.help_phase_submitted
+            "Sent" -> R.string.help_phase_sent
+            "Delivered" -> R.string.help_phase_delivered
+            "Failed" -> R.string.help_phase_failed
+            "Partial" -> R.string.help_phase_partial
+            "Unknown" -> R.string.help_phase_unknown
             "Check delivery" -> R.string.help_phase_check_delivery
             "Cancelled" -> R.string.help_phase_cancelled
             "Expired" -> R.string.help_phase_expired
@@ -167,8 +211,13 @@ class WatchHelpStore(
         const val KEY_DUE = "due"
         const val KEY_REPLY = "reply"
         const val KEY_STATUS = "status"
+        const val KEY_SUBMITTED = "submitted"
         const val EXTRA_CANCEL_ID = "cancelId"
         const val NOTICE_ID = 7198
+        private const val PREFIX_RESULT = "result:"
+        private const val PREFIX_RANK = "rank:"
+        private const val PREFIX_RECEIVED = "received:"
+        private const val STALE_RESULT_MS = 86_400_000L
         private const val CHANNEL_ID = "help"
         private const val PRACTICE_PREFIX = "practice-"
         private val DIALER_CODES = setOf(
@@ -179,6 +228,20 @@ class WatchHelpStore(
             "Unavailable",
             "Check delivery",
             "Expired",
+            "Failed",
+            "Partial",
+            "Unknown",
+        )
+        private val TERMINAL_CODES = setOf(
+            "Delivered",
+            "Cancelled",
+            "Failed",
+            "Practice complete",
+        )
+        private val FINAL_RECEIPT_CODES = setOf(
+            "Delivered",
+            "Failed",
+            "Cancelled",
         )
     }
 }

@@ -229,4 +229,41 @@
     <string name="emergency_err_save_conflict">设置已变更或该号码已存在，请检查联系人后重试。</string>
     <string name="emergency_err_save_pending">请先处理进行中的倒计时并检查设置后再重试。</string>
     <string name="emergency_err_message_unavailable">短信内容不可用，请检查紧急设置。</string>
+
+    <!-- Granular readiness states -->
+    <string name="emergency_status_action_sms">需要操作 · 允许短信权限</string>
+    <string name="emergency_status_action_sim">需要操作 · 检查 SIM 卡</string>
+    <string name="emergency_status_action_sms_unavailable">需要操作 · 短信暂不可用</string>
+    <string name="emergency_status_action_notifications">需要操作 · 允许通知权限</string>
+    <string name="emergency_status_action_alarms">需要操作 · 允许精准闹钟</string>
+    <string name="emergency_status_configured_finish_setup">已配置 · 完成设置后启用</string>
+    <string name="emergency_status_review_settings">请检查紧急设置</string>
+
+    <!-- Additional phases & delivery states -->
+    <string name="emergency_phase_detected">已检测到</string>
+    <string name="emergency_phase_checking">正在检查</string>
+    <string name="emergency_phase_sent">已发送</string>
+    <string name="emergency_phase_delivered">已送达</string>
+    <string name="emergency_phase_failed">失败</string>
+    <string name="emergency_phase_partial">部分送达</string>
+    <string name="emergency_phase_unknown">未知</string>
+    <string name="emergency_delivery_submitted">已提交</string>
+
+    <!-- Recovery notifications, overlay actions & hub checklist -->
+    <string name="emergency_notify_auto_unavailable_title">自动提醒不可用</string>
+    <string name="emergency_notify_auto_unavailable_body">请打开 Heartline 检查权限并手动准备短信。</string>
+    <string name="emergency_notify_check_title">请检查紧急求助请求</string>
+    <string name="emergency_notify_check_body">请打开 Heartline 查看最新请求状态。</string>
+    <string name="emergency_action_stop_practice">停止演练</string>
+    <string name="emergency_action_safe_cancel">我没事 · 取消</string>
+    <string name="emergency_pick_contact_error">无法读取此联系人，请在下方手动输入信息。</string>
+    <string name="emergency_field_region">国家/地区代码（CN、US、GB…）</string>
+    <string name="emergency_field_sms_destination">短信目标号码 · %1$s</string>
+    <string name="emergency_request_changed">此请求已变更，请查看近期记录。</string>
+    <string name="emergency_review_sim_permissions">检查 SIM 卡和权限</string>
+    <string name="emergency_check_direct_sms">直接发送短信</string>
+    <string name="emergency_check_confirm_each">逐条确认短信</string>
+    <string name="emergency_check_notifications">紧急通知</string>
+    <string name="emergency_check_auto_countdown">自动倒计时</string>
+    <string name="emergency_check_off">%1$s · 已关闭</string>
 </resources>

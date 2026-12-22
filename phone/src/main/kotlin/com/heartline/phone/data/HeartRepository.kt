@@ -81,6 +81,7 @@ data class Spo2AttemptRecord(
 class HeartRepository internal constructor(
     private val dao: HeartDao,
     private val onRead: (String) -> Unit = {},
+    private val persistAlert: suspend (HealthAlert, suspend () -> Long) -> Long = { _, insert -> insert() },
     private val onStored: suspend (HealthAlert) -> Unit = {},
 ) {
     /** Background stress readings since [fromMs], and the latest awake one. */
@@ -269,28 +270,27 @@ class HeartRepository internal constructor(
      */
     suspend fun storeAlert(alert: HealthAlert, watchVersion: String? = null, pendingSinceMs: Long? = null): Boolean {
         val delivered = alert.watchPosted == true
-        val row = dao.insertAlert(
-            AlertEntity(
-                id = alert.id,
-                kind = alert.kind,
-                atMs = alert.atMs,
-                bpm = alert.bpm,
-                windowCount = alert.windowStartsMs.size,
-                threshold = alert.threshold,
-                context = alert.context,
-                normal = alert.normal,
-                trend = alert.trend,
-                vital = alert.vital,
-                value = alert.value,
-                watchVersion = watchVersion,
-                bpRecordId = alert.bpRecordId,
-                bpSystolic = alert.bpSystolic,
-                bpDiastolic = alert.bpDiastolic,
-                watchPosted = alert.watchPosted,
-                phonePosted = if (delivered) false else null,
-                pendingSinceMs = if (delivered) null else pendingSinceMs,
-            ),
+        val entity = AlertEntity(
+            id = alert.id,
+            kind = alert.kind,
+            atMs = alert.atMs,
+            bpm = alert.bpm,
+            windowCount = alert.windowStartsMs.size,
+            threshold = alert.threshold,
+            context = alert.context,
+            normal = alert.normal,
+            trend = alert.trend,
+            vital = alert.vital,
+            value = alert.value,
+            watchVersion = watchVersion,
+            bpRecordId = alert.bpRecordId,
+            bpSystolic = alert.bpSystolic,
+            bpDiastolic = alert.bpDiastolic,
+            watchPosted = alert.watchPosted,
+            phonePosted = if (delivered) false else null,
+            pendingSinceMs = if (delivered) null else pendingSinceMs,
         )
+        val row = persistAlert(alert) { dao.insertAlert(entity) }
         if (row != -1L) onStored(alert)
         return row != -1L
     }

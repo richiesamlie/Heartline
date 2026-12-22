@@ -100,7 +100,7 @@ val phoneModule = module {
     single { HeartlineDatabase.create(androidContext()) }
     single { ErasureQueue(androidContext()) }
     single { get<HeartlineDatabase>().emergency() }
-    single { com.heartline.phone.data.EmergencyRepository(get()) }
+    single { com.heartline.phone.data.EmergencyRepository(get<HeartlineDatabase>()) }
     single {
         com.heartline.phone.emergency.EmergencyIntents.openHelpFactory = { ctx, history ->
             Intent(ctx, com.heartline.phone.ui.emergency.EmergencyActivity::class.java)
@@ -168,7 +168,7 @@ val phoneModule = module {
         HeartRepository(
             get(),
             onRead = { get<com.heartline.phone.notify.AlertDispatcher>().dismiss(it) },
-            onStored = { get<com.heartline.phone.emergency.EmergencyCenter>().observe(it) },
+            persistAlert = { alert, insert -> get<com.heartline.phone.emergency.EmergencyCenter>().store(alert, insert) },
         )
     }
     single {
@@ -480,7 +480,7 @@ val phoneModule = module {
         )
     }
     viewModel { com.heartline.phone.ui.history.TodayViewModel(get(), get()) }
-    viewModel { com.heartline.phone.ui.history.HistoryViewModel(get(), get(), get(), get()) }
+    viewModel { com.heartline.phone.ui.history.HistoryViewModel(get(), get(), get(), get(), get()) }
     viewModel { com.heartline.phone.ui.history.ReportsViewModel(get(), get(), get(), get(), get(), get(), get()) }
     viewModel { com.heartline.phone.ui.history.RecordViewModel(get(), get(), get()) }
     viewModel { com.heartline.phone.ui.history.AppShellViewModel(get(), get(), get(), get(), get()) }

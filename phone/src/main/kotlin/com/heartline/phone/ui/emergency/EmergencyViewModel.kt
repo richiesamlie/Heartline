@@ -37,27 +37,34 @@ class EmergencyViewModel(
 
     fun setReviewing(reviewing: Boolean) = center.setOverlayReviewing(reviewing)
 
-    fun refresh() {
+    fun refresh(setup: Boolean = false) {
         viewModelScope.launch {
-            runCatching { center.config() }.onSuccess { p ->
-                configState.value = p
-                readinessState.value = runCatching { center.readiness(p) }.getOrDefault(EmergencyReadiness.NOT_SET_UP)
-            }
+            runCatching { center.config() }
+                .onSuccess { p ->
+                    configState.value = p
+                    readinessState.value = runCatching { center.readiness(p, setup) }.getOrDefault(EmergencyReadiness.REVIEW_SETTINGS)
+                }
+                .onFailure {
+                    readinessState.value = EmergencyReadiness.REVIEW_SETTINGS
+                }
         }
     }
 
     suspend fun loadConfig(): Protection = center.config().also {
         configState.value = it
-        readinessState.value = runCatching { center.readiness(it) }.getOrDefault(EmergencyReadiness.NOT_SET_UP)
+        readinessState.value = runCatching { center.readiness(it) }.getOrDefault(EmergencyReadiness.REVIEW_SETTINGS)
     }
 
-    suspend fun computeReadiness(p: Protection): EmergencyReadiness =
-        center.readiness(p).also { readinessState.value = it }
+    suspend fun computeReadiness(p: Protection, setup: Boolean = false): EmergencyReadiness =
+        center.readiness(p, setup).also { readinessState.value = it }
 
     suspend fun save(next: Protection): Protection = center.save(next).also {
         configState.value = it
-        readinessState.value = runCatching { center.readiness(it) }.getOrDefault(EmergencyReadiness.NOT_SET_UP)
+        readinessState.value = runCatching { center.readiness(it) }.getOrDefault(EmergencyReadiness.REVIEW_SETTINGS)
     }
+
+    suspend fun verifyEpisodeCurrent(episode: EmergencyEpisode): Boolean =
+        center.config().revision == episode.revision && center.event(episode.id) == episode
 
     fun setShortcut(show: Boolean) {
         viewModelScope.launch { center.setShortcut(show) }
