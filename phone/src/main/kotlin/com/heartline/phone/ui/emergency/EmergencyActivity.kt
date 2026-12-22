@@ -43,6 +43,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -534,7 +535,13 @@ internal fun EmergencyMenu(
             stringResource(labelRes),
             subtitle = note,
             leading = { IconBadge(icon, c.primary) },
-            trailing = { Text("›", style = MaterialTheme.typography.titleLarge) },
+            trailing = {
+                Icon(
+                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = c.onSurfaceVariant,
+                )
+            },
             showDivider = divider,
             onClick = { open(page) },
         )

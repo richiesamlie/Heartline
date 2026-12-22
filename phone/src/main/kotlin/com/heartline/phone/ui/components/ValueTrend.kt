@@ -51,7 +51,7 @@ import kotlin.math.roundToInt
 internal fun dailyPoints(values: List<Float?>, unit: String, end: LocalDate): List<TrendPoint> =
     values.mapIndexed { i, value ->
         val day = end.minusDays((values.lastIndex - i).toLong())
-        TrendPoint(day.toEpochDay(), value, unit, TrendSource.AUTOMATIC, label = day.format(DateTimeFormatter.ofPattern("MMM d")))
+        TrendPoint(day.toEpochDay(), value, unit, TrendSource.AUTOMATIC, label = day.format(DateTimeFormatter.ofPattern("MMM d", java.util.Locale.getDefault())))
     }
 
 @Composable
@@ -72,7 +72,8 @@ internal fun ValueTrend(
     val unit = valid.first().unit
     val secondary = colors.spo2
     val dual = valid.all { it.lower != null }
-    val date = remember { DateTimeFormatter.ofPattern("MMM d, HH:mm").withZone(ZoneId.systemDefault()) }
+    val locale = java.util.Locale.getDefault()
+    val date = remember(locale) { DateTimeFormatter.ofPattern("MMM d, HH:mm", locale).withZone(ZoneId.systemDefault()) }
     fun stamp(p: TrendPoint) = p.label ?: date.format(Instant.ofEpochMilli(p.at))
     fun num(v: Float) = if (decimals == 0) v.roundToInt().toString() else "%.1f".format(v)
     fun pair(v: Float, l: Float?) = num(v) + (l?.let { "/" + num(it) } ?: "")

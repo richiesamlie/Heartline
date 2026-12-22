@@ -165,7 +165,6 @@ internal data class ExportSnapshot(
                 val ecgSummary = formatter.ecg(record, records.displayWave(record)).toSummary()
                 val page = builder.data(ecgSummary, name = listOfNotNull(name, age).joinToString(" · ").ifBlank { null })
                 val data = page.copy(
-                    disclaimer = "",
                     details = if (symptoms) page.details else page.details.filterNot { it.first == context.getString(R.string.ecg_symptoms) },
                 )
                 EcgReportPainter().appendTo(document, data, context, ++appendix)
@@ -275,7 +274,7 @@ internal fun ReportEditor.ExportOptions(close: () -> Unit) {
         LazyColumn(Modifier.weight(1f)) {
             item {
                 Text(snapshot.period.label())
-                SelectRows("All results", snapshot.rows, excluded) { excluded = it }
+                SelectRows(context.getString(R.string.timeline_results), snapshot.rows, excluded) { excluded = it }
             }
             categories.forEach { (label, rows) ->
                 item { SelectRows(context.getString(label), rows, excluded) { excluded = it } }
@@ -285,7 +284,7 @@ internal fun ReportEditor.ExportOptions(close: () -> Unit) {
                 item {
                     SelectRows(context.getString(metric.label), group, excluded) { excluded = it }
                     TextButton(onClick = { expanded = if (expanded == metric) null else metric }) {
-                        Text(if (expanded == metric) "Hide details" else "Choose entries")
+                        Text(context.getString(if (expanded == metric) R.string.report_hide_details else R.string.report_choose_entries))
                     }
                 }
                 if (expanded == metric) {
@@ -295,7 +294,7 @@ internal fun ReportEditor.ExportOptions(close: () -> Unit) {
                 }
             }
         }
-        Button(onClick = close, enabled = count > 0 || (sleep && source.sleepNights.isNotEmpty())) { Text("Done · $count") }
+        Button(onClick = close, enabled = count > 0 || (sleep && source.sleepNights.isNotEmpty())) { Text(context.getString(R.string.report_done_count, count)) }
     }
 }
 

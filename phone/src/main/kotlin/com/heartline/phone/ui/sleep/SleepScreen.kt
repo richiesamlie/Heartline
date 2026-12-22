@@ -71,7 +71,6 @@ import com.heartline.shared.sleep.SleepNightVitals
 import com.heartline.shared.sleep.SleepSegment
 import com.heartline.shared.sleep.SleepSegmentKind
 import com.heartline.shared.sleep.SleepStage
-import kotlin.math.abs
 
 @Composable
 fun SleepScreen(

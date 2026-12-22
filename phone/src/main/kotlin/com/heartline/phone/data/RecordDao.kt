@@ -32,6 +32,7 @@ internal interface RecordDao {
             UNION ALL SELECT MAX(createdAtMs) FROM bp_calibrations WHERE createdAtMs < :beforeMs
             UNION ALL SELECT MAX(atMs) FROM activity_changes WHERE atMs < :beforeMs
             UNION ALL SELECT MAX(epochStartMs) FROM sleep_epochs WHERE epochStartMs < :beforeMs
+            UNION ALL SELECT MAX(at) FROM emergency_events WHERE at < :beforeMs
         )
         """,
     )

@@ -275,8 +275,11 @@ class HelpReceiver : BroadcastReceiver() {
                         val pdu = intent.getByteArrayExtra("pdu") ?: return@launch
                         val format = intent.getStringExtra("format") ?: return@launch
                         val report = SmsMessage.createFromPdu(pdu, format) ?: return@launch
-                        if (report.isStatusReportMessage && report.status == 0) {
-                            center.receipt(args[0], args[1], args[2].toInt(), DeliveryState.DELIVERED)
+                        if (report.isStatusReportMessage) {
+                            when {
+                                report.status == 0 -> center.receipt(args[0], args[1], args[2].toInt(), DeliveryState.DELIVERED)
+                                report.status >= 0x40 -> center.receipt(args[0], args[1], args[2].toInt(), DeliveryState.FAILED)
+                            }
                         }
                     }
                     "sent" -> {

@@ -112,10 +112,10 @@ internal class ReportDocument(
         brush.strokeWidth = 1.6f
         canvas?.drawLines(floatArrayOf(39f, 43f, 43f, 43f, 43f, 43f, 46f, 38f, 46f, 38f, 49f, 48f, 49f, 48f, 51f, 43f, 51f, 43f, 55f, 43f), brush)
         label("Heartline", 66f, 48f, 15f, ink, true)
-        label(if (page == 1) "HEALTH  /  OVERVIEW" else "HEALTH  /  DETAILS", 437f, 47f, 9f, muted, true)
+        label(res.getString(if (page == 1) R.string.report_pdf_header_overview else R.string.report_pdf_header_details), 437f, 47f, 9f, muted, true)
         box(36f, 786f, 523f, 1f, line)
-        label("Heartline    /    Wellness report", 36f, 807f, 9f, muted)
-        label("Report    $page / $total", 476f, 807f, 9f, muted)
+        label(res.getString(R.string.report_pdf_footer_left), 36f, 807f, 9f, muted)
+        label(res.getString(R.string.report_pdf_footer_page, page, total), 476f, 807f, 9f, muted)
         y = 72f
         if (page > 1) {
             label(dates, 36f, y + 4, 10f, muted)
@@ -125,11 +125,11 @@ internal class ReportDocument(
 
     private fun heading(continued: Boolean = false) {
         box(36f, y, 4f, 17f, accent, 2f)
-        label(section + if (continued) "   /   continued" else "", 48f, y + 13, 14f, ink, true)
+        label(if (continued) res.getString(R.string.report_pdf_continued, section) else section, 48f, y + 13, 14f, ink, true)
         y += 26
         box(36f, y, 523f, 23f, wash, 5f)
-        label("TIME  /  SOURCE", 46f, y + 15, 8.5f, muted, true)
-        label("OBSERVATIONS", 198f, y + 15, 8.5f, muted, true)
+        label(res.getString(R.string.report_pdf_col_time), 46f, y + 15, 8.5f, muted, true)
+        label(res.getString(R.string.report_pdf_col_obs), 198f, y + 15, 8.5f, muted, true)
         y += 24
     }
 
@@ -190,7 +190,7 @@ internal class ReportDocument(
         series(false)
         if (good.any { it.second != null }) series(true)
         if (detailed) {
-            val axis = DateTimeFormatter.ofPattern("MMM d, HH:mm").withZone(source.period.zone)
+            val axis = DateTimeFormatter.ofPattern("MMM d, HH:mm", java.util.Locale.getDefault()).withZone(source.period.zone)
             label(axis.format(Instant.ofEpochMilli(from)), x, top + h + 15, 8.5f, muted)
             label(axis.format(Instant.ofEpochMilli(ordered.last().at)), x + w - 74, top + h + 15, 8.5f, muted)
         }
@@ -199,17 +199,17 @@ internal class ReportDocument(
     private fun headline(metric: Metric, rows: List<TimelineEntry>, points: List<Point>): String {
         if (metric == Metric.ECG) {
             val count = rows.count { it.record != null }
-            return "$count ${if (count == 1) "recording" else "recordings"}"
+            return res.getQuantityString(R.plurals.report_pdf_recordings, count, count)
         }
         val valid = points.filter { it.value != null }
         val values = valid.mapNotNull { it.value }
-        if (values.isEmpty()) return if (points.isEmpty()) "Events only" else "Check signal"
+        if (values.isEmpty()) return res.getString(if (points.isEmpty()) R.string.report_pdf_events_only else R.string.report_pdf_check_signal)
         val mean = values.average()
         return when (metric) {
             Metric.BLOOD_PRESSURE -> "%.0f/%.0f mmHg".format(mean, valid.mapNotNull { it.second }.average())
             Metric.SKIN_TEMPERATURE -> Temperature.format(mean, source.fahrenheit)
             Metric.SPO2 -> "%.1f%%".format(mean)
-            Metric.BODY_COMPOSITION -> "%.1f%% fat".format(mean)
+            Metric.BODY_COMPOSITION -> res.getString(R.string.report_pdf_fat_pct, mean)
             Metric.STRESS -> "%.1f / 100".format(mean)
             else -> "%.0f bpm".format(mean)
         }
@@ -235,7 +235,7 @@ internal class ReportDocument(
             draw(info, 51f, y + 10)
             y += info.height + 37f
         }
-        label("SUMMARY    /    MEAN OF VALID READINGS", 36f, y + 10, 9f, muted, true)
+        label(res.getString(R.string.report_pdf_summary_title), 36f, y + 10, 9f, muted, true)
         y += 22
         val metricEntries = groups.entries.toList()
         val hasSleep = source.sleepNights.isNotEmpty()
@@ -253,13 +253,14 @@ internal class ReportDocument(
                     val count = rows.count { it.record != null }
                     val auto = rows.sumOf { it.automatic.size }
                     val excluded = points.count { it.value == null }
-                    val meta = "Manual  $count    ·    Auto  $auto" + if (excluded > 0) "    ·    Excluded  $excluded" else ""
+                    val meta = res.getString(R.string.report_pdf_meta_counts, count, auto) +
+                        if (excluded > 0) res.getString(R.string.report_pdf_meta_excluded, excluded) else ""
                     coverCard(x, y, context.getString(metric.label), headline(metric, rows, points), meta, accents.getValue(metric), if (metric == Metric.ECG) null else points)
                 } else {
                     val nights = source.sleepNights
                     val meanAsleep = nights.map { it.asleepMinutes }.average().roundToInt()
                     val sri = source.sleepRegularitySri?.let { "    ·    SRI  $it/100" }.orEmpty()
-                    val meta = "${nights.size} ${if (nights.size == 1) "night" else "nights"}$sri"
+                    val meta = res.getQuantityString(R.plurals.timeline_sleep_nights, nights.size, nights.size) + sri
                     val spark = nights.sortedBy { it.endMs }.map { Point(it.endMs, it.asleepMinutes / 60.0) }
                     coverCard(x, y, res.getString(R.string.sleep_title), SleepFormat.durationMinutes(meanAsleep), meta, sleepAccent, spark)
                 }
@@ -276,16 +277,16 @@ internal class ReportDocument(
             } else {
                 emptyList()
             }
-            val facts = flags + ecg + listOfNotNull(if (alerts > 0) "Notifications · $alerts" else null)
+            val facts = flags + ecg + listOfNotNull(if (alerts > 0) res.getString(R.string.report_pdf_notifications, alerts) else null)
             if (facts.isEmpty()) null else "${res.getString(metric.label)}   /   ${facts.joinToString("   ·   ")}"
         }
         if (source.waves && groups[Metric.ECG].orEmpty().any { it.record != null }) {
-            label("ECG waveforms follow the report in a separate appendix.", 36f, y + 10, 10f, muted)
+            label(res.getString(R.string.report_pdf_ecg_appendix), 36f, y + 10, 10f, muted)
             y += 21
         }
         if (notes.isNotEmpty()) {
             if (y + 60 > 774) newPage()
-            label("KEY OBSERVATIONS", 36f, y + 16, 9f, muted, true)
+            label(res.getString(R.string.report_pdf_key_observations), 36f, y + 16, 9f, muted, true)
             y += 26
             notes.forEach {
                 val block = lines(it, 511)
@@ -322,7 +323,7 @@ internal class ReportDocument(
             label(res.getString(labels[index]), 198f, y + 45 + index * 21, 10f, muted)
             label("%.1f kg    ·    %.1f%%".format(part * requireNotNull(report.weightKg), part * 100), 375f, y + 45 + index * 21, 11f, ink, true)
         }
-        label("Latest valid reading    /    ${displayInstant(latest.at, source.period.zone)}", 198f, y + 21, 9f, accent, true)
+        label(res.getString(R.string.report_pdf_latest_valid, displayInstant(latest.at, source.period.zone)), 198f, y + 21, 9f, accent, true)
         y += 114
     }
 
@@ -335,8 +336,8 @@ internal class ReportDocument(
         if (y + 156 + (if (metric == Metric.BLOOD_PRESSURE) 46 else 0) + (if (plot) 99 else 0) + (if (hasBody) 114 else 0) > 774) newPage()
         heading()
         if (hasBody && charts) body(rows)
-        if (metric != Metric.ECG && points.isNotEmpty()) row("Selected period", stats(points, metric, fahrenheit))
-        if (metric == Metric.BLOOD_PRESSURE) row("Watch estimate", "Confirm with a cuff. Solid line: systolic. Dashed line: diastolic. Uncertain readings are excluded from averages.")
+        if (metric != Metric.ECG && points.isNotEmpty()) row(res.getString(R.string.report_pdf_selected_period), stats(res, points, metric, fahrenheit))
+        if (metric == Metric.BLOOD_PRESSURE) row(res.getString(R.string.report_bp_watch_estimate), res.getString(R.string.report_bp_pdf_note))
         if (plot) {
             if (y + 95 > 774) {
                 newPage()
@@ -356,7 +357,7 @@ internal class ReportDocument(
             y += 95
         }
         val prior = previous.filter { it.metric == metric }.points()
-        if (prior.any { it.value != null } && metric != Metric.ECG) row("Previous period", stats(prior, metric, fahrenheit))
+        if (prior.any { it.value != null } && metric != Metric.ECG) row(res.getString(R.string.report_pdf_previous_period), stats(res, prior, metric, fahrenheit))
         val individual = detail == Detail.EACH || metric == Metric.ECG
         if (!individual) {
             val readings = rows.filter { it.record != null || it.automatic.isNotEmpty() }
@@ -373,13 +374,13 @@ internal class ReportDocument(
                         }
                         if (metric == Metric.STRESS) {
                             val count = bucket.mapNotNull { it.value }.count { StressIndex.level(it.toInt()) == StressLevel.HIGH }
-                            if (count > 0) add("High stress · $count samples")
+                            if (count > 0) add(res.getString(R.string.report_high_stress_samples, count))
                         }
                     }
-                    row(time + (if (hourly) "\n" else "   ·   ") + origin, (listOf(stats(bucket, metric, fahrenheit)) + flags).joinToString("\n"), flags.isNotEmpty())
+                    row(time + (if (hourly) "\n" else "   ·   ") + origin, (listOf(stats(res, bucket, metric, fahrenheit)) + flags).joinToString("\n"), flags.isNotEmpty())
                     if (hasBody) {
                         subset.firstOrNull { it.at == bucket.last().at }?.record?.summary?.let { value ->
-                            row("Last measurement", value.details(res, fahrenheit).joinToString("   ·   "))
+                            row(res.getString(R.string.report_pdf_last_measurement), value.details(res, fahrenheit).joinToString("   ·   "))
                         }
                     }
                 }
@@ -417,13 +418,13 @@ internal class ReportDocument(
         heading()
         val meanAsleep = nights.map { it.asleepMinutes }.average().roundToInt()
         val summary = buildList {
-            add("Mean ${SleepFormat.durationMinutes(meanAsleep)}")
-            add("Goal ${SleepFormat.durationMinutes(source.sleepGoalMinutes)}")
+            add(res.getString(R.string.report_mean, SleepFormat.durationMinutes(meanAsleep)))
+            add(res.getString(R.string.report_pdf_sleep_goal, SleepFormat.durationMinutes(source.sleepGoalMinutes)))
             add("n=${nights.size}")
             source.sleepRegularitySri?.let { add("SRI $it/100") }
         }.joinToString(" · ")
-        row("Selected period", summary)
-        row("Wrist estimate", "Sleep duration, regularity, and stages are estimates affected by stillness, fit, and movement.")
+        row(res.getString(R.string.report_pdf_selected_period), summary)
+        row(res.getString(R.string.report_sleep_wrist_estimate), res.getString(R.string.report_sleep_pdf_note))
         if (plot) {
             if (y + 95 > 774) {
                 newPage()
@@ -446,7 +447,7 @@ internal class ReportDocument(
             val dateLabel = LocalDate.ofEpochDay(night.dayEpoch).displayDate()
             val schedule = "${displayTime(night.startMs, source.period.zone)}–${displayTime(night.endMs, source.period.zone)}"
             val details = buildList {
-                add("${SleepFormat.durationMinutes(night.asleepMinutes)} (${night.efficiencyPercent}% asleep share)")
+                add("${SleepFormat.durationMinutes(night.asleepMinutes)} (${res.getString(R.string.timeline_sleep_share, night.efficiencyPercent)})")
                 if (night.hasStages) {
                     add(
                         res.getString(
@@ -457,14 +458,18 @@ internal class ReportDocument(
                         ),
                     )
                 }
-                val awakePart = if (night.wakeups > 0) "${night.awakeMinutes}m awake (${night.wakeups}×)" else "${night.awakeMinutes}m awake"
+                val awakePart = if (night.wakeups > 0) {
+                    res.getString(R.string.timeline_sleep_awake_count, night.awakeMinutes, night.wakeups)
+                } else {
+                    res.getString(R.string.timeline_sleep_awake, night.awakeMinutes)
+                }
                 val vitals = listOfNotNull(
                     awakePart,
-                    night.napMinutes.takeIf { it > 0 }?.let { "+${it}m nap" },
-                    night.avgHrBpm?.let { "HR $it bpm" },
-                    night.medianRmssdMs?.let { "HRV $it ms" },
-                    night.spo2Median?.let { "SpO2 $it%" },
-                    night.skinTempDeltaC?.let { "Temp ${SleepFormat.tempDelta(it, source.fahrenheit)}" },
+                    night.napMinutes.takeIf { it > 0 }?.let { res.getString(R.string.timeline_sleep_nap, it) },
+                    night.avgHrBpm?.let { res.getString(R.string.timeline_sleep_hr, it) },
+                    night.medianRmssdMs?.let { res.getString(R.string.timeline_sleep_hrv, it.toString()) },
+                    night.spo2Median?.let { res.getString(R.string.timeline_sleep_spo2, it) },
+                    night.skinTempDeltaC?.let { res.getString(R.string.timeline_sleep_temp, SleepFormat.tempDelta(it, source.fahrenheit)) },
                 ).joinToString(" · ")
                 add(vitals)
             }.joinToString("\n")

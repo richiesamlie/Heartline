@@ -214,7 +214,7 @@ internal fun ReportsScreen(
                         CardTitle(stringResource(R.string.sleep_title))
                         Caption(stringResource(R.string.timeline_sleep_duration, SleepFormat.durationMinutes(meanMin)))
                         sleepSri?.let { Caption(stringResource(R.string.ai_sleep_regularity, it)) }
-                        Caption("${sleepNights.size} ${if (sleepNights.size == 1) "night" else "nights"}")
+                        Caption(androidx.compose.ui.res.pluralStringResource(R.plurals.timeline_sleep_nights, sleepNights.size, sleepNights.size))
                         LinkButton(stringResource(R.string.action_view_all), onOpenSleep)
                     }
                 }
@@ -223,7 +223,8 @@ internal fun ReportsScreen(
                 item {
                     RoundedCard(Modifier.gutter(), onClick = onOpenPostural) {
                         CardTitle(stringResource(R.string.postural_report_title))
-                        rises.summary(period).forEach { Caption(it) }
+                        val context = androidx.compose.ui.platform.LocalContext.current
+                        rises.summary(context, period).forEach { Caption(it) }
                         LinkButton(stringResource(R.string.action_view_all), onOpenPostural)
                     }
                 }

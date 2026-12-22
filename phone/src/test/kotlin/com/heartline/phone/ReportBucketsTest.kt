@@ -139,7 +139,7 @@ class ReportBucketsTest {
     @Test
     fun uncertainSamplesCannotDistortAverages() {
         assertNull(listOf(oxygen).points().single().value)
-        val line = stats(listOf(oxygen).points() + Point(period.from, 98.0), Metric.SPO2, false)
+        val line = stats(context.resources, listOf(oxygen).points() + Point(period.from, 98.0), Metric.SPO2, false)
         assertTrue(line.contains("98"))
         assertTrue(line.contains("1 excluded"))
         assertFalse(line.contains("65"))
@@ -147,7 +147,33 @@ class ReportBucketsTest {
 
     @Test
     fun onlyAvailablePosturalEventsAreSummarized() {
-        assertTrue(rises.copy(events = emptyList()).summary(period).isEmpty())
-        assertTrue(rises.summary(period).any { it.contains("+49 bpm") })
+        assertTrue(rises.copy(events = emptyList()).summary(context, period).isEmpty())
+        assertTrue(rises.summary(context, period).any { it.contains("+49 bpm") })
+    }
+
+    @Test
+    fun stepSplitHandlesEnglishAndChineseSentences() {
+        assertEquals(
+            listOf("Rest quietly.", "Retake the reading."),
+            "Rest quietly. Retake the reading.".split(com.heartline.phone.ui.history.STEP_SPLIT).filter { it.isNotBlank() },
+        )
+        assertEquals(
+            listOf("请先静坐休息。", "然后重新测量。"),
+            "请先静坐休息。然后重新测量。".split(com.heartline.phone.ui.history.STEP_SPLIT).filter { it.isNotBlank() },
+        )
+    }
+
+    @Test
+    fun reportBucketsLocalizeToSimplifiedChinese() {
+        val zhConfig = android.content.res.Configuration(context.resources.configuration).apply {
+            setLocale(java.util.Locale.SIMPLIFIED_CHINESE)
+        }
+        val zhContext = context.createConfigurationContext(zhConfig)
+        val line = stats(zhContext.resources, listOf(oxygen).points() + Point(period.from, 98.0), Metric.SPO2, false)
+        assertTrue(line.contains("平均 98.0%"))
+        assertTrue(line.contains("已排除 1 条"))
+        val riseSummary = rises.summary(zhContext, period)
+        assertTrue(riseSummary.first().contains("次升高"))
+        assertTrue(riseSummary.any { it.contains("静息中位数") })
     }
 }

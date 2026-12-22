@@ -243,7 +243,7 @@ fun ShareSheetContent(
                                 SettingsLink(stringResource(R.string.report_contents), description()) { step = Step.CONTENTS }
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Detail.entries.forEach { option ->
-                                        FilterChip(detail == option, { detail = option }, { Text(option.title) })
+                                        FilterChip(detail == option, { detail = option }, { Text(stringResource(option.labelRes)) })
                                     }
                                 }
                                 if (source.rows.any { it.metric == Metric.ECG }) Option(stringResource(R.string.paper_waves), waves) { waves = it }
@@ -405,7 +405,7 @@ private fun ReportEditor.description(): String {
     val step = if (detail != Detail.AUTO) detail else if (source.period.days == 1) Detail.HOUR else Detail.DAY
     val entries = if (excluded.isEmpty()) stringResource(R.string.paper_all) else stringResource(R.string.paper_entries, count, source.rows.size)
     val estimate = remember(this, excluded, detail, waves, charts, sleep, postural, comparison) { estimatedPages() }
-    return "$entries · ${step.title} · ${stringResource(R.string.report_estimate, estimate)}"
+    return "$entries · ${stringResource(step.labelRes)} · ${stringResource(R.string.report_estimate, estimate)}"
 }
 
 @Composable

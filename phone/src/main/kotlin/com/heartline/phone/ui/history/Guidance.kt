@@ -134,7 +134,7 @@ private fun GuidanceSteps(summary: RecordSummary, reason: GuidanceReason) {
             Text(stringResource(title), color = tint, style = MaterialTheme.typography.titleMedium)
         }
         Text(stringResource(R.string.guide_title), style = MaterialTheme.typography.titleMedium, color = colors.onBackground)
-        instruction.split(Regex("(?<=\\.)\\s+")).forEachIndexed { index, step ->
+        instruction.split(STEP_SPLIT).filter { it.isNotBlank() }.forEachIndexed { index, step ->
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.sizeIn(minWidth = 26.dp, minHeight = 26.dp).background(colors.surfaceVariant, CircleShape), contentAlignment = Alignment.Center) {
                     Text((index + 1).toString(), style = MaterialTheme.typography.labelLarge, color = colors.onBackground)
@@ -157,3 +157,5 @@ internal fun GuidanceReason.titleFor(summary: RecordSummary) = when (this) {
     GuidanceReason.CUFF -> R.string.timeline_cuff
     GuidanceReason.ECG_REVIEW -> R.string.result_review
 }
+
+internal val STEP_SPLIT = Regex("(?<=\\.)\\s+|(?<=。)\\s*")

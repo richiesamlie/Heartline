@@ -19,28 +19,44 @@ import com.heartline.shared.profile.StressLevel
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 
-internal enum class Detail(val title: String) {
-    AUTO("Automatic"),
-    HOUR("Hourly"),
-    DAY("Daily"),
-    EACH("Every measurement"),
+internal enum class Detail(val labelRes: Int) {
+    AUTO(R.string.report_detail_auto),
+    HOUR(R.string.report_detail_hour),
+    DAY(R.string.report_detail_day),
+    EACH(R.string.report_detail_each),
 }
 
 internal data class Rises(val events: List<OrthostaticEvent>, val tags: Map<Long, List<Symptom>>, val previous: Int) {
-    fun summary(period: Period) = buildList {
+    fun summary(context: Context, period: Period) = buildList {
         if (events.isEmpty()) return@buildList
+        val res = context.resources
         fun median(values: List<Int>): Int = values.sorted().let { (it[it.size / 2] + it[(it.size - 1) / 2]) / 2 }
         val days = events.map { period.date(it.startMs) }.distinct().size
-        add("${events.size} ${if (events.size == 1) "rise" else "rises"} across $days ${if (days == 1) "day" else "days"}")
-        add("Median rest ${median(events.map { it.restBpm })} · peak ${median(events.map { it.peakBpm })} · rise +${median(events.map { it.riseBpm })} bpm")
-        add("Latest · ${displayInstant(events.maxOf { it.startMs }, period.zone)}")
+        add(
+            res.getString(
+                R.string.report_rises_across_days,
+                events.size,
+                res.getQuantityString(R.plurals.report_rise_word, events.size),
+                days,
+                res.getQuantityString(R.plurals.report_day_word, days),
+            ),
+        )
+        add(
+            res.getString(
+                R.string.report_rises_median,
+                median(events.map { it.restBpm }),
+                median(events.map { it.peakBpm }),
+                median(events.map { it.riseBpm }),
+            ),
+        )
+        add(res.getString(R.string.report_rises_latest, displayInstant(events.maxOf { it.startMs }, period.zone)))
         val tagged = events.count { !tags[it.startMs].isNullOrEmpty() }
-        if (tagged > 0) add("With symptoms · $tagged")
-        if (previous > 0) add("Previous period · $previous rises")
+        if (tagged > 0) add(res.getString(R.string.report_rises_symptoms, tagged))
+        if (previous > 0) add(res.getString(R.string.report_rises_previous, previous))
     }
 
     fun lines(context: Context, period: Period, symptoms: Boolean) = buildList {
-        addAll(summary(period))
+        addAll(summary(context, period))
         for (event in events.sortedBy { it.startMs }) {
             val labels = if (symptoms) tags[event.startMs].orEmpty().joinToString { context.getString(it.label) } else ""
             add(
@@ -91,10 +107,10 @@ internal fun ExportSnapshot.buckets(points: List<Point>, hourly: Boolean) = poin
     if (hourly) local.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:00 XXX")) else local.toLocalDate().toString()
 }
 
-internal fun stats(points: List<Point>, metric: Metric, fahrenheit: Boolean): String {
+internal fun stats(res: android.content.res.Resources, points: List<Point>, metric: Metric, fahrenheit: Boolean): String {
     val valid = points.filter { it.value?.isFinite() == true }
     val values = valid.mapNotNull { it.value }
-    if (valid.isEmpty()) return "No reliable values · ${points.size} excluded"
+    if (valid.isEmpty()) return res.getString(R.string.report_no_reliable, points.size)
     fun number(n: Double) = "%.1f".format(n)
     fun format(n: Double) = when (metric) {
         Metric.SKIN_TEMPERATURE -> Temperature.format(n, fahrenheit)
@@ -109,28 +125,29 @@ internal fun stats(points: List<Point>, metric: Metric, fahrenheit: Boolean): St
     val hrv = valid.mapNotNull { it.hrv?.takeIf(Double::isFinite) }
     return buildList {
         if (diastolic.isEmpty()) {
-            add("Mean ${format(values.average())}")
+            add(res.getString(R.string.report_mean, format(values.average())))
             if (low != high) add("${format(low)}–${format(high)}")
         } else {
-            add("Estimated mean ${number(values.average())}/${number(diastolic.average())} mmHg")
-            add("SYS ${low.toInt()}–${high.toInt()} · DIA ${diastolic.min()}–${diastolic.max()}")
+            add(res.getString(R.string.report_estimated_mean, number(values.average()), number(diastolic.average())))
+            add(res.getString(R.string.report_sys_dia_range, low.toInt(), high.toInt(), diastolic.min(), diastolic.max()))
         }
         if (hrv.isNotEmpty()) add("HRV ${number(hrv.average())} ms")
         add("n=${valid.size}")
-        if (valid.size < points.size) add("${points.size - valid.size} excluded")
+        if (valid.size < points.size) add(res.getString(R.string.report_excluded_count, points.size - valid.size))
     }.joinToString(" · ")
 }
 
 internal fun ExportSnapshot.compact(context: Context, group: List<TimelineEntry>) = buildString {
+    val res = context.resources
     val hourly = detail == Detail.HOUR || detail == Detail.AUTO && period.days == 1
     val metric = group.first().metric
     appendLine("${period.label()} · ${period.zone.id}")
-    if (metric == Metric.BLOOD_PRESSURE) appendLine("Watch estimates. Confirm with a cuff. Uncertain readings are excluded from averages.")
+    if (metric == Metric.BLOOD_PRESSURE) appendLine(res.getString(R.string.report_bp_estimate_note))
     val readings = group.filter { it.automatic.isNotEmpty() || it.record != null }
     for ((manual, rows) in readings.groupBy { it.record != null }) {
         appendLine(context.getString(if (manual) R.string.timeline_manual else R.string.timeline_auto))
         for ((key, points) in buckets(rows.points(), hourly)) {
-            appendLine("$key · ${stats(points, metric, fahrenheit)}")
+            appendLine("$key · ${stats(res, points, metric, fahrenheit)}")
             if (metric == Metric.BLOOD_PRESSURE) {
                 val low = points.count { it.safety == BpSafety.LOW }
                 val high = points.count { it.safety == BpSafety.VERY_HIGH }
@@ -139,7 +156,7 @@ internal fun ExportSnapshot.compact(context: Context, group: List<TimelineEntry>
             }
             if (!manual && metric == Metric.STRESS) {
                 val high = points.mapNotNull { it.value }.count { StressIndex.level(it.toInt()) == StressLevel.HIGH }
-                if (high > 0) appendLine("High stress · $high samples")
+                if (high > 0) appendLine(res.getString(R.string.report_high_stress_samples, high))
             }
             if (metric == Metric.BODY_COMPOSITION) {
                 rows.firstOrNull { it.at == points.last().at }?.let {
@@ -174,5 +191,5 @@ internal fun ExportSnapshot.trend(context: Context, group: List<TimelineEntry>):
         else -> "bpm"
     }
     val converted = if (metric == Metric.SKIN_TEMPERATURE && fahrenheit) points.map { it.first to (it.second * 1.8f + 32f) } else points
-    return ExportTrend("${context.getString(metric.label)} · mean", unit, converted)
+    return ExportTrend(context.getString(R.string.report_trend_mean, context.getString(metric.label)), unit, converted)
 }

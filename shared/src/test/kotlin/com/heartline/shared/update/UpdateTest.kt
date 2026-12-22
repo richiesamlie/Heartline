@@ -237,7 +237,7 @@ class UpdateTest {
         assertNull(GitHubReleaseClient.totalOf(null))
 
         val client = GitHubReleaseClient(userAgent = "Heartline-Test/1.0")
-        assertTrue(client.isAllowedUpdateUrl(URI.create("https://api.github.com/repos/Selin2005/Heartline/releases").toURL()))
+        assertTrue(client.isAllowedUpdateUrl(URI.create("https://api.github.com/repos/richiesamlie/Heartline/releases").toURL()))
         assertTrue(client.isAllowedUpdateUrl(URI.create("https://objects.githubusercontent.com/app.apk").toURL()))
         assertFalse(client.isAllowedUpdateUrl(URI.create("http://github.com/app.apk").toURL()))
         assertFalse(client.isAllowedUpdateUrl(URI.create("https://example.com/app.apk").toURL()))

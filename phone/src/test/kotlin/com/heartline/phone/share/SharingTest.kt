@@ -98,4 +98,40 @@ class SharingTest {
         assertTrue(text.contains("HR 53 bpm"))
         assertTrue(text.contains("not a medical diagnosis"))
     }
+
+    @Test
+    fun posturalUnavailableStillIncludesDisclaimer() {
+        val text = ResultSummary.postural(
+            context.resources,
+            com.heartline.phone.summary.PosturalReportSummary(),
+            person = null,
+            prompt = "Check standing",
+        )
+        assertTrue(text.contains("not a medical diagnosis"))
+    }
+
+    @Test
+    fun sleepSummaryLocalizesToSimplifiedChinese() {
+        val zhConfig = android.content.res.Configuration(context.resources.configuration).apply {
+            setLocale(java.util.Locale.SIMPLIFIED_CHINESE)
+        }
+        val zhRes = context.createConfigurationContext(zhConfig).resources
+        val text = ResultSummary.sleep(
+            zhRes,
+            SleepShareSummary(
+                goal = "8h",
+                usualDuration = null,
+                usualSchedule = null,
+                regularitySri = null,
+                nights = listOf(
+                    SleepShareNight("Today", "23:10", "06:50", "7h 24m", awakeMinutes = 16, wakeups = 2, avgHrBpm = 53, napMinutes = 20),
+                ),
+            ),
+            person = null,
+            prompt = "总结我的睡眠",
+        )
+        assertTrue(text.contains("清醒 16 分钟（2 次）"))
+        assertTrue(text.contains("+20 分钟小睡"))
+        assertTrue(text.contains("心率 53 bpm"))
+    }
 }

@@ -81,7 +81,7 @@ class DiagnosticsViewModel(
                 when (e) {
                     is SecurityException -> export.update { it.copy(progress = null, errorRes = R.string.diag_err_folder_access, error = null) }
                     is IOException -> export.update { it.copy(progress = null, errorRes = R.string.diag_err_storage, error = null) }
-                    else -> export.update { it.copy(progress = null, errorRes = null, error = e.javaClass.simpleName) }
+                    else -> export.update { it.copy(progress = null, errorRes = R.string.diag_err_generic, error = null) }
                 }
             }
     }

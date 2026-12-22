@@ -25,7 +25,10 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -349,7 +352,13 @@ internal fun SetupOverview(
             CardRow(
                 label,
                 subtitle = value,
-                trailing = { Text("›", style = MaterialTheme.typography.titleLarge) },
+                trailing = {
+                    Icon(
+                        androidx.compose.material.icons.Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = HeartlineTheme.colors.onSurfaceVariant,
+                    )
+                },
                 showDivider = index < lines.lastIndex,
                 onClick = { edit(listOf(2, 3, 5, 4)[index]) },
             )

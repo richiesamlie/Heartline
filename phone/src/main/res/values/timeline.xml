@@ -97,4 +97,18 @@
     <string name="filter_clear">Clear</string>
     <string name="filter_reset">Reset</string>
     <string name="filter_apply">Apply filters</string>
+    <plurals name="timeline_sleep_nights">
+        <item quantity="one">%1$d night</item>
+        <item quantity="other">%1$d nights</item>
+    </plurals>
+    <string name="timeline_sleep_share">%1$d%% asleep share</string>
+    <string name="timeline_sleep_hr">HR %1$d bpm</string>
+    <string name="timeline_sleep_hrv">HRV %1$s ms</string>
+    <string name="timeline_sleep_spo2">SpO2 %1$d%%</string>
+    <string name="timeline_sleep_temp">Temp %1$s</string>
+    <string name="timeline_sleep_awake">%1$dm awake</string>
+    <string name="timeline_sleep_awake_count">%1$dm awake (%2$d×)</string>
+    <string name="timeline_sleep_nap">+%1$dm nap</string>
+    <string name="timeline_sample_hr">%1$d–%2$d bpm · Ø %3$d</string>
+    <string name="timeline_sample_spo2">%1$d%% · Min %2$d%%</string>
 </resources>
