@@ -78,10 +78,13 @@ enum class OpenResult { OPENED, NOTIFIED, NO_WATCH }
  * the /open message, which the watch shows as a notification that deep-links to the same screen.
  */
 class WatchOpener(private val opener: RemoteOpener, private val transport: DataLayerTransport, private val sender: PhoneSyncSender) {
-    suspend fun open(route: String): OpenResult = when {
-        opener.open(DeepLinks.watch(com.heartline.shared.nav.EntryLinks.stamp(route, System.currentTimeMillis()))) -> OpenResult.OPENED
-        sender.openOnWatch(route) -> OpenResult.NOTIFIED
-        else -> OpenResult.NO_WATCH
+    suspend fun open(route: String): OpenResult {
+        val notified = sender.openOnWatch(route)
+        return when {
+            opener.open(DeepLinks.watch(com.heartline.shared.nav.EntryLinks.stamp(route, System.currentTimeMillis()))) -> OpenResult.OPENED
+            notified -> OpenResult.NOTIFIED
+            else -> OpenResult.NO_WATCH
+        }
     }
 
     val restored get() = transport.restored

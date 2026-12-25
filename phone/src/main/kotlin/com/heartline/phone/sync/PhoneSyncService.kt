@@ -33,6 +33,7 @@ class PhoneSyncService : WearableListenerService() {
 
     override fun onMessageReceived(event: MessageEvent) {
         if (event.path == com.heartline.phone.emergency.EmergencyCenter.HELP_PATH) {
+            transport.noteInbound()
             val command = event.data.decodeToString()
             val wake = runCatching {
                 getSystemService(android.os.PowerManager::class.java)

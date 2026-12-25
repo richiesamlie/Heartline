@@ -355,6 +355,7 @@
     <string name="detail_bmr">BMR</string>
     <string name="body_section_measures">Your measurements</string>
     <string name="body_weight">Weight</string>
+    <string name="body_weight_value">%1$.1f kg</string>
     <string name="body_bmi">BMI</string>
     <string name="body_fat_percent">Body fat</string>
     <string name="body_fat_percent_short">Body fat</string>

@@ -385,7 +385,7 @@ Despite all the upgrades under the hood, Heartline's core identity, promises, an
 | Term | Plain-English Meaning |
 |---|---|
 | **Fork** | A separate copy of an open-source project maintained independently from the original creator's repository. |
-| **Upstream / Original** | The original `selin2005/heartline` project that this fork started from (`0.0.2.282-beta.1`) and currently syncs through (`9cc8fdb`). |
+| **Upstream / Original** | The original `selin2005/heartline` project that this fork started from (`0.0.2.282-beta.1`) and currently syncs through (`5e9a7cb`). |
 | **APK** | The installation file format for Android phone and Wear OS watch apps (like `.exe` on Windows). |
 | **ECG (Electrocardiogram)** | An electrical recording of your heartbeat made by holding your finger on the watch button for 30 seconds. |
 | **PPG (Photoplethysmogram)** | The optical pulse wave measured by shining green, red, or infrared LEDs from the bottom of the watch into your wrist. |

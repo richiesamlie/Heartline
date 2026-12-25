@@ -250,8 +250,8 @@ private fun BodyOverview(r: BodyReport, trend: BodyTrend) {
                 current.of(r)?.takeIf { it.isFinite() }?.let {
                     MetricValue(current.formatted(it), current.unit, large = true)
                 }
-                r.weightKg?.takeIf { current != BodyTrend.WEIGHT }?.let { Text("%.1f kg".format(it), style = MaterialTheme.typography.titleMedium) }
-                r.bmi?.takeIf { current != BodyTrend.BMI }?.let { Text("BMI %.1f".format(it), color = c.onSurfaceVariant) }
+                r.weightKg?.takeIf { current != BodyTrend.WEIGHT }?.let { Text(stringResource(R.string.body_weight_value, it), style = MaterialTheme.typography.titleMedium) }
+                r.bmi?.takeIf { current != BodyTrend.BMI }?.let { Text(stringResource(R.string.body_bmi_value, "%.1f".format(it)), color = c.onSurfaceVariant) }
             }
             // Symbolic outline, independent of body shape and reported values.
             Canvas(Modifier.size(102.dp, 136.dp)) {

@@ -133,6 +133,10 @@ val phoneModule = module {
             onEraseEmergency = { reset -> get<com.heartline.phone.emergency.EmergencyCenter>().erase(reset) },
             onClearSleepCache = { get<com.heartline.phone.sleep.SleepMlEvaluator>().clearCache() },
             onClearPendingAcks = { get<DataLayerTransport>().clearAcks() },
+            onCancelWork = { reset ->
+                com.heartline.phone.sync.RecordEnrichmentWorker.cancelAll(androidContext())
+                if (reset) com.heartline.phone.update.UpdateDownloadWorker.cancel(androidContext())
+            },
         )
     }
     single { get<HeartlineDatabase>().records() }

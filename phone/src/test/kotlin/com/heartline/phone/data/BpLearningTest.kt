@@ -458,4 +458,77 @@ class BpLearningTest {
         val exported = bp.calibrationJsonElements()
         assertEquals(1, exported.size)
     }
+
+    @Test
+    fun refinerRecomputesSafetyAndDiastolicBeyondCalibration() = runBlocking {
+        calibrate()
+        for (i in 0 until 14) {
+            val stiffness = 0.25 + (i % 7) * 0.08
+            reading("s$i", stiffness, RecordSummary.BloodPressure(172, 100, 70, 6, algorithm = 3), seed = 130 + i)
+            bp.addValidation(BpValidation("vs$i", "s$i", now, 172, 100, (172 + 40 * (stiffness - 0.35)).toInt(), 100))
+        }
+        val waveUp = SyntheticPpg.generate(20.0, 70.0, 0.85, seed = 161)
+        val metaUp = RecordMeta(
+            "up-1",
+            RecordKind.BLOOD_PRESSURE,
+            now + 1_000,
+            20_000,
+            100,
+            waveUp.size,
+            RecordSummary.BloodPressure(175, 100, 70, 6, algorithm = 3, confirmed = true),
+        )
+        val notified = mutableListOf<RecordSummary.BloodPressure>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val coord = RecordIngestionCoordinator(
+                records = records,
+                bpRefiner = refiner,
+                onBpSafety = { _, _, s -> notified += s },
+                scope = scope,
+            )
+            records.save(metaUp, waveUp)
+            coord.onRecordSaved(metaUp, waveUp, alreadyNotifiedBpSafety = null)
+            val savedUp = records.get("up-1")!!.summary as RecordSummary.BloodPressure
+            assertTrue("expected refined systolic >= 180, got ${savedUp.systolic}", savedUp.systolic >= 180)
+            assertEquals(BpSafety.VERY_HIGH, savedUp.safety)
+            assertEquals(1, notified.size)
+            assertEquals(BpSafety.VERY_HIGH, notified.single().safety)
+
+            // Refining a watch VERY_HIGH reading down below crisis clears stale safety.
+            val waveDown = SyntheticPpg.generate(20.0, 70.0, 0.25, seed = 162)
+            val metaDown = RecordMeta(
+                "down-1",
+                RecordKind.BLOOD_PRESSURE,
+                now + 2_000,
+                20_000,
+                100,
+                waveDown.size,
+                RecordSummary.BloodPressure(182, 100, 70, 6, algorithm = 3, confirmed = true),
+            )
+            records.save(metaDown, waveDown)
+            val refinedDown = refiner.refineIfReady(metaDown, waveDown)!!
+            assertTrue("expected refined systolic < 180, got ${refinedDown.systolic}", refinedDown.systolic < 180)
+            assertEquals(BpSafety.NONE, refinedDown.safety)
+
+            // Systolic inside systolicSpan (120..187) with diastolic outside diastolicSpan (78..100 +/- 14)
+            // still flags beyondCalibration.
+            val metaDia = RecordMeta(
+                "dia-1",
+                RecordKind.BLOOD_PRESSURE,
+                now + 3_000,
+                20_000,
+                100,
+                waveDown.size,
+                RecordSummary.BloodPressure(140, 116, 70, 6, algorithm = 3, beyondCalibration = false),
+            )
+            records.save(metaDia, waveDown)
+            val refinedDia = refiner.refineIfReady(metaDia, waveDown)!!
+            assertTrue(
+                "expected refined diastolic (${refinedDia.diastolic}) to trigger beyondCalibration (sys=${refinedDia.systolic})",
+                refinedDia.beyondCalibration,
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
 }

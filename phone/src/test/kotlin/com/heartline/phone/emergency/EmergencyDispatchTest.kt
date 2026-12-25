@@ -27,6 +27,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -145,6 +147,104 @@ class EmergencyDispatchTest {
             assertEquals(EmergencyPhase.DELIVERED, dao.event("fourth")?.phase)
             repo.storeAlert(alert("fifth"))
             assertNull(dao.pending())
+        } finally {
+            scope.cancel()
+            dsJob.cancelAndJoin()
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun multiContactPartialRankSupersedesSentAndSyncFailureMarksFailed() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val db = HeartlineDatabase.inMemory(app)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val dsJob = Job()
+        val dsScope = CoroutineScope(dsJob + Dispatchers.IO)
+        val dir = File(app.cacheDir, "emergency-rank-${System.nanoTime()}").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        try {
+            val settingsStore = PreferenceDataStoreFactory.create(scope = dsScope) { File(dir, "settings.preferences_pb") }
+            val settings = SettingsRepository(settingsStore)
+            settings.acceptTerms()
+            settings.setOnboarded()
+            shadowOf(app).grantPermissions(Manifest.permission.SEND_SMS, Manifest.permission.POST_NOTIFICATIONS)
+            shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_TELEPHONY_MESSAGING, true)
+            ShadowSubscriptionManager.setDefaultSmsSubscriptionId(3)
+            ShadowAlarmManager.setCanScheduleExactAlarms(true)
+            Settings.Global.putInt(app.contentResolver, Settings.Global.BOOT_COUNT, 2)
+
+            val p1 = Contact(id = "c1", number = "+12025550101")
+            val p2 = Contact(id = "c2", number = "+12025550102")
+            val config = Protection(true, listOf(p1, p2), triggers = setOf(Trigger.HIGH), direct = true, sim = 3)
+            val (phoneTransport, watchTransport) = InMemoryTransport.pair()
+            val records = RecordRepository(db.records(), WaveStore(File(dir, "waves")))
+            val profiles = ProfileRepository(app, PhoneSyncSender(phoneTransport, records))
+            val emergencyRepo = EmergencyRepository(db)
+            val center = EmergencyCenter(
+                app = app,
+                repository = emergencyRepo,
+                profiles = profiles,
+                settings = settings,
+                transport = phoneTransport,
+                scope = scope,
+                readProtection = { config },
+            )
+            val sentMessages = mutableListOf<String>()
+            val collectJob = launch {
+                watchTransport.incoming.collect { env ->
+                    if (env.path == EmergencyCenter.HELP_PATH) sentMessages += env.data.decodeToString()
+                }
+            }
+            try {
+                assertEquals(
+                    EmergencyPhase.SUBMITTED,
+                    center.manual(config, Trigger.SOS, setOf(p1.id, p2.id), null, "multi-1"),
+                )
+                val parts = db.emergency().parts("multi-1")
+                assertTrue(parts.isNotEmpty())
+                for (part in parts) center.receipt(part.event, part.person, part.part, DeliveryState.SENT)
+                assertEquals(EmergencyPhase.SENT, db.emergency().event("multi-1")?.phase)
+
+                val p1Part = parts.first { it.person == p1.id }
+                center.receipt(p1Part.event, p1Part.person, p1Part.part, DeliveryState.UNDELIVERABLE)
+                assertEquals(EmergencyPhase.PARTIAL, db.emergency().event("multi-1")?.phase)
+
+                // Wait briefly for fire-and-forget watch() launches to emit.
+                delay(150L)
+                val sentMsg = sentMessages.lastOrNull { it.startsWith("end|multi-1|Sent|") }
+                val partialMsg = sentMessages.lastOrNull { it.startsWith("end|multi-1|Partial|") }
+                assertTrue("expected Sent message in $sentMessages", sentMsg != null)
+                assertTrue("expected Partial message in $sentMessages", partialMsg != null)
+                val sentRank = sentMsg!!.substringAfterLast('|').toInt()
+                val partialRank = partialMsg!!.substringAfterLast('|').toInt()
+                assertTrue("expected Partial rank ($partialRank) > Sent rank ($sentRank)", partialRank > sentRank)
+
+                // Invalid blank number causes SmsManager.sendMultipartTextMessage to throw synchronously.
+                val bad = Contact(id = "bad", number = "")
+                val badConfig = Protection(true, listOf(bad), triggers = setOf(Trigger.HIGH), direct = true, sim = 3)
+                val badCenter = EmergencyCenter(
+                    app = app,
+                    repository = emergencyRepo,
+                    profiles = profiles,
+                    settings = settings,
+                    transport = phoneTransport,
+                    scope = scope,
+                    readProtection = { badConfig },
+                )
+                assertEquals(
+                    EmergencyPhase.FAILED,
+                    badCenter.manual(badConfig, Trigger.SOS, setOf(bad.id), null, "bad-1"),
+                )
+                val badParts = db.emergency().parts("bad-1")
+                assertTrue(badParts.isNotEmpty())
+                assertTrue(badParts.all { it.status == DeliveryState.FAILED })
+            } finally {
+                collectJob.cancel()
+            }
         } finally {
             scope.cancel()
             dsJob.cancelAndJoin()

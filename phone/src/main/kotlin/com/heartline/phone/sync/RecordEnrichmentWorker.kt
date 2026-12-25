@@ -41,6 +41,7 @@ class RecordEnrichmentWorker(context: Context, params: WorkerParameters) :
 
     companion object {
         private const val TAG = "Heartline/Sync"
+        const val WORK_TAG = "heartline-enrichment"
         private const val WORK_PREFIX = "heartline-enrich-"
         internal const val KEY_RECORD_ID = "record_id"
         internal const val KEY_NOTIFIED_SAFETY = "notified_safety"
@@ -53,9 +54,14 @@ class RecordEnrichmentWorker(context: Context, params: WorkerParameters) :
                 .build()
             val request = OneTimeWorkRequestBuilder<RecordEnrichmentWorker>()
                 .setInputData(data)
+                .addTag(WORK_TAG)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork("$WORK_PREFIX$recordId", ExistingWorkPolicy.KEEP, request)
+        }
+
+        fun cancelAll(context: Context) {
+            WorkManager.getInstance(context).cancelAllWorkByTag(WORK_TAG)
         }
     }
 }

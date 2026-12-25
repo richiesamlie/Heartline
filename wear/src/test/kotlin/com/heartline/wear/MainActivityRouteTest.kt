@@ -38,32 +38,67 @@ class MainActivityRouteTest {
 
     @Before
     fun setUp() {
+        WatchOpenAuthorizer.clear()
         startKoin { modules(module { single { bus } }) }
     }
 
     @After
     fun tearDown() {
+        WatchOpenAuthorizer.clear()
         stopKoin()
     }
 
     private fun link(route: String) = Intent(Intent.ACTION_VIEW, Uri.parse(DeepLinks.watch(route)))
 
     @Test fun aRecreatedActivityStillOpensThePhonesRequest() {
+        WatchOpenAuthorizer.authorize(route)
         Robolectric.buildActivity(MainActivity::class.java, link(route)).create(Bundle())
         assertEquals(route, bus.pending.value)
     }
 
     @Test fun theRequestThatLaunchedItIsNotOpenedAgainOnRecreation() {
+        WatchOpenAuthorizer.authorize(route)
         val saved = Bundle().apply { putString("handled_route", route) }
         Robolectric.buildActivity(MainActivity::class.java, link(route)).create(saved)
         assertNull(bus.pending.value)
     }
 
     @Test fun aNewRequestReachesARunningActivity() {
+        WatchOpenAuthorizer.authorize(route)
         val controller = Robolectric.buildActivity(MainActivity::class.java, Intent(Intent.ACTION_MAIN)).create()
         assertNull(bus.pending.value)
         controller.newIntent(link(route))
         assertEquals(route, bus.pending.value)
+    }
+
+    @Test fun unauthorizedSensorDeepLinksAreRejected() {
+        Robolectric.buildActivity(MainActivity::class.java, link("remote/HEART_RATE?session=evil")).create()
+        assertNull(bus.pending.value)
+        Robolectric.buildActivity(MainActivity::class.java, link(WatchRoutes.BLOOD_PRESSURE)).create()
+        assertNull(bus.pending.value)
+    }
+
+    @Test fun externalExtraRouteIsIgnored() {
+        val forged = Intent(Intent.ACTION_MAIN).putExtra(MainActivity.EXTRA_ROUTE, WatchRoutes.ECG)
+        Robolectric.buildActivity(MainActivity::class.java, forged).create()
+        assertNull(bus.pending.value)
+    }
+
+    @Test fun passiveExternalDeepLinksAreAccepted() {
+        Robolectric.buildActivity(MainActivity::class.java, link(WatchRoutes.HISTORY)).create()
+        assertEquals(WatchRoutes.HISTORY, bus.pending.value)
+        Robolectric.buildActivity(MainActivity::class.java, link(WatchRoutes.SLEEP)).create()
+        assertEquals(WatchRoutes.SLEEP, bus.pending.value)
+    }
+
+    @Test fun internalEntryForwardsRouteViaSingleUseNonce() {
+        val entryIntent = Intent().putExtra(WatchRoutes.EXTRA_ROUTE, WatchRoutes.ECG)
+        val entryController = Robolectric.buildActivity(WatchInternalEntryActivity::class.java, entryIntent).create()
+        val forwarded = org.robolectric.Shadows.shadowOf(entryController.get()).nextStartedActivity
+        val nonce = forwarded.getStringExtra(WatchRoutes.EXTRA_INTERNAL_NONCE)
+        Robolectric.buildActivity(MainActivity::class.java, forwarded).create()
+        assertEquals(WatchRoutes.ECG, bus.pending.value)
+        assertNull(WatchInternalLaunchBridge.consume(nonce))
     }
 
     @Test fun externalRoutesAllowBreathingScreen() {
@@ -83,6 +118,7 @@ class MainActivityRouteTest {
     }
 
     @Test fun recentsLaunchFlagIgnoresStaleRoute() {
+        WatchOpenAuthorizer.authorize(route)
         val recents = link(route).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
         val controller = Robolectric.buildActivity(MainActivity::class.java, recents).create()
         assertNull(bus.pending.value)

@@ -1001,8 +1001,8 @@ private fun EmergencyScreen(
                                     stringResource(readiness?.labelRes() ?: R.string.emergency_status_checking),
                                     color = if (readiness?.isActionRequired == true) c.statusWarn else c.onSurfaceVariant,
                                 )
-                                OverlayOption()
                                 if (BuildConfig.DIRECT_SMS) {
+                                    OverlayOption()
                                     Text(
                                         stringResource(R.string.emergency_direct_lockscreen_note),
                                         style = MaterialTheme.typography.bodySmall,
@@ -1129,7 +1129,9 @@ private fun EmergencyScreen(
                             }
                         }
                         page == EmergencyPage.PRACTICE -> {
-                            Panel { OverlayOption() }
+                            if (BuildConfig.DIRECT_SMS) {
+                                Panel { OverlayOption() }
+                            }
                             Panel {
                                 Text(stringResource(R.string.emergency_practice_intro))
                                 Text(

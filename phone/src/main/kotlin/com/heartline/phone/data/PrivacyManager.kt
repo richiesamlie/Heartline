@@ -44,6 +44,7 @@ class PrivacyManager(
     private val onEraseEmergency: suspend (Boolean) -> Unit = {},
     private val onClearSleepCache: suspend () -> Unit = {},
     private val onClearPendingAcks: () -> Unit = {},
+    private val onCancelWork: (Boolean) -> Unit = {},
 ) {
     enum class State { IDLE, BUSY, CLEARED, FAILED }
 
@@ -102,6 +103,8 @@ class PrivacyManager(
 
     private suspend fun clearHistory(kind: EraseScope) {
         val request = Erasure(UUID.randomUUID().toString(), kind, System.currentTimeMillis())
+        queue.remember(request)
+        onCancelWork(kind == EraseScope.RESET)
         onEraseEmergency(kind == EraseScope.RESET)
         val alerts = heart.alerts.first()
         clearExports()
@@ -125,13 +128,14 @@ class PrivacyManager(
             WidgetPrefs.reset(context)
             QuickTilePrefs.reset(context)
             updates.reset()
+            File(context.filesDir, "updates").deleteRecursively()
+            File(context.cacheDir, "updates").deleteRecursively()
             profile.reset()
             settings.reset(request.resetSettings())
             context.getSharedPreferences("notification_prompt", 0).edit().clear().apply()
             Reminders.sync(context, request.resetSettings().copy(weeklySummary = false, calibrationReminder = false))
             notifications.cancelAll()
         }
-        queue.remember(request)
         queue.retry()
     }
 

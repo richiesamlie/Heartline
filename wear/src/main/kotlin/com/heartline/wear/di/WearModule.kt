@@ -165,6 +165,7 @@ val wearModule = module {
             // they navigate at once, in the background they queue an expiring route for immediate
             // launch if the user opens Heartline alongside one deep-linking notification.
             onOpen = { route ->
+                com.heartline.wear.WatchOpenAuthorizer.authorize(route)
                 if (AppForeground.resumed) {
                     get<WatchCommandBus>().post(route)
                 } else {
@@ -174,6 +175,7 @@ val wearModule = module {
             },
             onCaptureRequest = { request ->
                 get<WatchBpStore>().setPendingCapture(request)
+                com.heartline.wear.WatchOpenAuthorizer.authorize(MainActivity.ROUTE_BP_CALIBRATION)
                 if (!get<com.heartline.wear.remote.RemoteMeasureCoordinator>().busy) {
                     if (AppForeground.resumed) {
                         get<WatchCommandBus>().post(MainActivity.ROUTE_BP_CALIBRATION)
