@@ -172,9 +172,10 @@ class EmergencyCenter(
         if (e.phase == EmergencyPhase.DETECTED || e.phase == EmergencyPhase.CHECKING || e.phase == EmergencyPhase.SUBMITTING) return
         val order = when (e.phase) {
             EmergencyPhase.SUBMITTED, EmergencyPhase.UNKNOWN, EmergencyPhase.CHECK_DELIVERY -> 2
-            EmergencyPhase.PARTIAL -> 3
-            EmergencyPhase.SENT, EmergencyPhase.FAILED -> 4
-            else -> 5
+            EmergencyPhase.SENT -> 3
+            EmergencyPhase.PARTIAL -> 4
+            EmergencyPhase.FAILED -> 5
+            else -> 6
         }
         val status = if (e.phase == EmergencyPhase.MANUAL_ONLY) EmergencyPhase.CONFIRM_ON_PHONE else e.phase
         watch("end|${e.id}|$status|$order")
@@ -647,8 +648,8 @@ class EmergencyCenter(
                 ) {
                     return@runCatching
                 }
-                handingOff = true
                 sms.sendMultipartTextMessage(person.number, null, parts, sent, delivered)
+                handingOff = true
                 count++
                 repository.updateParts(e.id, person.id, DeliveryState.SUBMITTED)
             }.onFailure { err ->

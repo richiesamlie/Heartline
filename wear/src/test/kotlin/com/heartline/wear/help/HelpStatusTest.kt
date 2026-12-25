@@ -109,4 +109,34 @@ class HelpStatusTest {
         assertTrue(store.canCheckStatus("Submitting"))
         assertTrue(store.canCheckStatus("Check delivery"))
     }
+
+    @Test
+    fun partialAndFailedSupersedeSentWithoutDowngrade() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val store = WatchHelpStore(ctx, Activity::class.java)
+        store.clear()
+
+        store.receive("end|m1|Submitted|2")
+        store.receive("end|m1|Sent|3")
+        assertEquals("Sent", store.resultCode("m1"))
+        assertFalse(store.shouldOfferDialer("Sent"))
+
+        store.receive("end|m1|Partial|4")
+        assertEquals("Partial", store.resultCode("m1"))
+        assertTrue(store.shouldOfferDialer("Partial"))
+
+        // Late Sent must not downgrade Partial.
+        store.receive("end|m1|Sent|3")
+        assertEquals("Partial", store.resultCode("m1"))
+
+        store.receive("end|m1|Failed|5")
+        assertEquals("Failed", store.resultCode("m1"))
+        store.receive("end|m1|Partial|4")
+        assertEquals("Failed", store.resultCode("m1"))
+
+        store.receive("end|m1|Delivered|6")
+        assertEquals("Delivered", store.resultCode("m1"))
+        store.receive("end|m1|Failed|5")
+        assertEquals("Delivered", store.resultCode("m1"))
+    }
 }

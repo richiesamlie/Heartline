@@ -375,4 +375,67 @@ class PrivacyManagerTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun erasureOrderingCancelsWorkAndDeletesUpdatesOnReset() = runBlocking {
+        val h = newHarness()
+        val cancelCalls = mutableListOf<Boolean>()
+        val filesUpdates = File(app.filesDir, "updates").apply { mkdirs() }
+        val cacheUpdates = File(app.cacheDir, "updates").apply { mkdirs() }
+        val stagedFile = File(filesUpdates, "phone.apk").apply { writeText("apk") }
+        val cachedFile = File(cacheUpdates, "tmp.part").apply { writeText("part") }
+        try {
+            val resetManager = PrivacyManager(
+                context = app,
+                scope = h.scope,
+                queue = h.queue,
+                records = h.records,
+                heart = h.heart,
+                bp = h.bp,
+                settings = h.settings,
+                profile = h.profile,
+                diagnostics = h.diagnostics,
+                updates = h.updates,
+                sync = { h.engine },
+                onCancelWork = { resetCalls -> cancelCalls += resetCalls },
+            )
+            resetManager.clear(EraseScope.RESET)
+            awaitTerminal(resetManager)
+            assertEquals(PrivacyManager.State.CLEARED, resetManager.state.value)
+            assertEquals(listOf(true), cancelCalls)
+            assertFalse(stagedFile.exists())
+            assertFalse(cachedFile.exists())
+
+            // History erasure persists the Erasure + throughMs before downstream steps even if one fails.
+            app.getSharedPreferences("erasure", Context.MODE_PRIVATE).edit().clear().commit()
+            val historyQueue = ErasureQueue(app)
+            val historyCancelCalls = mutableListOf<Boolean>()
+            val failingManager = PrivacyManager(
+                context = app,
+                scope = h.scope,
+                queue = historyQueue,
+                records = h.records,
+                heart = h.heart,
+                bp = h.bp,
+                settings = h.settings,
+                profile = h.profile,
+                diagnostics = h.diagnostics,
+                updates = h.updates,
+                sync = { h.engine },
+                onEraseEmergency = { error("simulated crash before local delete") },
+                onCancelWork = { historyCancelCalls += it },
+            )
+            failingManager.clear(EraseScope.HISTORY)
+            awaitTerminal(failingManager)
+            assertEquals(PrivacyManager.State.FAILED, failingManager.state.value)
+            assertEquals(1, historyQueue.requests().size)
+            assertEquals(EraseScope.HISTORY, historyQueue.requests().single().scope)
+            assertTrue(historyQueue.throughMs > 0L)
+            assertEquals(listOf(false), historyCancelCalls)
+        } finally {
+            filesUpdates.deleteRecursively()
+            cacheUpdates.deleteRecursively()
+            h.close()
+        }
+    }
 }

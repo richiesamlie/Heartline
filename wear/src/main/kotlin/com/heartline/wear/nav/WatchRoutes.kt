@@ -30,6 +30,7 @@ object WatchRoutes {
     /** A measurement the phone started: `remote/<METRIC>?session=<id>[&round=<n>&capture=<id>]`. */
     const val REMOTE = "remote/{metric}?session={session}&round={round}&capture={capture}"
     const val EXTRA_ROUTE = "route"
+    const val EXTRA_INTERNAL_NONCE = "internal_nonce"
 
     fun options(metric: Metric) = "options/${metric.name}"
 
@@ -54,6 +55,10 @@ object WatchRoutes {
     )
 
     private val ALERT_ROUTE = Regex("alerts/[a-zA-Z0-9._:-]{1,128}")
+
+    /** Non-sensor screens that any external deep link may safely open. */
+    fun isPassiveExternal(route: String) = route in setOf(HISTORY, UPDATES, BREATHE, SLEEP, SETUP) ||
+        ALERT_ROUTE.matches(route)
 
     /** Screens the phone, notifications, tiles and complications may open. */
     fun isExternal(route: String) = route in setOf(ECG, HEART_RATE, BLOOD_PRESSURE, BP_CALIBRATION, HISTORY, UPDATES, BREATHE, SLEEP) ||

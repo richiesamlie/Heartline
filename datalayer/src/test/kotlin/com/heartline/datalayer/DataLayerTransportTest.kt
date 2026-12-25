@@ -299,4 +299,23 @@ class DataLayerTransportTest {
         assertTrue(transport.testLink())
         assertTrue(transport.diagnosticsSnapshot().lastRoundTripMs > 0L)
     }
+
+    @Test
+    fun noteInboundUpdatesDiagnosticsAndLimitedRecencyWindow() = runBlocking {
+        var mono = 10_000L
+        val transport = DataLayerTransport(context, "heartline_phone").apply {
+            elapsedClockMs = { mono }
+            findOverride = { throw java.io.IOException("SERVICE_INVALID") }
+            connectedNodesOverride = { emptyList() }
+            playServicesStatusOverride = { com.google.android.gms.common.ConnectionResult.SUCCESS }
+        }
+        transport.noteInbound()
+        val snap = transport.diagnosticsSnapshot()
+        assertEquals(1L, snap.received)
+        assertTrue(snap.lastInputMs > 0L)
+        assertEquals(com.heartline.shared.sync.PeerProbe.LIMITED, transport.probePeer().first)
+
+        mono += 300_001L
+        assertEquals(com.heartline.shared.sync.PeerProbe.SERVICES_UNAVAILABLE, transport.probePeer().first)
+    }
 }

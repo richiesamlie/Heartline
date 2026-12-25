@@ -100,6 +100,7 @@ removed before anything is written.
 | Foreground services (`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_HEALTH`, `FOREGROUND_SERVICE_DATA_SYNC`) | Keeping active background rhythm checks on the watch (`health`) and in-app update downloads on the phone (`dataSync`, GitHub builds only) running reliably |
 | Notifications (`POST_NOTIFICATIONS`) | Alerts, reminders and update notices |
 | SMS and exact alarms (`SEND_SMS`, `SCHEDULE_EXACT_ALARM`, GitHub builds only) | Send requested messages from the default SIM and time the 60-second cancellation window |
+| Display over other apps (`SYSTEM_ALERT_WINDOW`, GitHub builds only, optional) | Show the floating 60-second cancel countdown over other apps during automatic trusted-contact alerts if opted in |
 | Approximate or precise location, optional background location (`ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`; background on GitHub builds only) | Include location in selected help messages only |
 | Vibration, wake locks, and boot completed (`VIBRATE`, `WAKE_LOCK`, `RECEIVE_BOOT_COMPLETED`) | Measurement feedback, completing sensor capture windows, and restoring monitoring schedules after watch reboot |
 | Internet, install apps (`INTERNET`, `REQUEST_INSTALL_PACKAGES`, GitHub version only) | Checking for, downloading and installing updates |

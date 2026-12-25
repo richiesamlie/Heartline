@@ -698,7 +698,7 @@ class WatchNotifier(private val context: Context, private val settings: () -> Mo
     private fun deepLink(requestCode: Int, route: String) = PendingIntent.getActivity(
         context,
         requestCode,
-        Intent(Intent.ACTION_VIEW, Uri.parse(DeepLinks.watch(EntryLinks.tag(route, EntrySource.NOTIFICATION))), context, MainActivity::class.java),
+        Intent(Intent.ACTION_VIEW, Uri.parse(DeepLinks.watch(EntryLinks.tag(route, EntrySource.NOTIFICATION))), context, com.heartline.wear.WatchInternalEntryActivity::class.java),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 

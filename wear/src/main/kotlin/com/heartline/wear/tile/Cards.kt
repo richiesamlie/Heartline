@@ -116,7 +116,7 @@ abstract class HeartlineCard(
             val intent = if (route == "help") {
                 Intent().setClassName(context, com.heartline.wear.help.WatchHelpStore.HELP_ACTIVITY_CLASS)
             } else {
-                Intent(context, MainActivity::class.java)
+                Intent(context, com.heartline.wear.WatchInternalEntryActivity::class.java)
             }
             return PendingIntent.getActivity(
                 context,

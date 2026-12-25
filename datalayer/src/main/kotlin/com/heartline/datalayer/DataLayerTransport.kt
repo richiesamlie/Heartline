@@ -217,12 +217,17 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
         return ok
     }
 
-    suspend fun deliver(envelope: Envelope) {
+    /** Records inbound peer activity for link diagnostics and the 5-minute recency check. */
+    fun noteInbound() {
         if (retry.reason == null) backoff?.reset()
-        HLog.i(TAG, "received ${envelope.path} (${envelope.data.size} B)")
         received.incrementAndGet()
         lastInput = System.currentTimeMillis()
         lastInputElapsed = elapsedClockMs()
+    }
+
+    suspend fun deliver(envelope: Envelope) {
+        noteInbound()
+        HLog.i(TAG, "received ${envelope.path} (${envelope.data.size} B)")
         if (envelope.path == Protocol.LINK_PONG) replies.value = envelope.data.decodeToString()
         if (inbox.subscriptionCount.value > 0) inbox.tryEmit(envelope)
     }
@@ -535,6 +540,7 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
                 }
                 HLog.i(TAG, "receiving stream ${channel.path}")
                 BoundedInputStream(IdleTimeoutInputStream(opened, idleMs), maxBytes).use { read(it) }
+                noteInbound()
             }
         } finally {
             cancelHandle?.dispose()
@@ -570,6 +576,7 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
                     }
                     out.toByteArray()
                 }.also {
+                    noteInbound()
                     HLog.i(TAG, "received stream ${channel.path} (${it.size} B)")
                 }
             }

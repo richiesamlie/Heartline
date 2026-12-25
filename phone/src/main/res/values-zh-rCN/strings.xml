@@ -354,6 +354,7 @@
     <string name="detail_bmr">基础代谢率</string>
     <string name="body_section_measures">你的测量数据</string>
     <string name="body_weight">体重</string>
+    <string name="body_weight_value">%1$.1f kg</string>
     <string name="body_bmi">BMI</string>
     <string name="body_fat_percent">体脂</string>
     <string name="body_fat_percent_short">体脂</string>

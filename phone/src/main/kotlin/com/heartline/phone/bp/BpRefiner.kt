@@ -81,9 +81,13 @@ class BpRefiner(
         val classical = BpEstimate(summary.systolic, summary.diastolic, summary.pulse ?: 0, summary.uncertainty ?: 0)
         val (sys, dia) = model.correct(classical, features, cleanWave, fs) ?: return@withContext null
         val refinedSd = maxOf(summary.uncertainty ?: 0, ceil(model.looMaeHybrid * 1.2533).toInt())
-        val span = cal?.systolicSpan
+        val refinedRangeOnly = refinedSd > BpEstimator.RANGE_ONLY_SD
+        val activeCal = cal?.takeIf { it.timedPoints().isNotEmpty() }
+        val sysSpan = activeCal?.systolicSpan
+        val diaSpan = activeCal?.diastolicSpan
         val beyond = summary.beyondCalibration ||
-            (span != null && (sys < span.first - BpEstimator.BEYOND_DELTA_SYS || sys > span.last + BpEstimator.BEYOND_DELTA_SYS))
+            (sysSpan != null && (sys < sysSpan.first - BpEstimator.BEYOND_DELTA_SYS || sys > sysSpan.last + BpEstimator.BEYOND_DELTA_SYS)) ||
+            (diaSpan != null && (dia < diaSpan.first - BpEstimator.BEYOND_DELTA_DIA || dia > diaSpan.last + BpEstimator.BEYOND_DELTA_DIA))
         HLog.i(
             TAG,
             "refined ${summary.systolic}/${summary.diastolic} → $sys/$dia " +
@@ -94,7 +98,8 @@ class BpRefiner(
             diastolic = dia,
             uncertainty = refinedSd,
             beyondCalibration = beyond,
-            rangeOnly = refinedSd > BpEstimator.RANGE_ONLY_SD,
+            confirmed = summary.confirmed && !refinedRangeOnly,
+            rangeOnly = refinedRangeOnly,
             algorithm = maxOf(summary.algorithm, ALGORITHM_HYBRID),
             watchSystolic = summary.systolic,
             watchDiastolic = summary.diastolic,

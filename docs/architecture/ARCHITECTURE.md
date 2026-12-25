@@ -205,8 +205,8 @@ flowchart TD
 
 * **Phone UI & Exports:** One UI-inspired Jetpack Compose UI (`HeartlineApp`, `ReachabilityScaffold`), A4 PDF exports (`EcgReportBuilder` on ECG paper grid, `PosturalReportBuilder`), unified CSV export (`DataExporter`), and "Share with AI" sheet (respecting `ai_consent` and report-name privacy preferences).
 * **System Surfaces:**
-  * **Phone:** 11 Jetpack Glance home-screen widget receivers (configured via `WidgetConfigActivity`) and 3 Android Quick Settings tiles (`EcgQsTile`, `BpQsTile`, `MeasureQsTile`).
-  * **Watch:** 9 Glance Wear widget / Wear OS Tile services (`Heart`, `Bp`, `Ecg`, `Spo2`, `Stress`, `Body`, `Today`, `Wellness`, `QuickMeasure`) plus `HeartRateComplicationService`.
+  * **Phone:** 11 Jetpack Glance home-screen widget receivers (configured via `WidgetConfigActivity`) and 4 Android Quick Settings tiles (`HelpTile`, `EcgQsTile`, `BpQsTile`, `MeasureQsTile`).
+  * **Watch:** 10 Glance Wear widget / Wear OS Tile services (`Heart`, `Bp`, `Ecg`, `Spo2`, `Stress`, `Body`, `Today`, `Wellness`, `QuickMeasure`, `Help`) plus 13 watch-face complication services.
 * **Updates:** `Updater` (`phone`) and `WatchUpdater` (`wear`) share `:shared` `GitHubReleaseClient` to poll GitHub Releases over allowlisted HTTPS GitHub hosts, resume downloads with HTTP `Range`, verify `SHA256SUMS`, and install via `PackageInstaller` (`InstallResultReceiver`). Disabled in the `play` build type.
 
 ---

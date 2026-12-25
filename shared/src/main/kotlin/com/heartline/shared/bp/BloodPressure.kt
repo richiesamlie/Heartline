@@ -185,6 +185,9 @@ data class BpCalibration(
     /** Lowest and highest cuff systolic the calibration has seen. */
     val systolicSpan: IntRange get() = timedPoints().map { it.first.cuffSystolic }.let { (it.minOrNull() ?: 0)..(it.maxOrNull() ?: 0) }
 
+    /** Lowest and highest cuff diastolic the calibration has seen. */
+    val diastolicSpan: IntRange get() = timedPoints().map { it.first.cuffDiastolic }.let { (it.minOrNull() ?: 0)..(it.maxOrNull() ?: 0) }
+
     /** Pulse rate the calibration was taken at (seated base rounds), bpm. */
     fun referenceHeartRate(): Double = (points.filter { !it.standing }.ifEmpty { points }).map { it.features.heartRateBpm }.average()
 

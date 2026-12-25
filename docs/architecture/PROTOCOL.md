@@ -25,6 +25,16 @@ ID and the same signing key**, so the phone and watch apps are always built and 
 | `/hl/v1/settings` | P→W | Message | `MonitorSettings{…}` | Watch turns background monitoring on or off |
 | `/hl/v1/profile` | P→W | Message | `UserProfile{birthYear, sex, heightCm, weightKg, …}` | — |
 | `/hl/v1/delete` | P→W | Message | `DeleteRecord{id}` | — |
+| `/hl/v1/erase` | P→W | Message | `Erasure{token, scope, throughMs, recordId?, sessionId?}` | `/hl/v1/erase/ack` |
+| `/hl/v1/erase/ack` | W→P | Message | Erasure `token` (plain UTF-8) | Phone clears pending erasure queue entry |
+| `/hl/v1/alert/post` | P→W | Message | `AlertPost{alert, expiresAtMs}` | `/hl/v1/alert/receipt` |
+| `/hl/v1/alert/receipt` | W→P | Message | `AlertReceipt{id, posted}` | Phone suppresses duplicate alert when `posted = true` |
+| `/hl/v1/alert/cancel` | P→W | Message | Alert `id` (plain UTF-8) | Watch dismisses alert notification |
+| `/hl/v1/alert/read` | W→P | Message | `AlertRead{id, alertId}` | `record/ack` once marked read |
+| `/hl/v1/sleep/summary` | P→W | Message | `StagedSleepSummary{day, startMs, endMs, …}` | Watch updates sleep card/summary |
+| `/hl/v1/link/ping` | P→W | Message | 36-byte UUID token | `/hl/v1/link/pong` echo |
+| `/hl/v1/link/pong` | W→P | Message | Echoed 36-byte UUID token | Completes two-way link check |
+| `/hl/v1/help` | W↔P | Message | Pipe-delimited typed emergency command/status (`start`, `end`, `guide`, `status`, `cancel`, `now`, `sos`) | Status update rendered in each device's locale |
 | `/hl/v1/measure/state` | W→P | Message | `MeasureState{sessionId, metric, stage, seq, progress, secondsLeft?, hint, live?, reason?, round?}` | — (best-effort progress update) |
 | `/hl/v1/measure/result` | W→P | Message | `MeasureResult{id, sessionId, metric, outcome, problem?, recordId?, summary?, startedAtMs, round?}` | `record/ack` |
 | `/hl/v1/measure/cancel` | P→W | Message | `MeasureCancel{sessionId}` | — |
@@ -33,7 +43,7 @@ ID and the same signing key**, so the phone and watch apps are always built and 
 | `/hl/v1/logs/segment/<requestId>` | W→P | Channel | Gzipped diagnostic log segment streamed on demand (`segment = "<name>"`) | — |
 | `/hl/v1/logs/archive/<type>/<name>` | W→P | Channel | Background offloaded gzip log segment (`type = "log"`) or raw sensor session (`type = "raw"`) | `/hl/v1/logs/archive-ack` |
 | `/hl/v1/logs/archive-ack` | P→W | Message | `ArchiveAck{type, name, size}` | Watch deletes its offloaded copy |
-| `/hl/v1/open` | P→W | Message | Screen name (`ecg`, `blood_pressure`, …) as plain text | Watch opens that screen |
+| `/hl/v1/open` | P→W | Message | Screen name (`ecg`, `blood_pressure`, …) as plain text | Watch authorizes and opens that screen |
 
 ## Rules
 - **Idempotent & tombstone-safe:** IDs are UUIDs. The phone never stores a record twice and keeps `deleted_records` tombstones so delayed watch outbox retries cannot resurrect deleted records, while still sending `ack`.

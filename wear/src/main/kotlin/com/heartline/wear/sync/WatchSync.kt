@@ -233,6 +233,7 @@ class WatchSyncService : WearableListenerService() {
 
     override fun onMessageReceived(event: MessageEvent) {
         if (event.path == Protocol.LINK_PING) {
+            transport.noteInbound()
             val token = event.data
             if (token.size == 36) {
                 scope.launch {
@@ -246,6 +247,7 @@ class WatchSyncService : WearableListenerService() {
             return
         }
         if (event.path == com.heartline.wear.help.WatchHelpStore.HELP_PATH) {
+            transport.noteInbound()
             scope.launch {
                 runCatching { help.receive(event.data.decodeToString()) }
                     .onFailure { e ->

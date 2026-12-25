@@ -76,8 +76,20 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
-    private fun routeOf(intent: Intent?): String? =
-        DeepLinks.route(intent?.data, DeepLinks.WATCH_HOST) ?: intent?.getStringExtra(EXTRA_ROUTE)
+    private fun routeOf(intent: Intent?): String? {
+        val trusted = WatchInternalLaunchBridge.consume(intent?.getStringExtra(WatchRoutes.EXTRA_INTERNAL_NONCE))
+        if (trusted != null) {
+            val canonical = com.heartline.shared.nav.EntryLinks.parse(trusted).route
+            return trusted.takeIf { WatchRoutes.isExternal(canonical) }
+        }
+        val raw = DeepLinks.route(intent?.data, DeepLinks.WATCH_HOST) ?: return null
+        val canonical = com.heartline.shared.nav.EntryLinks.parse(raw).route
+        if (WatchRoutes.isPassiveExternal(canonical) || (WatchRoutes.isExternal(canonical) && WatchOpenAuthorizer.isAuthorized(raw))) {
+            return raw
+        }
+        HLog.w(TAG, "rejected unauthorized external route: $canonical")
+        return null
+    }
 
     companion object {
         const val EXTRA_ROUTE = WatchRoutes.EXTRA_ROUTE

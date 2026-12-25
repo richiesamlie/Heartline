@@ -404,9 +404,9 @@ class PhoneSyncEngine(
             }
             envelope.path.startsWith(Protocol.LOGS_SEGMENT_PREFIX) ->
                 onLogSegment(envelope.path.removePrefix(Protocol.LOGS_SEGMENT_PREFIX), envelope.data.inputStream())
-            envelope.path.startsWith(Protocol.BP_SESSION_PREFIX) -> {
+            envelope.path.startsWith(Protocol.BP_SESSION_PREFIX) -> lock.withLock {
                 val id = Protocol.requireSafeId(envelope.path.removePrefix(Protocol.BP_SESSION_PREFIX))
-                onSessionLog(id, envelope.data)
+                if (erasures?.removed(id) != true) onSessionLog(id, envelope.data)
                 ack(id)
             }
             envelope.path.startsWith(Protocol.RECORD_WAVE_PREFIX) -> lock.withLock {
