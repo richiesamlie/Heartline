@@ -544,4 +544,12 @@
     <string name="help_phase_unknown">未知</string>
     <string name="help_action_retry_cancel">重试取消</string>
     <string name="help_action_check_status">检查状态</string>
+    <string name="services_title">手表服务不可用</string>
+    <string name="services_body">请检查此手表上的 Google Play 服务后重试。</string>
+    <string name="services_update_title">请更新 Play 服务</string>
+    <string name="services_update_body">请更新此手表上的 Google Play 服务后重试。</string>
+    <string name="link_limited_title">连接受限</string>
+    <string name="link_limited_body">无法确认与手机的双向连接。</string>
+    <string name="help_status_countdown_ended">倒计时已结束，请查看手机。</string>
+    <string name="help_status_countdown_inactive">此倒计时已不再有效，请查看手机。</string>
 </resources>

@@ -276,18 +276,21 @@ class HelpReceiver : BroadcastReceiver() {
                         val format = intent.getStringExtra("format") ?: return@launch
                         val report = SmsMessage.createFromPdu(pdu, format) ?: return@launch
                         if (report.isStatusReportMessage) {
+                            HLog.i("Heartline/Emergency", "Delivery part=${args[2]} status=${report.status}")
                             when {
                                 report.status == 0 -> center.receipt(args[0], args[1], args[2].toInt(), DeliveryState.DELIVERED)
-                                report.status >= 0x40 -> center.receipt(args[0], args[1], args[2].toInt(), DeliveryState.FAILED)
+                                format == "3gpp" && report.status in 64..127 ->
+                                    center.receipt(args[0], args[1], args[2].toInt(), DeliveryState.UNDELIVERABLE)
                             }
                         }
                     }
                     "sent" -> {
+                        HLog.i("Heartline/Emergency", "Carrier response part=${args[2]} result=$code")
                         center.receipt(
                             args[0],
                             args[1],
                             args[2].toInt(),
-                            if (code == Activity.RESULT_OK) DeliveryState.SENT else DeliveryState.FAILED,
+                            if (code == Activity.RESULT_OK) DeliveryState.SENT else carrierFailureCode(code),
                         )
                     }
                 }

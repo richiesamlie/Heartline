@@ -132,6 +132,7 @@ val phoneModule = module {
             onDeleteEmergencyReading = { id -> get<com.heartline.phone.emergency.EmergencyCenter>().removeReading(id) },
             onEraseEmergency = { reset -> get<com.heartline.phone.emergency.EmergencyCenter>().erase(reset) },
             onClearSleepCache = { get<com.heartline.phone.sleep.SleepMlEvaluator>().clearCache() },
+            onClearPendingAcks = { get<DataLayerTransport>().clearAcks() },
         )
     }
     single { get<HeartlineDatabase>().records() }
@@ -260,6 +261,13 @@ val phoneModule = module {
             bpSessions = java.io.File(androidContext().filesDir, BP_SESSIONS),
             bpExporter = get(),
             heart = get(),
+            linkReport = {
+                val center = get<com.heartline.phone.emergency.EmergencyCenter>()
+                val state = runCatching { center.readiness(center.config()).name }.getOrDefault("UNAVAILABLE")
+                val smsGranted = androidContext().checkSelfPermission(android.Manifest.permission.SEND_SMS) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                get<DataLayerTransport>().diagnosticsForLog() + " · Emergency: $state · SEND_SMS granted=$smsGranted"
+            },
         )
     }
     single {
@@ -415,6 +423,7 @@ val phoneModule = module {
             quickTileMetricFlow = com.heartline.phone.qs.QuickTilePrefs.metric(ctx),
             onQuickTileMetric = { com.heartline.phone.qs.QuickTilePrefs.setMetric(ctx, it) },
             watchFeatures = get(),
+            updates = get(),
         ) { Reminders.sync(ctx, it) }
     }
     viewModel {

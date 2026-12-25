@@ -105,7 +105,7 @@ interface EmergencyDao {
     @Query("SELECT * FROM emergency_events WHERE phase = 'Countdown' LIMIT 1")
     suspend fun pending(): EmergencyEpisodeEntity?
 
-    @Query("SELECT * FROM emergency_events WHERE phase IN ('Detected', 'Checking', 'Submitting') ORDER BY `at`")
+    @Query("SELECT * FROM emergency_events WHERE phase IN ('Detected', 'Checking', 'Submitting', 'Waiting for settings') ORDER BY `at`")
     suspend fun unfinished(): List<EmergencyEpisodeEntity>
 
     @Query("SELECT * FROM emergency_events WHERE `at` >= :since")
@@ -129,6 +129,10 @@ interface EmergencyDao {
             "(status IN ('Unknown', 'Submitted') OR (status = 'Sent' AND :status = 'Delivered'))",
     )
     suspend fun result(id: String, person: String, part: Int, status: String): Int
+
+    /** Only a final carrier delivery failure report can supersede Sent, never a delayed send callback. */
+    @Query("UPDATE emergency_delivery SET status = 'Failed' WHERE event = :id AND person = :person AND part = :part AND status IN ('Unknown', 'Submitted', 'Sent')")
+    suspend fun undeliverable(id: String, person: String, part: Int): Int
 
     @Query("UPDATE emergency_delivery SET status = :state WHERE event = :id AND person = :person AND status = 'Unknown'")
     suspend fun updateParts(id: String, person: String, state: String)
@@ -156,6 +160,11 @@ class EmergencyRepository internal constructor(
 
     suspend fun saveDirectory(payload: ByteArray) = dao.save(EmergencyDirectoryEntity(payload = payload))
 
+    suspend fun saveDirectoryAndVerify(payload: ByteArray, verify: suspend (ByteArray?) -> Unit) = db.withTransaction {
+        dao.save(EmergencyDirectoryEntity(payload = payload))
+        verify(dao.directory()?.payload)
+    }
+
     suspend fun resetDirectory() = dao.reset()
 
     fun history(): Flow<List<EmergencyEpisode>> = dao.history().map { rows -> rows.map { it.toEpisode() } }
@@ -177,6 +186,15 @@ class EmergencyRepository internal constructor(
 
     suspend fun insert(episode: EmergencyEpisode): Long = dao.insert(episode.toEntity())
 
+    suspend fun insertManualAndReplacePending(
+        episode: EmergencyEpisode,
+        pendingToReplace: EmergencyEpisode?,
+    ): Boolean = db.withTransaction {
+        if (dao.insert(episode.toEntity()) == -1L) return@withTransaction false
+        pendingToReplace?.let { dao.update(it.copy(phase = EmergencyPhase.REPLACED_BY_SOS).toEntity()) }
+        true
+    }
+
     suspend fun update(episode: EmergencyEpisode) = dao.update(episode.toEntity())
 
     suspend fun discard(id: String) = dao.discard(id)
@@ -189,7 +207,11 @@ class EmergencyRepository internal constructor(
         dao.updateParts(eventId, personId, state)
 
     suspend fun recordResult(eventId: String, personId: String, part: Int, status: String): Int =
-        dao.result(eventId, personId, part, status)
+        if (status == com.heartline.phone.emergency.DeliveryState.UNDELIVERABLE) {
+            dao.undeliverable(eventId, personId, part)
+        } else {
+            dao.result(eventId, personId, part, status)
+        }
 
     suspend fun insertAlertWithEpisode(
         insertAlert: suspend () -> Long,
@@ -239,7 +261,12 @@ class EmergencyRepository internal constructor(
         computePhase: (List<EmergencyReceipt>) -> String,
     ): EmergencyEpisode? = db.withTransaction {
         val current = dao.event(eventId)?.toEpisode() ?: return@withTransaction null
-        if (dao.result(eventId, personId, part, status) == 0) return@withTransaction null
+        val changed = if (status == com.heartline.phone.emergency.DeliveryState.UNDELIVERABLE) {
+            dao.undeliverable(eventId, personId, part)
+        } else {
+            dao.result(eventId, personId, part, status)
+        }
+        if (changed == 0) return@withTransaction null
         val next = current.copy(phase = computePhase(dao.parts(eventId).map { it.toReceipt() }))
         dao.update(next.toEntity())
         next

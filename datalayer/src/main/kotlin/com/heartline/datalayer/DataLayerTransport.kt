@@ -5,6 +5,9 @@ package com.heartline.datalayer
 
 import com.heartline.logging.HLog
 import android.content.Context
+import android.os.SystemClock
+import com.google.android.gms.common.GoogleApiAvailabilityLight
+import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.ChannelClient
 import com.google.android.gms.wearable.Node
@@ -14,6 +17,8 @@ import com.heartline.shared.sync.Envelope
 import com.heartline.shared.sync.PeerBackoff
 import com.heartline.shared.sync.PeerDirectory
 import com.heartline.shared.sync.PeerProbe
+import com.heartline.shared.sync.Protocol
+import com.heartline.shared.sync.ServiceRetry
 import com.heartline.shared.sync.SyncTransport
 import java.io.ByteArrayOutputStream
 import java.io.FilterInputStream
@@ -21,9 +26,14 @@ import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.time.Instant
+import java.time.ZoneId
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
@@ -31,15 +41,41 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+
+enum class PlayStoreState {
+    ENABLED,
+    DISABLED,
+    NOT_VISIBLE,
+}
+
+data class LinkDiagnostics(
+    val wearableApiReason: String? = null,
+    val wearableApiChecked: Boolean = false,
+    val playServicesStatus: String = "Unavailable",
+    val playStore: PlayStoreState = PlayStoreState.NOT_VISIBLE,
+    val lastFailure: String? = null,
+    val reconnectSeconds: Int = 0,
+    val received: Long = 0L,
+    val sent: Long = 0L,
+    val failed: Long = 0L,
+    val lastInputMs: Long = 0L,
+    val lastOutputMs: Long = 0L,
+    val lastRoundTripMs: Long = 0L,
+    val pendingAcks: Int = 0,
+)
 
 /**
  * [SyncTransport] over the Wearable Data Layer. Small payloads use MessageClient; waveforms use
@@ -56,84 +92,225 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
     SyncTransport,
     PeerDirectory {
     private val appContext = context.applicationContext
+    private val retry = ServiceRetry(SystemClock::elapsedRealtime)
+    private val lookupLock = Mutex()
+    val restored = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    @Volatile private var observedFailure = false
+    @Volatile private var lastFailure: String? = null
+    private val pending by lazy { appContext.getSharedPreferences("pending_record_acks", Context.MODE_PRIVATE) }
+    private val received = AtomicLong()
+    private val sent = AtomicLong()
+    private val failed = AtomicLong()
+    @Volatile private var lastInput = 0L
+    @Volatile private var lastInputElapsed = 0L
+    @Volatile private var lastOutput = 0L
+    @Volatile private var lastRoundTrip = 0L
+    @Volatile var peerName: String? = null
+        private set
+    val waitMs get() = retry.remaining()
+    val needsRetry get() = retry.reason != null || pending.all.isNotEmpty()
+    val recovering = Channel<Unit>(Channel.CONFLATED)
+    private val replies = MutableStateFlow("")
+
     private val messages = Wearable.getMessageClient(appContext)
     private val channels = Wearable.getChannelClient(appContext)
     private val capabilities = Wearable.getCapabilityClient(appContext)
     private val nodes = Wearable.getNodeClient(appContext)
     private val inbox = MutableSharedFlow<Envelope>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    private val routineLookupLock = Mutex()
 
     internal var findOverride: (suspend () -> Set<Node>)? = null
     internal var sendOverride: (suspend (nodeId: String, path: String, data: ByteArray) -> Unit)? = null
     internal var openChannelWriteOverride: (suspend (nodeId: String, path: String, write: suspend (OutputStream) -> Unit) -> Unit)? = null
+    internal var playServicesStatusOverride: (() -> Int)? = null
+    internal var connectedNodesOverride: (suspend () -> List<Node>)? = null
+    internal var elapsedClockMs: () -> Long = SystemClock::elapsedRealtime
 
     override val incoming: Flow<Envelope> = inbox.asSharedFlow()
 
+    fun diagnosticsSnapshot(): LinkDiagnostics {
+        val gms = runCatching {
+            val api = GoogleApiAvailabilityLight.getInstance()
+            val code = playServicesStatusOverride?.invoke() ?: api.isGooglePlayServicesAvailable(appContext)
+            api.getErrorString(code)
+        }.getOrDefault("Unavailable")
+        val store = when (runCatching { appContext.packageManager.getApplicationInfo("com.android.vending", 0).enabled }.getOrNull()) {
+            true -> PlayStoreState.ENABLED
+            false -> PlayStoreState.DISABLED
+            null -> PlayStoreState.NOT_VISIBLE
+        }
+        val remaining = waitMs
+        return LinkDiagnostics(
+            wearableApiReason = retry.reason,
+            wearableApiChecked = lastPeers != null,
+            playServicesStatus = gms,
+            playStore = store,
+            lastFailure = lastFailure,
+            reconnectSeconds = if (remaining > 0L) ((remaining + 999L) / 1000L).toInt() else 0,
+            received = received.get(),
+            sent = sent.get(),
+            failed = failed.get(),
+            lastInputMs = lastInput,
+            lastOutputMs = lastOutput,
+            lastRoundTripMs = lastRoundTrip,
+            pendingAcks = pending.all.size,
+        )
+    }
+
+    /** Clean English snapshot intended strictly for diagnostic log exports. */
+    fun diagnosticsForLog(): String {
+        fun stamp(ms: Long) = if (ms == 0L) {
+            "—"
+        } else {
+            Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDateTime().withNano(0).toString().replace('T', ' ')
+        }
+        val snap = diagnosticsSnapshot()
+        val apiState = snap.wearableApiReason ?: if (snap.wearableApiChecked) "Available" else "Unchecked"
+        val storeState = when (snap.playStore) {
+            PlayStoreState.ENABLED -> "Enabled"
+            PlayStoreState.DISABLED -> "Disabled"
+            PlayStoreState.NOT_VISIBLE -> "Not visible"
+        }
+        return buildString {
+            appendLine("Wearable API · $apiState")
+            appendLine("Play services · ${snap.playServicesStatus}")
+            appendLine("Play Store · $storeState")
+            snap.lastFailure?.let { appendLine("Last error · $it") }
+            if (snap.reconnectSeconds > 0) appendLine("Reconnecting · ${snap.reconnectSeconds}s")
+            appendLine("Received ${snap.received} · Sent ${snap.sent} · Failed ${snap.failed}")
+            appendLine("Last received · ${stamp(snap.lastInputMs)}")
+            appendLine("Last sent · ${stamp(snap.lastOutputMs)}")
+            appendLine("Last round trip · ${stamp(snap.lastRoundTripMs)}")
+            append("Pending acknowledgements · ${snap.pendingAcks}")
+        }
+    }
+
+    private fun unavailable(error: Throwable) {
+        if (error is CancellationException) throw error
+        val code = (error as? ApiException)?.statusCode
+        val reason = when {
+            error.message?.contains("SERVICE_INVALID") == true -> "SERVICE_INVALID"
+            error.message?.contains("SERVICE_VERSION_UPDATE_REQUIRED") == true -> "SERVICE_VERSION_UPDATE_REQUIRED"
+            else -> "Wearable API error"
+        }
+        lastFailure = "$reason ($code)"
+        observedFailure = true
+        if (retry.failed(reason)) HLog.w(TAG, "Lookup failed: $reason ($code)")
+        recovering.trySend(Unit)
+    }
+
+    fun clearAcks() {
+        pending.edit().clear().apply()
+    }
+
+    suspend fun retryAcks() {
+        for ((key, raw) in pending.all) {
+            if (raw !is String || !pending.contains(key)) continue
+            if (!send(Protocol.RECORD_ACK, raw.encodeToByteArray())) break
+        }
+    }
+
+    suspend fun testLink(): Boolean {
+        val token = UUID.randomUUID().toString()
+        if (!sendToOne(Protocol.LINK_PING, token.encodeToByteArray())) return false
+        val ok = withTimeoutOrNull(5_000L) { replies.first { it == token } } != null
+        if (ok) lastRoundTrip = System.currentTimeMillis()
+        return ok
+    }
+
     suspend fun deliver(envelope: Envelope) {
-        backoff?.reset()
+        if (retry.reason == null) backoff?.reset()
         HLog.i(TAG, "received ${envelope.path} (${envelope.data.size} B)")
+        received.incrementAndGet()
+        lastInput = System.currentTimeMillis()
+        lastInputElapsed = elapsedClockMs()
+        if (envelope.path == Protocol.LINK_PONG) replies.value = envelope.data.decodeToString()
         if (inbox.subscriptionCount.value > 0) inbox.tryEmit(envelope)
     }
 
     /** Clears routine peer backoff when Play Services reports the peer capability reachable again. */
     fun onPeerReachable() {
-        backoff?.reset()
+        if (retry.reason == null) backoff?.reset()
+        if (needsRetry) recovering.trySend(Unit)
     }
 
     /** Nodes running the other Heartline app (looked up now, whatever the [backoff]). */
     suspend fun peers(): Set<Node> = lookup(routine = false, recordFound = true).orEmpty()
 
-    /** null: a [routine] lookup while the [backoff] waits (nothing asked, nothing logged). */
-    private suspend fun lookup(routine: Boolean, recordFound: Boolean): Set<Node>? {
-        suspend fun probeAndUpdate(): Set<Node> {
-            val found = find()
+    /** null: a [routine] lookup while the [backoff] or [retry] waits (nothing asked, nothing logged). */
+    private suspend fun lookup(routine: Boolean, recordFound: Boolean): Set<Node>? = lookupLock.withLock {
+        if (routine && (retry.remaining() > 0L || backoff?.shouldTry() == false)) return@withLock null
+        try {
+            if (playServicesStatusOverride != null || findOverride == null) {
+                val api = GoogleApiAvailabilityLight.getInstance()
+                val checkNeeded = lastPeers == null || retry.reason != null || !routine || playServicesStatusOverride != null
+                val code = if (checkNeeded) {
+                    playServicesStatusOverride?.invoke() ?: api.isGooglePlayServicesAvailable(appContext)
+                } else {
+                    0
+                }
+                if (code != 0) {
+                    val reason = api.getErrorString(code)
+                    observedFailure = true
+                    lastFailure = "$reason ($code)"
+                    if (retry.failed(reason)) HLog.w(TAG, "Google Play services unavailable: $reason ($code)")
+                    recovering.trySend(Unit)
+                    return@withLock emptySet()
+                }
+            }
+            val found = withTimeoutOrNull(SERVICE_TIMEOUT_MS) {
+                findOverride?.invoke() ?: capabilities.getCapability(peerCapability, CapabilityClient.FILTER_REACHABLE).await().nodes
+            } ?: throw TimeoutException()
+            if (found.isNotEmpty() && observedFailure) {
+                observedFailure = false
+                restored.tryEmit(Unit)
+                HLog.i(TAG, "Watch service reachable again")
+            }
+            retry.recovered()
             if (found.isEmpty()) {
                 backoff?.onLookup(false)
             } else if (recordFound) {
                 backoff?.onLookup(true)
             }
-            return found
+            peerName = found.firstOrNull()?.displayName
+            val text = "reachable=${found.size}"
+            if (text != lastPeers) HLog.i(TAG, text)
+            lastPeers = text
+            found
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            unavailable(error)
+            emptySet()
         }
-        return if (routine) {
-            routineLookupLock.withLock {
-                if (backoff?.shouldTry() == false) return@withLock null
-                probeAndUpdate()
-            }
-        } else {
-            probeAndUpdate()
-        }
-    }
-
-    private suspend fun find(): Set<Node> = safeDataLayer(
-        emptySet(),
-        onError = { HLog.w(TAG, "capability lookup '$peerCapability' failed", it) },
-    ) {
-        findOverride?.invoke() ?: capabilities.getCapability(peerCapability, CapabilityClient.FILTER_REACHABLE).await().nodes
-    }.also { found ->
-        // Looked up for every message: logged only when the answer changes (it was most of the log).
-        val text = found.joinToString { it.id }.ifEmpty { "none" }
-        if (text != lastPeers) HLog.i(TAG, "capability '$peerCapability' -> $text")
-        lastPeers = text
     }
 
     @Volatile private var lastPeers: String? = null
 
     /** Every device connected over Bluetooth/Wi-Fi, Heartline or not. */
-    suspend fun connectedNodes(): List<Node> = safeDataLayer(
-        emptyList(),
-        onError = { HLog.w(TAG, "connectedNodes failed", it) },
-    ) {
-        nodes.connectedNodes.await()
-    }.also { found -> HLog.i(TAG, "connected nodes -> ${found.joinToString { "${it.id}(nearby=${it.isNearby})" }.ifEmpty { "none" }}") }
+    suspend fun connectedNodes(): List<Node> = try {
+        withTimeoutOrNull(SERVICE_TIMEOUT_MS) {
+            connectedNodesOverride?.invoke() ?: nodes.connectedNodes.await()
+        } ?: throw TimeoutException()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        unavailable(error)
+        emptyList()
+    }
 
     /** Checks reachability and returns the first reachable peer node id in a single capability lookup. */
     suspend fun probePeer(): Pair<PeerProbe, String?> {
         val found = peers()
-        return when {
-            found.isNotEmpty() -> PeerProbe.REACHABLE to found.first().id
-            connectedNodes().isNotEmpty() -> PeerProbe.APP_MISSING to null
-            else -> PeerProbe.NO_DEVICE to null
+        if (found.isNotEmpty()) return PeerProbe.REACHABLE to found.first().id
+        val paired = retry.reason == null && connectedNodes().isNotEmpty()
+        val recent = lastInputElapsed > 0L && (elapsedClockMs() - lastInputElapsed) in 0L..RECENT_INPUT_MS
+        val state = when {
+            retry.reason != null -> retry.problem(recent)
+            recent -> PeerProbe.LIMITED
+            paired -> PeerProbe.APP_MISSING
+            else -> PeerProbe.NO_DEVICE
         }
+        return state to null
     }
 
     override suspend fun probe(): PeerProbe = probePeer().first
@@ -141,7 +318,19 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
     /** First peer running Heartline, for remote activity launches. */
     suspend fun peerNodeId(): String? = peers().firstOrNull()?.id
 
-    override suspend fun send(path: String, data: ByteArray): Boolean = sendMessage(path, data, routine = true, single = false)
+    override suspend fun send(path: String, data: ByteArray): Boolean {
+        val ok = sendMessage(path, data, routine = path != HELP_PATH, single = false)
+        if (path == Protocol.RECORD_ACK) {
+            val key = UUID.nameUUIDFromBytes(data).toString()
+            if (ok) {
+                pending.edit().remove(key).apply()
+            } else {
+                pending.edit().putString(key, data.decodeToString()).apply()
+                recovering.trySend(Unit)
+            }
+        }
+        return ok
+    }
 
     override suspend fun sendToOne(path: String, data: ByteArray): Boolean = sendMessage(path, data, routine = false, single = true)
 
@@ -150,6 +339,7 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
     private suspend fun sendMessage(path: String, data: ByteArray, routine: Boolean, single: Boolean): Boolean {
         val targets = lookup(routine = routine, recordFound = false) ?: return false
         if (targets.isEmpty()) {
+            failed.incrementAndGet()
             HLog.w(TAG, "send $path: no peer${nextLookup()}")
             return false
         }
@@ -159,14 +349,26 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
             targets
         }
         val ok = selected.map { node ->
-            safeDataLayer(
-                false,
-                onError = { HLog.w(TAG, "sendMessage $path to ${node.id} failed", it) },
-            ) {
-                sendOverride?.invoke(node.id, path, data) ?: messages.sendMessage(node.id, path, data).await()
-                HLog.i(TAG, "sent $path (${data.size} B) to ${node.id}")
-                true
+            runCatching {
+                withTimeoutOrNull(SERVICE_TIMEOUT_MS) {
+                    sendOverride?.invoke(node.id, path, data) ?: messages.sendMessage(node.id, path, data).await()
+                } ?: throw TimeoutException()
             }
+                .onSuccess {
+                    sent.incrementAndGet()
+                    lastOutput = System.currentTimeMillis()
+                    HLog.i(TAG, "sent $path (${data.size} B)")
+                }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    failed.incrementAndGet()
+                    if (it is ApiException && it.statusCode == API_UNAVAILABLE_CODE) {
+                        unavailable(it)
+                    } else {
+                        HLog.w(TAG, "Send failed: $path (${it.javaClass.simpleName})")
+                    }
+                }
+                .isSuccess
         }.any { it }
         backoff?.onLookup(ok)
         return ok
@@ -318,7 +520,7 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
         idleMs: Long = CHANNEL_IDLE_MS,
         read: suspend (InputStream) -> Unit,
     ) {
-        backoff?.reset()
+        if (retry.reason == null) backoff?.reset()
         var raw: InputStream? = null
         val cancelHandle = coroutineContext[Job]?.invokeOnCompletion {
             if (it != null) runCatching { raw?.close() }
@@ -342,7 +544,7 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
 
     /** Reads a whole inbound channel (called from WearableListenerService.onChannelOpened). */
     suspend fun readChannel(channel: ChannelClient.Channel): ByteArray {
-        backoff?.reset()
+        if (retry.reason == null) backoff?.reset()
         var raw: InputStream? = null
         val cancelHandle = coroutineContext[Job]?.invokeOnCompletion {
             if (it != null) runCatching { raw?.close() }
@@ -470,6 +672,10 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
 
     companion object {
         const val TAG = "Heartline/Sync"
+        private const val HELP_PATH = "/hl/v1/help"
+        private const val SERVICE_TIMEOUT_MS = 8_000L
+        private const val RECENT_INPUT_MS = 300_000L
+        private const val API_UNAVAILABLE_CODE = 17
         private const val CHANNEL_IDLE_MS = 60_000L
         private const val CHANNEL_OP_TIMEOUT_MS = 30_000L
         private const val CHANNEL_CLOSE_TIMEOUT_MS = 5_000L

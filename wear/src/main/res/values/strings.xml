@@ -544,4 +544,12 @@
     <string name="help_phase_unknown">Unknown</string>
     <string name="help_action_retry_cancel">Retry cancel</string>
     <string name="help_action_check_status">Check status</string>
+    <string name="services_title">Watch services unavailable</string>
+    <string name="services_body">Check Google Play services on this watch and try again.</string>
+    <string name="services_update_title">Update Play services</string>
+    <string name="services_update_body">Update Google Play services on this watch and try again.</string>
+    <string name="link_limited_title">Limited connection</string>
+    <string name="link_limited_body">Two-way connection to your phone could not be confirmed.</string>
+    <string name="help_status_countdown_ended">Countdown ended. Check your phone.</string>
+    <string name="help_status_countdown_inactive">This countdown is no longer active. Check your phone.</string>
 </resources>

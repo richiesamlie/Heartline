@@ -68,6 +68,7 @@ class PhoneLogExporter(
     private val bpExporter: BpDatasetExporter? = null,
     /** Background sleep epochs and staged hypnograms stored on the phone for audit exports. */
     private val heart: HeartRepository? = null,
+    private val linkReport: suspend () -> String = { "Unavailable" },
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     enum class Step { PHONE, WATCH, SAVING }
@@ -230,6 +231,7 @@ class PhoneLogExporter(
             "Time zone" to ZoneId.systemDefault().id,
             "Updates" to "auto=${u.autoCheck} track=${u.track} updater=${BuildConfig.UPDATER}",
             "Watch app" to (u.watchVersion ?: "never connected"),
+            "Connection" to runCatching { linkReport().replace("\n", " | ") }.getOrDefault("Unavailable"),
             "Notifications" to if (notifications) "allowed" else "denied",
             "Monitoring" to "irregularRhythm=${s.irregularRhythmEnabled} hrAlerts=${s.heartRateAlertsEnabled} (${s.lowBpm}-${s.highBpm}) " +
                 "backgroundHr=${s.backgroundHeartRate} interval=${s.irnIntervalMinutes}min master=${s.heartMonitoring} " +

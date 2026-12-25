@@ -525,6 +525,7 @@ fun HeartlineApp(
                             val quickTileMetric by vm.quickTileMetric.collectAsStateWithLifecycle()
                             val privacyPending by vm.privacyPending.collectAsStateWithLifecycle()
                             val privacyState by vm.privacyState.collectAsStateWithLifecycle()
+                            val watchVersion by vm.watchVersion.collectAsStateWithLifecycle()
                             val linkVm: WatchLinkViewModel = koinViewModel()
                             val link by linkVm.link.collectAsStateWithLifecycle()
                             val emergencyVm: com.heartline.phone.ui.emergency.EmergencyViewModel = koinViewModel()
@@ -596,6 +597,8 @@ fun HeartlineApp(
                                 privacyState = privacyState,
                                 onProfile = { navController.navigate(Routes.PROFILE) },
                                 onWatch = linkVm::refresh,
+                                onTestLink = linkVm::diagnose,
+                                watchVersion = watchVersion,
                                 onExport = {
                                     share(
                                         ShareRequest(

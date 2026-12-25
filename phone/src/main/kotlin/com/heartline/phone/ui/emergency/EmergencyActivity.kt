@@ -11,7 +11,6 @@ import android.os.Bundle
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.provider.Settings
 import android.telephony.PhoneNumberUtils
-import android.telephony.SmsMessage
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -114,9 +113,11 @@ import com.heartline.phone.emergency.deliveryPhases
 import com.heartline.phone.emergency.direct
 import com.heartline.phone.emergency.exact
 import com.heartline.phone.emergency.formatEmergencyMessage
+import com.heartline.phone.emergency.isFailed
 import com.heartline.phone.emergency.normalizeDigits
 import com.heartline.phone.emergency.position
 import com.heartline.phone.emergency.resolveSmsCopy
+import com.heartline.phone.emergency.smsParts
 import com.heartline.phone.ui.components.CardRow
 import com.heartline.phone.ui.components.IconBadge
 import com.heartline.phone.ui.components.PillButton
@@ -218,6 +219,8 @@ internal fun emergencyPhaseRes(phase: String): Int = when (phase) {
     EmergencyPhase.NO_ACTIVE_CONTACTS -> R.string.emergency_phase_no_active
     EmergencyPhase.ALREADY_REQUESTED -> R.string.emergency_phase_already_requested
     EmergencyPhase.CONFIRM_ON_PHONE -> R.string.emergency_phase_confirm_on_phone
+    EmergencyPhase.WAITING_FOR_SETTINGS -> R.string.emergency_phase_waiting_settings
+    EmergencyPhase.OFF -> R.string.emergency_phase_off
     else -> R.string.emergency_phase_unavailable
 }
 
@@ -227,12 +230,19 @@ private fun originLabelRes(origin: String): Int = when (origin) {
     else -> R.string.emergency_origin_health_alert
 }
 
-private fun deliveryLabelRes(state: String): Int = when (state) {
-    DeliveryState.SUBMITTED -> R.string.emergency_delivery_submitted
-    DeliveryState.DELIVERED -> R.string.emergency_delivery_delivered
-    DeliveryState.SENT -> R.string.emergency_delivery_sent
-    DeliveryState.FAILED -> R.string.emergency_delivery_failed
-    else -> R.string.emergency_delivery_unknown
+private fun deliveryStatusText(context: android.content.Context, state: String): String = when {
+    state == DeliveryState.SUBMITTED -> context.getString(R.string.emergency_delivery_submitted)
+    state == DeliveryState.DELIVERED -> context.getString(R.string.emergency_delivery_delivered)
+    state == DeliveryState.SENT -> context.getString(R.string.emergency_delivery_sent)
+    state == DeliveryState.FAILED -> context.getString(R.string.emergency_delivery_failed)
+    state == DeliveryState.FAILED_RADIO_OFF -> context.getString(R.string.emergency_delivery_failed_radio_off)
+    state == DeliveryState.FAILED_NO_SERVICE -> context.getString(R.string.emergency_delivery_failed_no_service)
+    state == DeliveryState.FAILED_LIMIT_EXCEEDED -> context.getString(R.string.emergency_delivery_failed_limit)
+    state == DeliveryState.FAILED_NUMBER_BLOCKED -> context.getString(R.string.emergency_delivery_failed_blocked)
+    state.startsWith(DeliveryState.FAILED_CODE_PREFIX) ->
+        context.getString(R.string.emergency_delivery_failed_code, state.removePrefix(DeliveryState.FAILED_CODE_PREFIX))
+    state.startsWith("Failed · ") -> state
+    else -> context.getString(R.string.emergency_delivery_unknown)
 }
 
 private fun smsLangLabelRes(code: String): Int = when (code) {
@@ -331,14 +341,8 @@ private fun FieldsEditor(f: Fields, smsLanguage: String, change: (Fields) -> Uni
             )
         }
         Text(sample)
-        val parts = remember(sample) { runCatching { SmsMessage.calculateLength(sample, false).firstOrNull() }.getOrNull() }
-        Text(
-            if (parts == null) {
-                stringResource(R.string.emergency_carrier_charges_only)
-            } else {
-                stringResource(R.string.emergency_sample_parts, parts)
-            },
-        )
+        val parts = remember(sample) { smsParts(sample).size }
+        Text(stringResource(R.string.emergency_sample_parts, parts))
     }
 }
 
@@ -358,10 +362,11 @@ private fun EditContact(person: Contact, p: Protection, done: (Protection) -> Un
     var a by rememberSaveable(person.id, stateSaver = contactSaver) { mutableStateOf(person) }
     var pickerError by remember { mutableStateOf(false) }
     var region by rememberSaveable { mutableStateOf(Locale.getDefault().country) }
-    var consent by remember { mutableStateOf(false) }
+    var consent by rememberSaveable(person.id) { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var pickLang by remember { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode != android.app.Activity.RESULT_OK) return@rememberLauncherForActivityResult
         result.data?.data?.let { uri ->
             pickerError = true
             runCatching {
@@ -369,30 +374,39 @@ private fun EditContact(person: Contact, p: Protection, done: (Protection) -> Un
                     .query(uri, arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER), null, null, null)
                     ?.use {
                         if (it.moveToFirst()) {
-                            consent = false
-                            pickerError = false
-                            a = a.copy(
-                                name = it.getString(0).orEmpty(),
-                                number = normalizeDigits(it.getString(1).orEmpty()),
-                            )
+                            val picked = normalizeDigits(it.getString(1).orEmpty())
+                            if (picked.isNotBlank()) {
+                                consent = false
+                                a = a.copy(
+                                    name = it.getString(0).orEmpty(),
+                                    number = picked,
+                                )
+                                pickerError = false
+                            }
                         }
                     }
+            }.onFailure {
+                HLog.w("Heartline/Emergency", "Contact picker failed: ${it.javaClass.simpleName}")
             }
         }
     }
-    val digits = normalizeDigits(a.number.trim())
+    val digits = normalizeDigits(a.number).trim().removePrefix("tel:").let {
+        if (it.startsWith("00")) "+" + it.drop(2) else it
+    }
     val number = if (digits.startsWith("+")) {
         PhoneNumberUtils.normalizeNumber(digits)
     } else {
         runCatching { PhoneNumberUtils.formatNumberToE164(digits, region) }.getOrNull().orEmpty()
     }
     val rawValid = digits.matches(Regex("[+]?[0-9 ()-]+"))
+    val duplicate = p.contacts.any { it.id != a.id && it.number == number }
     val valid = rawValid &&
         number.matches(Regex("[+][1-9][0-9]{7,14}")) &&
+        (!number.startsWith("+98") || number.matches(Regex("[+]989[0-9]{9}"))) &&
         !number.startsWith("+1900") &&
         !number.startsWith("+449") &&
         !number.startsWith("+979") &&
-        p.contacts.none { it.id != a.id && it.number == number }
+        !duplicate
     Panel {
         TonalPillButton(
             stringResource(R.string.emergency_pick_contact),
@@ -414,7 +428,11 @@ private fun EditContact(person: Contact, p: Protection, done: (Protection) -> Un
             if (valid) Text(stringResource(R.string.emergency_field_sms_destination, number))
         }
         if (!valid && a.number.isNotBlank()) {
-            Text(stringResource(R.string.emergency_field_number_error))
+            Text(
+                stringResource(
+                    if (duplicate) R.string.emergency_field_number_duplicate else R.string.emergency_field_number_error,
+                ),
+            )
         }
         Entry(stringResource(R.string.emergency_field_relation), a.relation) { a = a.copy(relation = it) }
         Option(stringResource(R.string.emergency_field_active), a.active) { a = a.copy(active = it) }
@@ -441,6 +459,11 @@ private fun EditContact(person: Contact, p: Protection, done: (Protection) -> Un
     }
     a.fields?.let { FieldsEditor(it, a.smsLanguage) { x -> a = a.copy(fields = x) } }
     Option(stringResource(R.string.emergency_field_consent), consent) { consent = it }
+    when {
+        a.name.isBlank() -> Text(stringResource(R.string.emergency_hint_enter_name))
+        a.number.isBlank() -> Text(stringResource(R.string.emergency_hint_enter_number))
+        valid && !consent -> Text(stringResource(R.string.emergency_hint_confirm_consent))
+    }
     val others = p.contacts.filterNot { it.id == person.id }
     PillButton(
         stringResource(R.string.emergency_save_contact),
@@ -487,6 +510,7 @@ internal fun ActivityLog(
                     EmergencyPhase.UNKNOWN,
                     EmergencyPhase.MANUAL_ONLY,
                     EmergencyPhase.EXPIRED,
+                    EmergencyPhase.WAITING_FOR_SETTINGS,
                     -> c.statusWarn
                     EmergencyPhase.DELIVERED -> c.statusNormal
                     else -> c.onSurfaceVariant
@@ -497,8 +521,12 @@ internal fun ActivityLog(
                 .groupBy { it.person }
                 .forEach { (id, parts) ->
                     val person = p.contacts.find { it.id == id }?.name ?: removedLabel
-                    val state = stringResource(deliveryLabelRes(combinedStatus(parts)))
-                    Text(stringResource(R.string.emergency_receipt_row, person, state))
+                    val summary = parts.firstOrNull { it.isFailed() }?.status ?: combinedStatus(parts)
+                    val state = deliveryStatusText(ctx, summary)
+                    Text(
+                        stringResource(R.string.emergency_receipt_row, person, state),
+                        color = if (parts.any { it.isFailed() }) c.statusWarn else c.onBackground,
+                    )
                 }
             if (
                 e.phase == EmergencyPhase.MANUAL_ONLY &&
@@ -648,11 +676,18 @@ private fun EmergencyScreen(
     val shortcut by vm.shortcut.collectAsStateWithLifecycle()
     var readiness by remember { mutableStateOf<EmergencyReadiness?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var smsRequested by rememberSaveable { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
     val events by remember(vm) { vm.history }.collectAsState(emptyList())
     val receipts by remember(vm) { vm.receipts }.collectAsState(emptyList())
     val pending = events.find { it.phase == EmergencyPhase.COUNTDOWN }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { revision++ }
+    val permissionNotGrantedMsg = stringResource(R.string.emergency_permission_not_granted)
+    val contactsSavedEnableHint = stringResource(R.string.emergency_contacts_saved_enable_hint)
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        HLog.i("Heartline/Emergency", "Permission result granted=$granted")
+        status = if (granted) "" else permissionNotGrantedMsg
+        revision++
+    }
     LifecycleResumeEffect(Unit) {
         vm.setReviewing(true)
         revision++
@@ -691,6 +726,7 @@ private fun EmergencyScreen(
     fun save(next: Protection) {
         if (busy) return
         busy = true
+        val savedFromContact = page == EmergencyPage.CONTACT
         scope.launch {
             runCatching { vm.save(next) }
                 .onSuccess {
@@ -702,7 +738,11 @@ private fun EmergencyScreen(
                         EmergencyPage.CONTENTS -> EmergencyPage.HUB
                         else -> page
                     }
-                    status = ""
+                    status = if (savedFromContact && !it.enabled && it.active.isNotEmpty()) {
+                        contactsSavedEnableHint
+                    } else {
+                        ""
+                    }
                 }
                 .onFailure {
                     if (it is CancellationException) throw it
@@ -989,6 +1029,33 @@ private fun EmergencyScreen(
                                         stringResource(if (direct) R.string.emergency_state_direct else R.string.emergency_state_confirm_each),
                                     ),
                                 )
+                                if (BuildConfig.DIRECT_SMS) {
+                                    Text(
+                                        stringResource(
+                                            R.string.emergency_delivery_sms_permission,
+                                            stringResource(
+                                                if (ctx.allowed(Manifest.permission.SEND_SMS)) {
+                                                    R.string.emergency_state_allowed
+                                                } else {
+                                                    R.string.emergency_state_not_granted
+                                                },
+                                            ),
+                                        ),
+                                    )
+                                    val simValue = when {
+                                        defaultSim() < 0 -> R.string.emergency_state_select_sim
+                                        p.direct && p.sim != defaultSim() -> R.string.emergency_state_sim_changed
+                                        p.direct -> R.string.emergency_state_confirmed
+                                        else -> R.string.emergency_state_sim_not_confirmed
+                                    }
+                                    Text(stringResource(R.string.emergency_delivery_sim, stringResource(simValue)))
+                                }
+                                val locValue = when {
+                                    !needsLocation -> R.string.emergency_state_not_requested
+                                    ctx.allowed(Manifest.permission.ACCESS_COARSE_LOCATION) -> R.string.emergency_state_while_in_use
+                                    else -> R.string.emergency_state_unavailable
+                                }
+                                Text(stringResource(R.string.emergency_delivery_location, stringResource(locValue)))
                                 if (!ctx.alertable()) {
                                     TonalPillButton(
                                         stringResource(R.string.emergency_allow_notifications),
@@ -1006,7 +1073,15 @@ private fun EmergencyScreen(
                                     if (!ctx.allowed(Manifest.permission.SEND_SMS)) {
                                         TonalPillButton(
                                             stringResource(R.string.emergency_allow_sms),
-                                            onClick = { permission.launch(Manifest.permission.SEND_SMS) },
+                                            onClick = {
+                                                val host = ctx as? android.app.Activity
+                                                if (smsRequested && host != null && !host.shouldShowRequestPermissionRationale(Manifest.permission.SEND_SMS)) {
+                                                    openSettings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                                                } else {
+                                                    smsRequested = true
+                                                    permission.launch(Manifest.permission.SEND_SMS)
+                                                }
+                                            },
                                         )
                                     } else if (defaultSim() < 0) {
                                         Text(stringResource(R.string.emergency_choose_default_sim))
@@ -1103,7 +1178,7 @@ private fun EmergencyScreen(
         val p = config ?: return@let
         val ids = if (t == Trigger.SAFE) {
             val lastEmergency = events.firstOrNull {
-                it.phase in deliveryPhases &&
+                it.phase in deliveryPhases && !it.isTest() &&
                     it.canPrepare()
             }
             receipts
@@ -1132,13 +1207,8 @@ private fun EmergencyScreen(
                                 if (requestId != null) {
                                     vm.expire(requestId, early = true)
                                 } else {
-                                    val point = if (t == Trigger.SOS && p.active.any { (it.fields ?: p.defaults).needsLocation }) {
-                                        ctx.position()
-                                    } else {
-                                        null
-                                    }
                                     val newId = java.util.UUID.randomUUID().toString()
-                                    val resultCode = vm.manual(p, t, ids, point, id = newId)
+                                    val resultCode = vm.manual(p, t, ids, null, id = newId)
                                     status = ctx.getString(emergencyPhaseRes(resultCode))
                                     if (resultCode == EmergencyPhase.CONFIRM_ON_PHONE) {
                                         vm.event(newId)?.let { manual = it }

@@ -45,6 +45,10 @@ object Protocol {
 
     /** Phone → watch: ML-staged summary of the latest night ([com.heartline.shared.sleep.StagedSleepSummary]). */
     const val SLEEP_SUMMARY = "$ROOT/sleep/summary"
+
+    /** Phone → watch and echo reply for two-way link diagnostics. */
+    const val LINK_PING = "$ROOT/link/ping"
+    const val LINK_PONG = "$ROOT/link/pong"
     const val LOGS_REQUEST = "$ROOT/logs/request"
     const val LOGS_PREFIX = "$ROOT/logs/data/"
 

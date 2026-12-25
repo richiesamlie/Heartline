@@ -146,6 +146,18 @@ class ReportBucketsTest {
     }
 
     @Test
+    fun risingHeartRateCanStandAloneAndRespectsFilters() {
+        val isolated = source.copy(rows = emptyList())
+        val editor = ReportEditor(isolated, Metric.HEART_RATE)
+        assertEquals(1, editor.count)
+        assertEquals(rises, editor.snapshot().rises)
+        assertNull(ReportEditor(isolated, Metric.SPO2).snapshot().rises)
+        assertFalse(ReportEditor(isolated, null, sleepOnly = true).postural)
+        editor.postural = false
+        assertEquals(0, editor.count)
+    }
+
+    @Test
     fun onlyAvailablePosturalEventsAreSummarized() {
         assertTrue(rises.copy(events = emptyList()).summary(context, period).isEmpty())
         assertTrue(rises.summary(context, period).any { it.contains("+49 bpm") })

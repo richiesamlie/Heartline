@@ -86,6 +86,7 @@ class PrivacyManagerTest {
         val deletedEmergencyReadings: MutableList<String>,
         val erasedEmergencyResets: MutableList<Boolean>,
         val sleepCacheClears: IntArray,
+        val pendingAckClears: IntArray,
         val manager: PrivacyManager,
     ) {
         suspend fun close() {
@@ -129,6 +130,7 @@ class PrivacyManagerTest {
         val deletedReadings = mutableListOf<String>()
         val erasedResets = mutableListOf<Boolean>()
         val sleepClears = intArrayOf(0)
+        val ackClears = intArrayOf(0)
         lateinit var engine: PhoneSyncEngine
         val manager = PrivacyManager(
             context = app,
@@ -145,6 +147,7 @@ class PrivacyManagerTest {
             onDeleteEmergencyReading = { deletedReadings += it },
             onEraseEmergency = { erasedResets += it },
             onClearSleepCache = { sleepClears[0]++ },
+            onClearPendingAcks = { ackClears[0]++ },
         )
         engine = PhoneSyncEngine(
             transport = transport,
@@ -172,6 +175,7 @@ class PrivacyManagerTest {
             deletedEmergencyReadings = deletedReadings,
             erasedEmergencyResets = erasedResets,
             sleepCacheClears = sleepClears,
+            pendingAckClears = ackClears,
             manager = manager,
         )
     }
@@ -261,6 +265,7 @@ class PrivacyManagerTest {
             assertEquals(PrivacyManager.State.CLEARED, h.manager.state.value)
             assertEquals(listOf(false), h.erasedEmergencyResets)
             assertEquals(1, h.sleepCacheClears[0])
+            assertEquals(1, h.pendingAckClears[0])
             assertTrue(h.records.all().isEmpty())
             assertNull(h.bp.calibration.first())
             assertTrue(h.heart.alerts.first().isEmpty())
@@ -289,6 +294,7 @@ class PrivacyManagerTest {
             assertEquals(PrivacyManager.State.CLEARED, h.manager.state.value)
             assertEquals(listOf(true), h.erasedEmergencyResets)
             assertEquals(1, h.sleepCacheClears[0])
+            assertEquals(1, h.pendingAckClears[0])
             assertFalse(h.settings.onboarded.first())
             assertNull(h.profile.profile.first())
             assertTrue(app.getSharedPreferences("notification_prompt", Context.MODE_PRIVATE).all.isEmpty())
