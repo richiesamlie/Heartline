@@ -6,6 +6,7 @@ package com.heartline.phone.link
 import com.heartline.logging.HLog
 import com.heartline.datalayer.DataLayerTransport
 import com.heartline.datalayer.DeepLinks
+import com.heartline.datalayer.LinkDiagnostics
 import com.heartline.datalayer.RemoteOpener
 import com.heartline.phone.BuildConfig
 import com.heartline.phone.data.BpRepository
@@ -83,12 +84,21 @@ class WatchOpener(private val opener: RemoteOpener, private val transport: DataL
         else -> OpenResult.NO_WATCH
     }
 
+    val restored get() = transport.restored
+
+    suspend fun checkReply(): Boolean = transport.testLink()
+
     suspend fun probe(): WatchLinkUi {
         val probe = transport.probe()
-        val name = if (probe == PeerProbe.REACHABLE) transport.peers().firstOrNull()?.displayName else null
-        return WatchLinkUi(probe, name)
+        val name = if (probe == PeerProbe.REACHABLE) transport.peerName else null
+        return WatchLinkUi(probe, name, transport.diagnosticsSnapshot())
     }
 }
 
 /** What the phone can see of the watch: a connected watch running Heartline, a watch without it, or none. */
-data class WatchLinkUi(val probe: PeerProbe, val name: String? = null)
+data class WatchLinkUi(
+    val probe: PeerProbe,
+    val name: String? = null,
+    val diagnostics: LinkDiagnostics? = null,
+    val noReply: Boolean = false,
+)

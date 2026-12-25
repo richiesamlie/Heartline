@@ -33,7 +33,7 @@
     <string name="pref_widget_hint">长按主屏幕空白处，选择“小组件”并找到 Heartline。长按已添加的小组件可调整大小或编辑。</string>
     <string name="pref_widget_title">主屏幕小组件</string>
     <string name="pref_add_tiles_hint">在快捷设置中添加磁贴，即可无需先打开 Heartline 直接开始测量。</string>
-    <string name="pref_connection">已连接手表</string>
+    <string name="pref_connection">手表连接</string>
     <string name="pref_connection_active">手表连接后，可发送测量结果并接收设置同步。</string>
     <string name="pref_connection_pending">更改已保存在手机上，连接手表后即可同步。</string>
     <string name="pref_sensors">传感器设置指南</string>

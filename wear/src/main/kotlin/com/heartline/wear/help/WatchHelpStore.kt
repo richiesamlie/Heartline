@@ -111,6 +111,11 @@ class WatchHelpStore(
                 if (left !in 1L..70_000L) return
                 val clampedLeft = minOf(left, 60_000L)
                 val clampedDue = now + clampedLeft
+                val existingDue = prefs.getLong(KEY_DUE, 0L)
+                val existingId = prefs.getString(KEY_ID, "").orEmpty()
+                if (existingDue > now && existingDue > clampedDue && existingId != parts[1] && !existingId.startsWith(PRACTICE_PREFIX)) {
+                    return
+                }
                 prefs.edit()
                     .putString(KEY_ID, parts[1])
                     .putLong(KEY_DUE, clampedDue)

@@ -232,6 +232,19 @@ class WatchSyncService : WearableListenerService() {
     private val help: com.heartline.wear.help.WatchHelpStore by inject()
 
     override fun onMessageReceived(event: MessageEvent) {
+        if (event.path == Protocol.LINK_PING) {
+            val token = event.data
+            if (token.size == 36) {
+                scope.launch {
+                    runCatching { transport.sendToOne(Protocol.LINK_PONG, token) }
+                        .onFailure { e ->
+                            if (e is CancellationException) throw e
+                            HLog.w("Heartline/Sync", "link ping echo failed", e)
+                        }
+                }
+            }
+            return
+        }
         if (event.path == com.heartline.wear.help.WatchHelpStore.HELP_PATH) {
             scope.launch {
                 runCatching { help.receive(event.data.decodeToString()) }

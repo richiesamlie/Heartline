@@ -92,7 +92,8 @@ fun ReportsRoute(
             snapshot.sleepNights.isNotEmpty()
         } else {
             snapshot.rows.any { row -> selected == null || row.metric == selected } ||
-                (selected == null && snapshot.sleepNights.isNotEmpty())
+                (selected == null && snapshot.sleepNights.isNotEmpty()) ||
+                ((selected == null || selected == Metric.HEART_RATE) && !snapshot.rises?.events.isNullOrEmpty())
         }
         )
     ReportsScreen(

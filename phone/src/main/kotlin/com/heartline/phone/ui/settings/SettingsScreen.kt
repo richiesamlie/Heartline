@@ -203,6 +203,8 @@ fun SettingsScreen(
     privacyState: PrivacyManager.State = PrivacyManager.State.IDLE,
     onProfile: () -> Unit = {},
     onWatch: () -> Unit = {},
+    onTestLink: () -> Unit = {},
+    watchVersion: String? = null,
     onExport: () -> Unit = {},
     onAbout: () -> Unit = {},
     onUpdates: () -> Unit = {},
@@ -268,11 +270,35 @@ fun SettingsScreen(
                 }
             }
             SettingsPage.DEVICES -> {
-                item { WatchLinkCard(watchLink, onWatch, onOpenWatch, Modifier.gutter()) }
                 item {
-                    SettingsHint(
-                        stringResource(if (watchConnected == true) R.string.pref_connection_active else R.string.pref_connection_pending),
-                    )
+                    com.heartline.phone.ui.onboarding.Illustration(com.heartline.phone.ui.onboarding.Scene.DEVICES, 108)
+                    WatchLinkCard(watchLink, onWatch, onOpenWatch, Modifier.gutter())
+                }
+                item {
+                    val diagText = formatLinkDiagnostics(ctx, versionName, watchVersion, watchLink)
+                    RoundedCard(Modifier.gutter(), contentPadding = 0.dp) {
+                        CardRow(
+                            stringResource(R.string.link_diag_run),
+                            subtitle = diagText,
+                            subtitleMaxLines = Int.MAX_VALUE,
+                            showDivider = true,
+                            onClick = onTestLink,
+                        )
+                        if (watchConnected != true) {
+                            CardRow(
+                                stringResource(R.string.link_diag_check_google),
+                                subtitle = stringResource(R.string.link_diag_check_google_body),
+                                subtitleMaxLines = Int.MAX_VALUE,
+                                showDivider = true,
+                                onClick = {
+                                    runCatching {
+                                        ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS))
+                                    }
+                                },
+                            )
+                        }
+                        CardRow(stringResource(R.string.link_diag_export_logs), showDivider = false, onClick = onDiagnostics)
+                    }
                 }
                 item {
                     RoundedCard(Modifier.gutter(), contentPadding = 0.dp) {
@@ -1022,4 +1048,52 @@ internal fun <T> ChoiceDialog(title: String, options: List<Pair<String, T>>, sel
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
+}
+
+private fun formatLinkDiagnostics(
+    context: android.content.Context,
+    versionName: String,
+    watchVersion: String?,
+    watchLink: WatchLinkUi?,
+): String {
+    fun stamp(ms: Long): String = if (ms == 0L) {
+        "—"
+    } else {
+        java.time.Instant.ofEpochMilli(ms)
+            .atZone(java.time.ZoneId.systemDefault())
+            .toLocalDateTime()
+            .withNano(0)
+            .toString()
+            .replace('T', ' ')
+    }
+    return buildString {
+        appendLine(context.getString(R.string.link_diag_phone, versionName))
+        appendLine(context.getString(R.string.link_diag_watch, watchVersion ?: context.getString(R.string.link_diag_unknown)))
+        if (watchLink?.noReply == true) {
+            appendLine(context.getString(R.string.link_diag_no_reply))
+        }
+        val d = watchLink?.diagnostics
+        if (d != null) {
+            val apiState = d.wearableApiReason ?: context.getString(
+                if (d.wearableApiChecked) R.string.link_diag_available else R.string.link_diag_unchecked,
+            )
+            appendLine(context.getString(R.string.link_diag_wearable_api, apiState))
+            appendLine(context.getString(R.string.link_diag_play_services, d.playServicesStatus))
+            val storeState = context.getString(
+                when (d.playStore) {
+                    com.heartline.datalayer.PlayStoreState.ENABLED -> R.string.link_diag_store_enabled
+                    com.heartline.datalayer.PlayStoreState.DISABLED -> R.string.link_diag_store_disabled
+                    com.heartline.datalayer.PlayStoreState.NOT_VISIBLE -> R.string.link_diag_store_not_visible
+                },
+            )
+            appendLine(context.getString(R.string.link_diag_play_store, storeState))
+            d.lastFailure?.let { appendLine(context.getString(R.string.link_diag_last_error, it)) }
+            if (d.reconnectSeconds > 0) appendLine(context.getString(R.string.link_diag_reconnecting, d.reconnectSeconds))
+            appendLine(context.getString(R.string.link_diag_counters, d.received, d.sent, d.failed))
+            appendLine(context.getString(R.string.link_diag_last_received, stamp(d.lastInputMs)))
+            appendLine(context.getString(R.string.link_diag_last_sent, stamp(d.lastOutputMs)))
+            appendLine(context.getString(R.string.link_diag_last_round_trip, stamp(d.lastRoundTripMs)))
+            append(context.getString(R.string.link_diag_pending_acks, d.pendingAcks))
+        }
+    }.trimEnd()
 }

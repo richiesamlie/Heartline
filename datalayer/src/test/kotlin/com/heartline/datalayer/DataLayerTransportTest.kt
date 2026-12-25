@@ -232,4 +232,71 @@ class DataLayerTransportTest {
         assertTrue(failure.get() is java.io.IOException)
         out.close()
     }
+
+    @Test
+    fun playServicesFailureReportsUnavailableOrUpdateOrLimitedWithoutCallingAppMissing() = runBlocking {
+        var gmsCode = com.google.android.gms.common.ConnectionResult.SERVICE_INVALID
+        var mono = 10_000L
+        val transport = DataLayerTransport(context, "heartline_phone").apply {
+            playServicesStatusOverride = { gmsCode }
+            elapsedClockMs = { mono }
+            findOverride = { emptySet() }
+            connectedNodesOverride = { emptyList() }
+        }
+        assertEquals(com.heartline.shared.sync.PeerProbe.SERVICES_UNAVAILABLE, transport.probePeer().first)
+
+        // Recent inbound traffic downgrades an outage to LIMITED rather than SERVICES_UNAVAILABLE.
+        transport.deliver(com.heartline.shared.sync.Envelope("/hl/v1/test", byteArrayOf(1)))
+        assertEquals(com.heartline.shared.sync.PeerProbe.LIMITED, transport.probePeer().first)
+
+        // Advancing monotonic clock past 5 min clears the recent-input flag.
+        mono += 300_001L
+        assertEquals(com.heartline.shared.sync.PeerProbe.SERVICES_UNAVAILABLE, transport.probePeer().first)
+
+        gmsCode = com.google.android.gms.common.ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED
+        assertEquals(com.heartline.shared.sync.PeerProbe.UPDATE_REQUIRED, transport.probePeer().first)
+    }
+
+    @Test
+    fun failedRecordAckQueuesForRetryAndClearAcksRemovesIt() = runBlocking {
+        var reachable = false
+        val sentPaths = mutableListOf<String>()
+        val transport = DataLayerTransport(context, "heartline_phone").apply {
+            clearAcks()
+            findOverride = { if (reachable) setOf(fakeNode()) else emptySet() }
+            connectedNodesOverride = { emptyList() }
+            sendOverride = { _, path, _ -> sentPaths += path }
+        }
+        val payload = """{"id":"rec-1","ok":true}""".encodeToByteArray()
+        assertFalse(transport.send(com.heartline.shared.sync.Protocol.RECORD_ACK, payload))
+        assertTrue(transport.needsRetry)
+        assertEquals(1, transport.diagnosticsSnapshot().pendingAcks)
+
+        reachable = true
+        transport.retryAcks()
+        assertEquals(listOf(com.heartline.shared.sync.Protocol.RECORD_ACK), sentPaths)
+        assertEquals(0, transport.diagnosticsSnapshot().pendingAcks)
+        assertFalse(transport.needsRetry)
+
+        reachable = false
+        assertFalse(transport.send(com.heartline.shared.sync.Protocol.RECORD_ACK, payload))
+        assertEquals(1, transport.diagnosticsSnapshot().pendingAcks)
+        transport.clearAcks()
+        assertEquals(0, transport.diagnosticsSnapshot().pendingAcks)
+    }
+
+    @Test
+    fun testLinkCompletesWhenPongEchoesMatchingToken() = runBlocking {
+        lateinit var transport: DataLayerTransport
+        transport = DataLayerTransport(context, "heartline_phone").apply {
+            findOverride = { setOf(fakeNode()) }
+            sendOverride = { _, path, data ->
+                if (path == com.heartline.shared.sync.Protocol.LINK_PING) {
+                    launch { transport.deliver(com.heartline.shared.sync.Envelope(com.heartline.shared.sync.Protocol.LINK_PONG, data)) }
+                }
+            }
+        }
+        assertTrue(transport.testLink())
+        assertTrue(transport.diagnosticsSnapshot().lastRoundTripMs > 0L)
+    }
 }

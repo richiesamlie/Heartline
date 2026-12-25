@@ -53,6 +53,16 @@ class PhoneSyncService : WearableListenerService() {
             return
         }
         val envelope = Envelope(event.path, event.data)
+        if (event.path == Protocol.LINK_PONG) {
+            scope.launch {
+                runCatching { transport.deliver(envelope) }
+                    .onFailure { e ->
+                        if (e is CancellationException) throw e
+                        HLog.w("Heartline/Sync", "link pong failed", e)
+                    }
+            }
+            return
+        }
         val handleTask: suspend () -> Unit = {
             runCatching {
                 transport.deliver(envelope)

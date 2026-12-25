@@ -29,6 +29,23 @@ class HelpStatusTest {
     }
 
     @Test
+    fun staleAndPracticeNoticesCannotReplaceAnActiveRequest() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val store = WatchHelpStore(ctx, Activity::class.java)
+        store.clear()
+        val due = System.currentTimeMillis() + 50_000L
+        store.receive("start|active|$due|SOS")
+        val savedDue = store.activeDueMs()
+        store.receive("start|old|${due - 10_000L}|HIGH")
+        store.receive("start|practice-1|${due + 2_000L}|PRACTICE")
+        store.receive("end|old|Cancelled")
+        assertEquals("active", store.currentId())
+        assertEquals(savedDue, store.activeDueMs())
+        store.receive("end|active|Cancelled")
+        assertEquals(0L, store.activeDueMs())
+    }
+
+    @Test
     fun startClampsSmallClockSkewAndRejectsExcessiveSkew() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val store = WatchHelpStore(ctx, Activity::class.java)

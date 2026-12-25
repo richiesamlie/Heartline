@@ -57,6 +57,8 @@ object EmergencyPhase {
     const val NO_ACTIVE_CONTACTS = "No active contacts"
     const val ALREADY_REQUESTED = "Already requested"
     const val CONFIRM_ON_PHONE = "Confirm on phone"
+    const val WAITING_FOR_SETTINGS = "Waiting for settings"
+    const val OFF = "Off"
 }
 
 /** Stable episode origins stored in Room. */
@@ -73,6 +75,12 @@ object DeliveryState {
     const val SENT = "Sent"
     const val DELIVERED = "Delivered"
     const val FAILED = "Failed"
+    const val UNDELIVERABLE = "Undeliverable"
+    const val FAILED_CODE_PREFIX = "Failed:"
+    const val FAILED_RADIO_OFF = "Failed:radio_off"
+    const val FAILED_NO_SERVICE = "Failed:no_service"
+    const val FAILED_LIMIT_EXCEEDED = "Failed:limit"
+    const val FAILED_NUMBER_BLOCKED = "Failed:blocked"
 }
 
 /** High-level readiness state mapped to localized copy in the UI layer. */
@@ -166,10 +174,12 @@ data class EmergencyEpisode(
     val boot: Int,
     val origin: String,
 ) {
-    fun canPrepare(): Boolean = signals.firstOrNull()?.kind?.let { it != Trigger.SAFE && it != Trigger.TEST } == true
+    fun isTest(): Boolean = signals.singleOrNull()?.kind == Trigger.TEST
+
+    fun canPrepare(): Boolean = signals.isNotEmpty() && signals.none { it.kind == Trigger.SAFE || it.kind == Trigger.TEST }
 
     /** Whether a manual SMS draft can be prepared (allows TEST messages while keeping SAFE excluded). */
-    fun canDraft(): Boolean = signals.firstOrNull()?.kind?.let { it != Trigger.SAFE } == true
+    fun canDraft(): Boolean = isTest() || canPrepare()
 }
 
 internal class MissingContactKey : java.security.GeneralSecurityException()
@@ -294,10 +304,25 @@ fun formatEmergencyMessage(
 internal fun validDeadline(boot: Int, currentBoot: Int, remaining: Long, early: Boolean): Boolean =
     boot >= 0 && boot == currentBoot && remaining in -30_000L..(if (early) 60_000L else 0L)
 
+internal fun carrierFailureCode(code: Int): String = when (code) {
+    android.telephony.SmsManager.RESULT_ERROR_RADIO_OFF -> DeliveryState.FAILED_RADIO_OFF
+    android.telephony.SmsManager.RESULT_ERROR_NO_SERVICE -> DeliveryState.FAILED_NO_SERVICE
+    android.telephony.SmsManager.RESULT_ERROR_LIMIT_EXCEEDED -> DeliveryState.FAILED_LIMIT_EXCEEDED
+    android.telephony.SmsManager.RESULT_ERROR_SHORT_CODE_NOT_ALLOWED,
+    android.telephony.SmsManager.RESULT_ERROR_SHORT_CODE_NEVER_ALLOWED,
+    -> DeliveryState.FAILED_NUMBER_BLOCKED
+    else -> "${DeliveryState.FAILED_CODE_PREFIX}$code"
+}
+
+internal fun EmergencyReceipt.isFailed(): Boolean =
+    status == DeliveryState.FAILED ||
+        status.startsWith(DeliveryState.FAILED_CODE_PREFIX) ||
+        status.startsWith("Failed · ")
+
 /** A contact's delivery status is only as good as the least certain SMS segment. */
 internal fun combinedStatus(parts: List<EmergencyReceipt>): String = when {
     parts.isEmpty() -> DeliveryState.UNKNOWN
-    parts.any { it.status == DeliveryState.FAILED } -> DeliveryState.FAILED
+    parts.any { it.isFailed() } -> DeliveryState.FAILED
     parts.any { it.status == DeliveryState.UNKNOWN } -> DeliveryState.UNKNOWN
     parts.all { it.status == DeliveryState.DELIVERED } -> DeliveryState.DELIVERED
     parts.any { it.status == DeliveryState.SUBMITTED } -> DeliveryState.SUBMITTED
@@ -306,8 +331,8 @@ internal fun combinedStatus(parts: List<EmergencyReceipt>): String = when {
 
 internal fun deliveryState(parts: List<EmergencyReceipt>): String = when {
     parts.isEmpty() -> EmergencyPhase.UNKNOWN
-    parts.all { it.status == DeliveryState.FAILED } -> EmergencyPhase.FAILED
-    parts.any { it.status == DeliveryState.FAILED } -> EmergencyPhase.PARTIAL
+    parts.all { it.isFailed() } -> EmergencyPhase.FAILED
+    parts.any { it.isFailed() } -> EmergencyPhase.PARTIAL
     else -> combinedStatus(parts)
 }
 
@@ -332,4 +357,6 @@ internal fun EmergencyEpisode.eligible(p: Protection, currentBoot: Int): Boolean
         signals.all { it.kind in p.triggers && it.kind in Trigger.entries.take(4) }
 
 internal fun normalizeDigits(value: String): String =
-    value.map { it.digitToIntOrNull()?.digitToChar() ?: it }.joinToString("")
+    value.filterNot { it in "\u200e\u200f\u202a\u202b\u202c\u2066\u2067\u2068\u2069" }
+        .map { it.digitToIntOrNull()?.digitToChar() ?: if (it.isWhitespace()) ' ' else it }
+        .joinToString("")

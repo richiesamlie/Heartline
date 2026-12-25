@@ -35,6 +35,21 @@ fun WatchLinkCard(link: WatchLinkUi?, onRetry: () -> Unit, onOpenWatch: () -> Un
             stringResource(R.string.link_ok_body),
             colors.statusNormal
         )
+        PeerProbe.SERVICES_UNAVAILABLE -> Triple(
+            stringResource(R.string.link_services_unavailable_title),
+            stringResource(R.string.link_services_unavailable_body),
+            colors.statusAlert,
+        )
+        PeerProbe.UPDATE_REQUIRED -> Triple(
+            stringResource(R.string.link_update_required_title),
+            stringResource(R.string.link_update_required_body),
+            colors.statusWarn,
+        )
+        PeerProbe.LIMITED -> Triple(
+            stringResource(R.string.link_limited_title),
+            stringResource(R.string.link_limited_body),
+            colors.statusWarn,
+        )
         PeerProbe.APP_MISSING -> Triple(stringResource(R.string.link_app_missing_title), stringResource(R.string.link_app_missing_body), colors.statusWarn)
         PeerProbe.NO_DEVICE -> Triple(stringResource(R.string.link_no_watch_title), stringResource(R.string.link_no_watch_body), colors.statusAlert)
     }

@@ -23,6 +23,54 @@ import java.util.Locale
 class EmergencyTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
 
+    @Test
+    fun carrierErrorDetailStillCountsAsFailure() {
+        val noService = carrierFailureCode(android.telephony.SmsManager.RESULT_ERROR_NO_SERVICE)
+        val receipt = EmergencyReceipt("alert", "first", 0, noService)
+        assertEquals(DeliveryState.FAILED_NO_SERVICE, noService)
+        assertEquals(EmergencyPhase.FAILED, deliveryState(listOf(receipt)))
+        assertEquals(
+            EmergencyPhase.PARTIAL,
+            deliveryState(listOf(receipt, receipt.copy(person = "second", status = DeliveryState.SENT))),
+        )
+        // Legacy stored English strings still count as failures.
+        assertTrue(EmergencyReceipt("alert", "first", 0, "Failed · No mobile service").isFailed())
+    }
+
+    @Test
+    fun pickerRemovesDirectionMarksAndNormalizesPersianDigits() {
+        assertEquals("+98 912", normalizeDigits("\u200f+۹۸\u00a0۹۱۲\u200e"))
+    }
+
+    @Test
+    fun smsSegmentationDoesNotNeedTelephonyOrSimAccess() {
+        assertEquals(1, smsParts("A".repeat(160)).size)
+        assertEquals(2, smsParts("A".repeat(161)).size)
+        assertEquals(2, smsParts("^".repeat(81)).size)
+        assertEquals(1, smsParts("ش".repeat(70)).size)
+        assertEquals(2, smsParts("ش".repeat(71)).size)
+        assertEquals(1, smsParts("心".repeat(70)).size)
+        assertEquals(2, smsParts("心".repeat(71)).size)
+        val mixed = "心".repeat(66) + "📍" + "求助 Heartline ".repeat(20)
+        val parts = smsParts(mixed)
+        assertEquals(mixed, parts.joinToString(""))
+        assertTrue(parts.all { it.length <= 67 && !it.last().isHighSurrogate() && !it.first().isLowSurrogate() })
+    }
+
+    @Test
+    fun manualTestIsPrivateAndDoesNotEnableSafeBroadcast() {
+        val test = EmergencyEpisode("event", 1L, listOf(Signal(Trigger.TEST)), EmergencyPhase.MANUAL_ONLY, "a", 60L, 7, EmergencyOrigin.PHONE)
+        assertTrue(test.isTest())
+        assertTrue(test.canDraft())
+        assertFalse(test.canPrepare())
+        assertFalse(test.copy(signals = listOf(Signal(Trigger.SAFE))).canDraft())
+        val copy = context.resolveSmsCopy(SMS_LANG_EN)
+        val text = formatEmergencyMessage(copy, Contact(), Fields(name = true, note = "secret"), test.signals, 1L, "person", 22, null)
+        assertFalse(text.contains("secret"))
+        assertFalse(text.contains("person"))
+        assertTrue(text.contains("TEST ONLY"))
+    }
+
     private fun localizedContext(tag: String): Context {
         val cfg = Configuration(context.resources.configuration).apply {
             setLocale(Locale.forLanguageTag(tag))

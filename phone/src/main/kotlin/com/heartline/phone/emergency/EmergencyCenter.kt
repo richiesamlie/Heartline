@@ -116,9 +116,11 @@ class EmergencyCenter(
             val current = repository.loadDirectory()
             require(current == null || readProtection(current).revision == next.revision)
             check(repository.pending() == null) { app.getString(R.string.emergency_error_resolve_pending) }
-            repository.saveDirectory(Vault.seal(p))
+            repository.saveDirectoryAndVerify(Vault.seal(p)) { stored ->
+                check(readProtection(stored) == p)
+            }
             watch(if (p.ready) "guide|setup|on" else "guide|setup|off")
-            HLog.i("Heartline/Help", "saved contacts count=${p.contacts.size} active=${p.active.size} ready=${p.ready}")
+            HLog.i("Heartline/Emergency", "Contacts verified after save: active=${p.active.size}")
             p
         }
     }
@@ -205,6 +207,7 @@ class EmergencyCenter(
     suspend fun erase(reset: Boolean) = lock.withLock {
         finishPractice()
         repository.pending()?.let { stop(it, EmergencyPhase.CANCELLED) }
+        runCatching { app.getSystemService(NotificationManager::class.java).cancel(EMERGENCY_NOTICE_ID) }
         repository.clearAll()
         if (reset) {
             app.getSharedPreferences(OVERLAY_PREFS, 0).edit().clear().apply()
@@ -272,25 +275,73 @@ class EmergencyCenter(
             }
         }
         for (item in repository.unfinished()) {
-            if (item.phase == EmergencyPhase.SUBMITTING) {
-                // Never replay a carrier handoff whose outcome is uncertain.
-                val unknown = item.copy(phase = EmergencyPhase.UNKNOWN)
-                repository.update(unknown)
-                publish(unknown)
-            } else {
-                val p = runCatching { config() }.getOrNull()
-                if (
-                    p != null &&
-                    item.eligible(p, app.boot()) &&
-                    authorized() &&
-                    System.currentTimeMillis() - item.at in 0L..ALERT_MAX_AGE_MS
-                ) {
-                    val detected = item.copy(phase = EmergencyPhase.DETECTED)
-                    repository.update(detected)
-                    begin(detected, p)
-                } else {
-                    repository.update(item.copy(phase = EmergencyPhase.EXPIRED))
+            when (item.phase) {
+                EmergencyPhase.WAITING_FOR_SETTINGS -> retrySettings(item.id)
+                EmergencyPhase.SUBMITTING -> {
+                    // Never replay a carrier handoff whose outcome is uncertain.
+                    val unknown = item.copy(phase = EmergencyPhase.UNKNOWN)
+                    repository.update(unknown)
+                    publish(unknown)
                 }
+                else -> {
+                    val p = runCatching { config() }.getOrNull()
+                    if (
+                        p != null &&
+                        item.eligible(p, app.boot()) &&
+                        authorized() &&
+                        System.currentTimeMillis() - item.at in -CLOCK_SKEW_MS..ALERT_MAX_AGE_MS
+                    ) {
+                        val detected = item.copy(phase = EmergencyPhase.DETECTED)
+                        repository.update(detected)
+                        begin(detected, p)
+                    } else {
+                        repository.update(item.copy(phase = EmergencyPhase.EXPIRED))
+                    }
+                }
+            }
+        }
+    }
+
+    // Bind retries to the exact encrypted directory that existed when the alert arrived.
+    private fun directoryToken(payload: ByteArray): String = UUID.nameUUIDFromBytes(payload).toString()
+
+    private fun retrySettings(id: String) {
+        scope.launch(Dispatchers.IO) {
+            for (seconds in listOf(1L, 5L, 15L, 30L, 60L)) {
+                delay(seconds * 1_000L)
+                try {
+                    lock.withLock {
+                        val item = repository.event(id)?.takeIf { it.phase == EmergencyPhase.WAITING_FOR_SETTINGS } ?: return@launch
+                        val rawDir = repository.loadDirectory()
+                        val same = item.boot >= 0 && app.boot() == item.boot && rawDir != null && directoryToken(rawDir) == item.revision
+                        if (!same || System.currentTimeMillis() - item.at !in -CLOCK_SKEW_MS..ALERT_MAX_AGE_MS || !authorized()) {
+                            repository.update(item.copy(phase = EmergencyPhase.EXPIRED))
+                            return@launch
+                        }
+                        val p = config()
+                        val checked = item.copy(revision = p.revision, phase = EmergencyPhase.DETECTED)
+                        if (checked.eligible(p, app.boot())) {
+                            repository.update(checked)
+                            begin(checked, p)
+                        } else {
+                            repository.update(item.copy(phase = EmergencyPhase.OFF))
+                        }
+                        return@launch
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    HLog.w("Heartline/Emergency", "Settings retry failed: ${error.javaClass.simpleName}")
+                }
+            }
+            try {
+                lock.withLock {
+                    repository.event(id)?.takeIf { it.phase == EmergencyPhase.WAITING_FOR_SETTINGS }?.let {
+                        repository.update(it.copy(phase = EmergencyPhase.UNAVAILABLE))
+                    }
+                }
+            } catch (failure: android.database.sqlite.SQLiteException) {
+                HLog.w("Heartline/Emergency", "Cannot close deferred alert: ${failure.javaClass.simpleName}")
             }
         }
     }
@@ -337,6 +388,31 @@ class EmergencyCenter(
             } catch (_: Exception) {
                 null
             }
+            if (p == null && authorized()) {
+                val rawDir = repository.loadDirectory() ?: return@withLock insertAlert()
+                val waiting = episode(
+                    alert.id,
+                    alert.atMs,
+                    signal,
+                    Protection(revision = directoryToken(rawDir)),
+                    EmergencyPhase.WAITING_FOR_SETTINGS,
+                    EmergencyOrigin.HEALTH_ALERT,
+                )
+                val (result, inserted) = repository.insertAlertWithEpisode(insertAlert, waiting)
+                if (inserted) {
+                    retrySettings(alert.id)
+                    if (repository.pending() == null && app.alertable()) {
+                        runCatching {
+                            app.notifyHelp(
+                                waiting,
+                                app.getString(R.string.emergency_notify_settings_unavailable_title),
+                                app.getString(R.string.emergency_notify_settings_unavailable_body),
+                            )
+                        }
+                    }
+                }
+                return@withLock result
+            }
             if (p == null || !p.ready || signal.kind !in p.triggers || !authorized()) {
                 return@withLock insertAlert()
             }
@@ -358,7 +434,7 @@ class EmergencyCenter(
         }
         val current = repository.pending()
         if (current != null && current.eligible(p, app.boot())) {
-            val merged = current.copy(signals = (current.signals + signal).distinctBy { it.kind })
+            val merged = current.copy(signals = current.signals.filterNot { it.kind == signal.kind } + signal)
             repository.mergePendingSignal(merged, item.id)
             runCatching {
                 app.notifyHelp(
@@ -455,7 +531,7 @@ class EmergencyCenter(
     }
 
     suspend fun text(e: EmergencyEpisode, p: Protection, contact: Contact, point: Point?): String {
-        val profile = profiles.profile.first()
+        val profile = if (e.isTest()) null else profiles.profile.first()
         return formatEmergencyMessage(
             copy = app.resolveSmsCopy(contact.smsLanguage),
             contact = contact,
@@ -475,40 +551,62 @@ class EmergencyCenter(
         point: Point?,
         id: String = UUID.randomUUID().toString(),
         from: String = EmergencyOrigin.PHONE,
-    ): String = lock.withLock {
-        if (!p.ready || config().revision != p.revision || !settings.termsAccepted.first()) {
-            return@withLock EmergencyPhase.REVIEW_CONTACTS
-        }
-        if (signal != Trigger.TEST && !settings.onboarded.first()) {
-            return@withLock EmergencyPhase.FINISH_SETUP
-        }
-        val people = p.active.filter { it.id in recipients }
-        if (people.isEmpty()) return@withLock EmergencyPhase.NO_ACTIVE_CONTACTS
-        val direct = app.direct(p)
-        val e = episode(
-            id,
-            System.currentTimeMillis(),
-            Signal(signal),
-            p,
-            if (direct) EmergencyPhase.SUBMITTING else EmergencyPhase.MANUAL_ONLY,
-            from,
-        )
-        if (repository.insert(e) == -1L) return@withLock EmergencyPhase.ALREADY_REQUESTED
-        if (!direct) {
-            if (repository.pending() == null && app.alertable()) {
-                app.notifyHelp(
-                    e,
-                    app.getString(R.string.emergency_phase_confirm_on_phone),
-                    app.getString(R.string.emergency_notify_confirm_body),
-                )
+    ): String = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+        lock.withLock {
+            if (!p.ready || config().revision != p.revision || !settings.termsAccepted.first()) {
+                return@withLock EmergencyPhase.REVIEW_CONTACTS
             }
-            return@withLock EmergencyPhase.CONFIRM_ON_PHONE
+            if (signal != Trigger.TEST && !settings.onboarded.first()) {
+                return@withLock EmergencyPhase.FINISH_SETUP
+            }
+            val people = p.active.filter { it.id in recipients }
+            if (people.isEmpty()) return@withLock EmergencyPhase.NO_ACTIVE_CONTACTS
+            val direct = app.direct(p)
+            if (signal == Trigger.SOS) {
+                val other = repository.recent(System.currentTimeMillis() - MANUAL_SOS_DEDUP_MS).firstOrNull {
+                    it.id != id && it.signals.any { s -> s.kind == Trigger.SOS } &&
+                        it.phase in deliveryPhases && it.revision == p.revision
+                }
+                if (other != null) return@withLock EmergencyPhase.ALREADY_REQUESTED
+            }
+            val e = episode(
+                id,
+                System.currentTimeMillis(),
+                Signal(signal),
+                p,
+                if (direct) EmergencyPhase.SUBMITTING else EmergencyPhase.MANUAL_ONLY,
+                from,
+            )
+            val pending = if (direct && signal == Trigger.SOS) repository.pending() else null
+            if (!repository.insertManualAndReplacePending(e, pending)) {
+                return@withLock EmergencyPhase.ALREADY_REQUESTED
+            }
+            if (direct && signal == Trigger.SOS) {
+                finishPractice()
+                pending?.let { stop(it, EmergencyPhase.REPLACED_BY_SOS) }
+            }
+            if (!direct) {
+                HLog.i("Heartline/Emergency", "Requires confirmation in Messages")
+                if (repository.pending() == null && app.alertable()) {
+                    app.notifyHelp(
+                        e,
+                        app.getString(R.string.emergency_phase_confirm_on_phone),
+                        app.getString(R.string.emergency_notify_confirm_body),
+                    )
+                }
+                return@withLock EmergencyPhase.CONFIRM_ON_PHONE
+            }
+            val canLocate = from == EmergencyOrigin.PHONE || (
+                p.backgroundLocation &&
+                    (Build.VERSION.SDK_INT < 29 || app.allowed(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+                )
+            val location = if (signal == Trigger.SOS && canLocate && people.any { (it.fields ?: p.defaults).needsLocation }) {
+                point ?: app.position()
+            } else {
+                null
+            }
+            deliver(e, p, people, location)
         }
-        if (signal == Trigger.SOS) {
-            finishPractice()
-            repository.pending()?.let { stop(it, EmergencyPhase.REPLACED_BY_SOS) }
-        }
-        deliver(e, p, people, point)
     }
 
     @SuppressLint("MissingPermission")
@@ -524,9 +622,15 @@ class EmergencyCenter(
         for (person in people) {
             var handingOff = false
             runCatching {
-                if (!app.direct(p)) return@runCatching
+                if (!app.direct(p)) {
+                    HLog.w("Heartline/Emergency", "SMS unavailable: permission or default SIM changed")
+                    return@runCatching
+                }
                 val sms = app.sms(p.sim)
-                val parts = sms.divideMessage(text(e, p, person, point))
+                val body = text(e, p, person, point)
+                val parts = smsParts(body)
+                check(parts.size in 1..255)
+                HLog.i("Heartline/Emergency", "Prepared SMS parts=${parts.size}")
                 val rows = parts.indices.map { EmergencyReceipt(e.id, person.id, it, DeliveryState.UNKNOWN) }
                 if (rows.isEmpty()) return@runCatching
                 check(repository.claimPartsReplacingPlaceholder(e.id, person.id, rows))
@@ -606,7 +710,7 @@ class EmergencyCenter(
         } catch (error: Exception) {
             HLog.w("Heartline/Emergency", "Watch request failed: ${error.javaClass.simpleName}")
             val id = command.split('|').getOrNull(1) ?: return
-            if (id.isNotBlank()) watch("end|$id|${EmergencyPhase.UNAVAILABLE}")
+            if (id.isNotBlank()) watch("end|$id|${EmergencyPhase.UNAVAILABLE}|0")
         }
     }
 
@@ -614,9 +718,9 @@ class EmergencyCenter(
         val args = command.split('|')
         val id = args.getOrNull(1) ?: return
         if (id.startsWith("practice-")) {
-            if (practice.value != null) {
+            if (practice.value?.id == id && args.first() == "cancel") {
                 finishPractice(id)
-            } else {
+            } else if (practice.value?.id != id) {
                 watch("end|$id|${EmergencyPhase.PRACTICE_COMPLETE}|5")
             }
             return
@@ -642,22 +746,12 @@ class EmergencyCenter(
             "sos" -> {
                 if (runCatching { UUID.fromString(id) }.isFailure) return
                 val sentAt = args.getOrNull(2)?.toLongOrNull() ?: return
-                if (System.currentTimeMillis() - sentAt !in -10_000L..30_000L) {
+                if (System.currentTimeMillis() - sentAt !in -CLOCK_SKEW_MS..30_000L) {
                     watch("end|$id|${EmergencyPhase.EXPIRED}|5")
                     return
                 }
                 val p = config()
-                val point = if (
-                    p.ready &&
-                    p.backgroundLocation &&
-                    p.active.any { (it.fields ?: p.defaults).needsLocation } &&
-                    (Build.VERSION.SDK_INT < 29 || app.allowed(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
-                ) {
-                    app.position()
-                } else {
-                    null
-                }
-                val status = manual(p, Trigger.SOS, p.active.map { it.id }.toSet(), point, id, EmergencyOrigin.WATCH)
+                val status = manual(p, Trigger.SOS, p.active.map { it.id }.toSet(), null, id, EmergencyOrigin.WATCH)
                 repository.event(id)?.let(::publish) ?: watch("end|$id|$status")
             }
         }
@@ -667,6 +761,8 @@ class EmergencyCenter(
         const val HELP_PATH = "/hl/v1/help"
         private const val COUNTDOWN_MS = 60_000L
         private const val LATE_GRACE_MS = 30_000L
+        private const val CLOCK_SKEW_MS = 10_000L
+        private const val MANUAL_SOS_DEDUP_MS = 10_000L
         private const val ALERT_MAX_AGE_MS = 120_000L
         private const val DEDUP_WINDOW_MS = 1_800_000L
         private const val RETENTION_MS = 30L * 86_400_000L

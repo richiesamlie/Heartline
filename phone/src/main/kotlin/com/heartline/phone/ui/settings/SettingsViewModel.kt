@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -40,11 +41,15 @@ class SettingsViewModel(
     quickTileMetricFlow: Flow<Metric> = flowOf(Metric.SPO2),
     private val onQuickTileMetric: suspend (Metric) -> Unit = {},
     private val watchFeatures: com.heartline.phone.measure.WatchFeatures? = null,
+    updates: com.heartline.phone.update.UpdateRepository? = null,
     private val onApplied: (MonitorSettings) -> Unit = {},
 ) : ViewModel() {
     val monitor: StateFlow<MonitorSettings> = settings.monitor.stateIn(viewModelScope, WHILE_SUBSCRIBED, MonitorSettings())
 
     val confirmedRevision: StateFlow<Long?> = settings.confirmedRevision.stateIn(viewModelScope, WHILE_SUBSCRIBED, null)
+
+    val watchVersion: StateFlow<String?> =
+        (updates?.prefs?.map { it.watchVersion } ?: flowOf(null)).stateIn(viewModelScope, WHILE_SUBSCRIBED, null)
 
     val watchFeaturesAdvertised: StateFlow<List<String>?> =
         (watchFeatures?.advertised ?: flowOf(null)).stateIn(viewModelScope, WHILE_SUBSCRIBED, null)

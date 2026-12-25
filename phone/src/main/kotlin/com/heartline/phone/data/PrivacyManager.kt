@@ -43,6 +43,7 @@ class PrivacyManager(
     private val onDeleteEmergencyReading: suspend (String) -> Unit = {},
     private val onEraseEmergency: suspend (Boolean) -> Unit = {},
     private val onClearSleepCache: suspend () -> Unit = {},
+    private val onClearPendingAcks: () -> Unit = {},
 ) {
     enum class State { IDLE, BUSY, CLEARED, FAILED }
 
@@ -66,8 +67,8 @@ class PrivacyManager(
             notifications.cancel(LEGACY_BP_SAFETY_ID)
         }
         clearExports()
-        records.delete(id)
         queue.remember(request)
+        records.delete(id)
         queue.retry()
     }
 
@@ -104,6 +105,7 @@ class PrivacyManager(
         onEraseEmergency(kind == EraseScope.RESET)
         val alerts = heart.alerts.first()
         clearExports()
+        onClearPendingAcks()
         records.deleteAll()
         bp.deleteAll()
         heart.deleteAll()

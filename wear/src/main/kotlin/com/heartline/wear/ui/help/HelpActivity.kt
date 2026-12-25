@@ -86,14 +86,24 @@ class HelpActivity : ComponentActivity() {
                 var checkBeforeReceived by remember { mutableLongStateOf(0L) }
                 var unconfirmed by remember { mutableStateOf(false) }
                 var left by remember { mutableLongStateOf(initialDue - System.currentTimeMillis()) }
+                var matched by remember { mutableStateOf(helpStore.currentId() == id) }
                 val scope = rememberCoroutineScope()
                 val cancellingText = stringResource(R.string.help_status_cancelling)
                 val contactingText = stringResource(R.string.help_status_contacting)
                 val unconfirmedText = stringResource(R.string.help_status_unconfirmed)
                 val dialerUnavailableText = stringResource(R.string.help_status_dialer_unavailable)
+                val countdownEndedText = stringResource(R.string.help_status_countdown_ended)
+                val countdownInactiveText = stringResource(R.string.help_status_countdown_inactive)
 
                 fun send(action: String) {
                     if (busy && action != "status") return
+                    if (action == "cancel" || action == "now") {
+                        if (helpStore.currentId() != id || helpStore.activeDueMs() <= System.currentTimeMillis()) {
+                            status = countdownEndedText
+                            busy = true
+                            return
+                        }
+                    }
                     busy = true
                     unconfirmed = false
                     if (action == "status") {
@@ -128,7 +138,12 @@ class HelpActivity : ComponentActivity() {
                 LaunchedEffect(id) {
                     var retries = 0
                     while (true) {
-                        left = initialDue - System.currentTimeMillis()
+                        matched = helpStore.currentId() == id
+                        left = if (matched) helpStore.activeDueMs() - System.currentTimeMillis() else 0L
+                        if (!matched && (active || fromNotice) && !helpStore.hasResult(id)) {
+                            status = countdownInactiveText
+                            break
+                        }
                         if (helpStore.hasResult(id)) {
                             val code = helpStore.resultCode(id)
                             if (!checkingStatus || code != checkBeforeCode || helpStore.resultReceivedAt(id) > checkBeforeReceived) {
@@ -155,7 +170,7 @@ class HelpActivity : ComponentActivity() {
                     }
                 }
 
-                val expired = (active && left <= 0L) || (fromNotice && !active)
+                val expired = (active && left <= 0L) || (fromNotice && (!active || !matched))
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     if (active && !expired) {
                         Canvas(Modifier.fillMaxSize().padding(4.dp)) {
@@ -181,7 +196,7 @@ class HelpActivity : ComponentActivity() {
                         }
                         val seconds = ((left + 999L) / 1_000L).coerceAtLeast(0L).toInt()
                         Text(
-                            if (active) stringResource(R.string.help_countdown_title, seconds) else stringResource(R.string.help_label),
+                            if (active && !expired) stringResource(R.string.help_countdown_title, seconds) else stringResource(R.string.help_label),
                             textAlign = TextAlign.Center,
                         )
                         if (busy || expired) {

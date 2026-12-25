@@ -142,6 +142,9 @@ private fun InfoScreen(
 @Composable
 fun PhoneProblemScreen(stage: LinkStage, onRetry: () -> Unit = {}, onOpenOnPhone: () -> Unit = {}, opened: Boolean? = null) {
     val (title, body) = when (stage) {
+        LinkStage.SERVICES_UNAVAILABLE -> R.string.services_title to R.string.services_body
+        LinkStage.UPDATE_REQUIRED -> R.string.services_update_title to R.string.services_update_body
+        LinkStage.LIMITED -> R.string.link_limited_title to R.string.link_limited_body
         LinkStage.APP_MISSING -> R.string.link_app_missing_title to R.string.link_app_missing_body
         LinkStage.NO_RESPONSE -> R.string.link_no_response_title to R.string.link_no_response_body
         LinkStage.INCOMPATIBLE -> R.string.link_incompatible_title to R.string.link_incompatible_body

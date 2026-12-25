@@ -84,6 +84,33 @@ class EmergencyDispatchTest {
             val repo = HeartRepository(db.heart(), persistAlert = phone::store)
             fun alert(id: String) = HealthAlert(id, AlertKind.HIGH_HEART_RATE, System.currentTimeMillis(), 141, threshold = 120)
             assertEquals(EmergencyReadiness.AUTOMATIC_READY, phone.readiness(config))
+            val testConfig = config.copy(direct = false)
+            val manualCenter = EmergencyCenter(
+                app = app,
+                repository = emergencyRepo,
+                profiles = profiles,
+                settings = settings,
+                transport = transport,
+                scope = scope,
+                readProtection = { testConfig },
+            )
+            assertEquals(EmergencyPhase.CONFIRM_ON_PHONE, manualCenter.manual(testConfig, Trigger.TEST, setOf(person.id), null, "draft"))
+            assertTrue(requireNotNull(dao.event("draft")).toEpisode().canDraft())
+            assertTrue(dao.parts("draft").isEmpty())
+            dao.save(com.heartline.phone.data.EmergencyDirectoryEntity(payload = byteArrayOf(1, 2, 3)))
+            val unavailable = EmergencyCenter(
+                app = app,
+                repository = emergencyRepo,
+                profiles = profiles,
+                settings = settings,
+                transport = transport,
+                scope = scope,
+                readProtection = { throw java.security.ProviderException() },
+            )
+            HeartRepository(db.heart(), persistAlert = unavailable::store).storeAlert(alert("locked"))
+            assertEquals(EmergencyPhase.WAITING_FOR_SETTINGS, dao.event("locked")?.phase)
+            dao.reset()
+            assertTrue(dao.parts("locked").isEmpty())
             repo.storeAlert(alert("first"))
             val pending = requireNotNull(dao.pending())
             phone.cancel(pending.id)
