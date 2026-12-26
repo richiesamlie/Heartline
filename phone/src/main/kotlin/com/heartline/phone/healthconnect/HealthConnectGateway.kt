@@ -13,6 +13,7 @@ import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
+import com.heartline.shared.profile.UserProfile
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import kotlin.reflect.KClass
@@ -92,6 +93,7 @@ class AndroidHealthConnectGateway(private val context: Context) : HealthConnectG
     override suspend fun readLatestWeight(ownPackageName: String): ImportedMeasure? {
         val client = clientOrNull ?: return null
         val end = Instant.now()
+        val endMs = end.toEpochMilli()
         val start = end.minus(IMPORT_LOOKBACK_DAYS, ChronoUnit.DAYS)
         return try {
             client.readRecords(
@@ -103,8 +105,9 @@ class AndroidHealthConnectGateway(private val context: Context) : HealthConnectG
                 .filter { it.metadata.dataOrigin.packageName != ownPackageName }
                 .mapNotNull { record ->
                     val kg = record.weight.inKilograms.toFloat()
-                    if (kg.isFinite() && kg in MIN_WEIGHT_KG..MAX_WEIGHT_KG) {
-                        ImportedMeasure(kg, record.time.toEpochMilli())
+                    val timeMs = record.time.toEpochMilli()
+                    if (kg.isFinite() && kg in UserProfile.WEIGHT_KG && timeMs <= endMs) {
+                        ImportedMeasure(kg, timeMs)
                     } else {
                         null
                     }
@@ -118,6 +121,7 @@ class AndroidHealthConnectGateway(private val context: Context) : HealthConnectG
     override suspend fun readLatestHeight(ownPackageName: String): ImportedMeasure? {
         val client = clientOrNull ?: return null
         val end = Instant.now()
+        val endMs = end.toEpochMilli()
         val start = end.minus(IMPORT_LOOKBACK_DAYS, ChronoUnit.DAYS)
         return try {
             client.readRecords(
@@ -129,8 +133,9 @@ class AndroidHealthConnectGateway(private val context: Context) : HealthConnectG
                 .filter { it.metadata.dataOrigin.packageName != ownPackageName }
                 .mapNotNull { record ->
                     val cm = (record.height.inMeters * 100.0).toFloat()
-                    if (cm.isFinite() && cm in MIN_HEIGHT_CM..MAX_HEIGHT_CM) {
-                        ImportedMeasure(cm, record.time.toEpochMilli())
+                    val timeMs = record.time.toEpochMilli()
+                    if (cm.isFinite() && cm in UserProfile.HEIGHT_CM && timeMs <= endMs) {
+                        ImportedMeasure(cm, timeMs)
                     } else {
                         null
                     }
@@ -157,9 +162,5 @@ class AndroidHealthConnectGateway(private val context: Context) : HealthConnectG
         const val PROVIDER_PACKAGE = "com.google.android.apps.healthdata"
         private const val BATCH_SIZE = 500
         private const val IMPORT_LOOKBACK_DAYS = 30L
-        private const val MIN_WEIGHT_KG = 25f
-        private const val MAX_WEIGHT_KG = 300f
-        private const val MIN_HEIGHT_CM = 50f
-        private const val MAX_HEIGHT_CM = 250f
     }
 }

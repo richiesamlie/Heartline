@@ -31,7 +31,7 @@
     <string name="hc_type_hr_title">心率、HRV 与步数</string>
     <string name="hc_type_hr_sub">单次心率、每小时后台心率、RMSSD 心率变异性以及非零步数</string>
     <string name="hc_type_bp_title">血压估算值</string>
-    <string name="hc_type_bp_sub">仅包含收缩压与舒张压数值（不确定度与校准细节仅保留在 Heartline 内）</string>
+    <string name="hc_type_bp_sub">收缩压与舒张压数值（最高 200 mmHg；更高读数、不确定度与校准细节仅保留在 Heartline 内）</string>
     <string name="hc_type_spo2_title">血氧（SpO₂）</string>
     <string name="hc_type_spo2_sub">可靠的单次和后台测量值</string>
     <string name="hc_type_temp_title">手腕皮肤温度</string>

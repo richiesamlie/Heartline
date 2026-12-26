@@ -13,6 +13,7 @@ import com.heartline.phone.data.HeartRepository
 import com.heartline.phone.data.ProfileRepository
 import com.heartline.phone.data.RecordRepository
 import com.heartline.phone.data.SettingsRepository
+import com.heartline.shared.profile.UserProfile
 import com.heartline.shared.sleep.SleepAnalyzer
 import java.time.Instant
 import java.time.ZoneId
@@ -29,7 +30,7 @@ data class HealthConnectStatus(
     val availability: HealthConnectAvailability = HealthConnectAvailability.UNAVAILABLE,
     val skinTemperatureSupported: Boolean = false,
     val enabled: Boolean = false,
-    val importProfile: Boolean = true,
+    val importProfile: Boolean = false,
     val grantedPermissions: Set<String> = emptySet(),
     val requiredWritePermissions: Set<String> = HealthConnectPermissions.writePermissions(includeSkinTemp = false),
     val lastSyncMs: Long = 0L,
@@ -46,6 +47,12 @@ data class HealthConnectStatus(
 
     val hasProfileReadPermission: Boolean
         get() = grantedPermissions.any { it in HealthConnectPermissions.PROFILE_READ_PERMISSIONS }
+
+    val hasAllProfileReadPermissions: Boolean
+        get() = grantedPermissions.containsAll(HealthConnectPermissions.PROFILE_READ_PERMISSIONS)
+
+    val hasAllRequestedPermissions: Boolean
+        get() = hasAllWritePermissions && (!importProfile || hasAllProfileReadPermissions)
 
     val needsSettingsRedirect: Boolean
         get() = deniedAttempts >= 2 && !hasAnyWritePermission
@@ -77,14 +84,14 @@ class HealthConnectSyncManager(
 
     fun openProviderStoreIntent(): Intent = gateway.openProviderStoreIntent()
 
-    suspend fun requestedPermissions(): Set<String> {
+    suspend fun requestedPermissions(forceProfileRead: Boolean = false): Set<String> {
         val availability = gateway.availability()
         val skinTemp = availability == HealthConnectAvailability.AVAILABLE && gateway.isSkinTemperatureAvailable()
         val current = prefs.current()
         enabledCache.set(current.enabled)
         return HealthConnectPermissions.requestedPermissions(
             includeSkinTemp = skinTemp,
-            includeProfileRead = current.importProfile,
+            includeProfileRead = forceProfileRead || current.importProfile,
         )
     }
 
@@ -183,7 +190,7 @@ class HealthConnectSyncManager(
                 gateway.insertRecords(permitted)
             }
             if (importProfile && current.importProfile) {
-                importProfileLocked(current.grantedPermissions)
+                importProfileLocked(current.grantedPermissions, nowMs)
             }
             prefs.recordSyncSuccess(nowMs, permitted.size)
             HLog.i(TAG, "full sync wrote ${permitted.size} record(s)")
@@ -198,20 +205,29 @@ class HealthConnectSyncManager(
         }
     }
 
-    private suspend fun importProfileLocked(granted: Set<String>) {
+    private suspend fun importProfileLocked(granted: Set<String>, nowMs: Long) {
         val currentProfile = profiles.profile.first() ?: return
         var updated = currentProfile
         val pkg = context.packageName
         if (HealthConnectPermissions.PROFILE_READ_PERMISSIONS.any { it.endsWith("READ_WEIGHT") && it in granted }) {
             gateway.readLatestWeight(pkg)?.let { latest ->
-                if (latest.timeMs > (updated.weightUpdatedAtMs ?: 0L) && latest.value != updated.weightKg) {
+                if (latest.value.isFinite() &&
+                    latest.value in UserProfile.WEIGHT_KG &&
+                    latest.timeMs <= nowMs &&
+                    latest.timeMs > (updated.weightUpdatedAtMs ?: 0L) &&
+                    latest.value != updated.weightKg
+                ) {
                     updated = updated.copy(weightKg = latest.value, weightUpdatedAtMs = latest.timeMs)
                 }
             }
         }
         if (HealthConnectPermissions.PROFILE_READ_PERMISSIONS.any { it.endsWith("READ_HEIGHT") && it in granted }) {
             gateway.readLatestHeight(pkg)?.let { latest ->
-                if (updated.heightCm <= 0f) {
+                if (latest.value.isFinite() &&
+                    latest.value in UserProfile.HEIGHT_CM &&
+                    latest.timeMs <= nowMs &&
+                    updated.heightCm <= 0f
+                ) {
                     updated = updated.copy(heightCm = latest.value)
                 }
             }

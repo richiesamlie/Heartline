@@ -96,12 +96,12 @@ fun HealthConnectScreen(
                             showDivider = true,
                         )
                         val accessTitle = when {
-                            status.hasAllWritePermissions -> R.string.hc_manage_access
+                            status.hasAllRequestedPermissions -> R.string.hc_manage_access
                             status.needsSettingsRedirect -> R.string.hc_open_settings
                             else -> R.string.hc_grant_access
                         }
                         val accessSub = when {
-                            status.hasAllWritePermissions -> stringResource(R.string.hc_access_all_granted)
+                            status.hasAllRequestedPermissions -> stringResource(R.string.hc_access_all_granted)
                             status.hasAnyWritePermission -> stringResource(
                                 R.string.hc_access_partial,
                                 status.grantedPermissions.count { it in status.requiredWritePermissions },
@@ -115,7 +115,7 @@ fun HealthConnectScreen(
                             subtitle = accessSub,
                             subtitleMaxLines = Int.MAX_VALUE,
                             onClick = {
-                                if (status.hasAllWritePermissions || status.needsSettingsRedirect) {
+                                if (status.hasAllRequestedPermissions || status.needsSettingsRedirect) {
                                     openSafe(onOpenSettings)
                                 } else {
                                     onRequestPermissions()

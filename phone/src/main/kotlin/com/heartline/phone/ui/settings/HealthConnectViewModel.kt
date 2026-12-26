@@ -37,7 +37,8 @@ class HealthConnectViewModel(
         viewModelScope.launch { manager.syncAll(importProfile = status.value.importProfile) }
     }
 
-    suspend fun requestedPermissions(): Set<String> = manager.requestedPermissions()
+    suspend fun requestedPermissions(forceProfileRead: Boolean = false): Set<String> =
+        manager.requestedPermissions(forceProfileRead = forceProfileRead)
 
     fun openHealthConnectSettingsIntent(): Intent = manager.openHealthConnectSettingsIntent()
 

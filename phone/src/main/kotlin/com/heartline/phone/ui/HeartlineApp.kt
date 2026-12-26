@@ -943,7 +943,21 @@ fun HeartlineApp(
                                     }
                                 }
                             },
-                            onToggleImportProfile = vm::setImportProfile,
+                            onToggleImportProfile = { on ->
+                                vm.setImportProfile(on)
+                                if (on && status.enabled && !status.hasAllProfileReadPermissions) {
+                                    if (status.needsSettingsRedirect) {
+                                        runCatching { context.startActivity(vm.openHealthConnectSettingsIntent()) }.onFailure {
+                                            android.widget.Toast.makeText(context, R.string.hc_open_error, android.widget.Toast.LENGTH_LONG).show()
+                                        }
+                                    } else {
+                                        scope.launch {
+                                            val needed = vm.requestedPermissions(forceProfileRead = true)
+                                            if (needed.isNotEmpty()) permissionLauncher.launch(needed)
+                                        }
+                                    }
+                                }
+                            },
                             onRequestPermissions = {
                                 scope.launch {
                                     val needed = vm.requestedPermissions()

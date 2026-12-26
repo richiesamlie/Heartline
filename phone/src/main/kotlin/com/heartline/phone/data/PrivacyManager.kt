@@ -70,7 +70,9 @@ class PrivacyManager(
             notifications.cancel(LEGACY_BP_SAFETY_ID)
         }
         clearExports()
-        runCatching { onDeleteHealthConnectRecord(record) }
+        runCatching { onDeleteHealthConnectRecord(record) }.onFailure {
+            if (it is CancellationException) throw it
+        }
         queue.remember(request)
         records.delete(id)
         queue.retry()
@@ -108,7 +110,9 @@ class PrivacyManager(
         val request = Erasure(UUID.randomUUID().toString(), kind, System.currentTimeMillis())
         queue.remember(request)
         onCancelWork(kind == EraseScope.RESET)
-        runCatching { onEraseHealthConnect(kind == EraseScope.RESET) }
+        runCatching { onEraseHealthConnect(kind == EraseScope.RESET) }.onFailure {
+            if (it is CancellationException) throw it
+        }
         onEraseEmergency(kind == EraseScope.RESET)
         val alerts = heart.alerts.first()
         clearExports()

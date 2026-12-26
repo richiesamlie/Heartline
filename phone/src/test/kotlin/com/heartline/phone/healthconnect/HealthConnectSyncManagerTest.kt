@@ -15,6 +15,8 @@ import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.time.TimeRangeFilter
 import androidx.test.core.app.ApplicationProvider
+import com.heartline.phone.bp.BpRefiner
+import com.heartline.phone.data.BpRepository
 import com.heartline.phone.data.HealthRecord
 import com.heartline.phone.data.HeartRepository
 import com.heartline.phone.data.HeartlineDatabase
@@ -22,6 +24,12 @@ import com.heartline.phone.data.ProfileRepository
 import com.heartline.phone.data.RecordRepository
 import com.heartline.phone.data.SettingsRepository
 import com.heartline.phone.data.WaveStore
+import com.heartline.phone.heart.PosturalAlertEvaluator
+import com.heartline.phone.sync.HeartIngestionCoordinator
+import com.heartline.phone.sync.RecordIngestionCoordinator
+import com.heartline.shared.hr.HrBatch
+import com.heartline.shared.hr.HrMinute
+import com.heartline.shared.hr.MonitorSettings
 import com.heartline.shared.model.RecordKind
 import com.heartline.shared.model.RecordMeta
 import com.heartline.shared.model.RecordSummary
@@ -137,7 +145,7 @@ class HealthConnectSyncManagerTest {
     }
 
     @Test
-    fun importsNewerWeightAndMissingHeightWhenOptedIn() = withHarness { _, gateway, manager, _, profiles, _ ->
+    fun importsNewerWeightAndMissingHeightWhenOptedIn() = withHarness { _, gateway, manager, _, profiles, prefs ->
         profiles.save(UserProfile(firstName = "Alex", weightKg = 70f, weightUpdatedAtMs = 1_000L, heightCm = 0f))
         gateway.granted = setOf(
             HealthPermission.getWritePermission(HeartRateRecord::class),
@@ -147,10 +155,89 @@ class HealthConnectSyncManagerTest {
         gateway.latestWeight = ImportedMeasure(68.5f, 5_000L)
         gateway.latestHeight = ImportedMeasure(176f, 5_000L)
 
+        // Default is off: enabling Health Connect writes alone must not import into UserProfile.
+        assertFalse(prefs.current().importProfile)
         manager.setEnabled(true)
+        assertEquals(70f, profiles.profile.first()!!.weightKg, 0.01f)
+        assertEquals(0f, profiles.profile.first()!!.heightCm, 0.01f)
+
+        // Out-of-range height (< 100 cm) and future-dated weight (> nowMs) must be rejected.
+        manager.setImportProfile(true)
+        gateway.latestWeight = ImportedMeasure(62f, 1_760_000_060_000L)
+        gateway.latestHeight = ImportedMeasure(75f, 5_000L)
+        manager.syncAll(importProfile = true)
+        assertEquals(70f, profiles.profile.first()!!.weightKg, 0.01f)
+        assertEquals(0f, profiles.profile.first()!!.heightCm, 0.01f)
+
+        // Valid newer weight and missing height import once explicitly opted in.
+        gateway.latestWeight = ImportedMeasure(68.5f, 5_000L)
+        gateway.latestHeight = ImportedMeasure(176f, 5_000L)
+        manager.syncAll(importProfile = true)
         val updated = profiles.profile.first()!!
         assertEquals(68.5f, updated.weightKg, 0.01f)
         assertEquals(176f, updated.heightCm, 0.01f)
+    }
+
+    @Test
+    fun optionalSyncHooksRunAfterSafetyAndEvaluators() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val dir = File(app.cacheDir, "hc-order-${System.nanoTime()}").apply { mkdirs() }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val db = HeartlineDatabase.inMemory(app)
+        try {
+            val records = RecordRepository(db.records(), WaveStore(File(dir, "waves")))
+            val heart = HeartRepository(db.heart())
+            val sender = PhoneSyncSender(InMemoryTransport.pair().first, records)
+            val bp = BpRepository(db.bp(), records, sessionsDir = File(dir, "bp-sessions"), sender = sender)
+            val events = mutableListOf<String>()
+
+            val recordCoordinator = RecordIngestionCoordinator(
+                records = records,
+                bpRefiner = BpRefiner(bp, records),
+                onBpSafety = { _, _, _ -> events += "bp_safety" },
+                scope = scope,
+                enqueueEnrichment = { _, _ -> events += "enqueue_enrichment" },
+                onRecordSynced = { events += "hc_record_sync" },
+            )
+            recordCoordinator.save(
+                RecordMeta(
+                    id = "bp-high-1",
+                    kind = RecordKind.BLOOD_PRESSURE,
+                    startedAtMs = 1_760_000_000_000L,
+                    durationMs = 20_000L,
+                    sampleRateHz = 100,
+                    sampleCount = 2000,
+                    summary = RecordSummary.BloodPressure(190, 125, 80, confirmed = true),
+                ),
+                wave = null,
+            )
+            assertEquals(listOf("bp_safety", "enqueue_enrichment", "hc_record_sync"), events)
+
+            val batchEvents = mutableListOf<String>()
+            val evaluator = PosturalAlertEvaluator(
+                heart = heart,
+                settings = {
+                    batchEvents += "postural_eval"
+                    MonitorSettings()
+                },
+            )
+            val heartCoordinator = HeartIngestionCoordinator(
+                heart = heart,
+                evaluator = evaluator,
+                onBatchStored = { batchEvents += "hc_batch_sync" },
+            )
+            heartCoordinator.saveBatch(
+                HrBatch(
+                    id = "batch-1",
+                    minutes = listOf(HrMinute(1_760_000_000_000L, avgBpm = 70, minBpm = 68, maxBpm = 72)),
+                ),
+            )
+            assertEquals(listOf("postural_eval", "hc_batch_sync"), batchEvents)
+        } finally {
+            db.close()
+            scope.cancel()
+            dir.deleteRecursively()
+        }
     }
 
     @Test

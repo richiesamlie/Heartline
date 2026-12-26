@@ -31,7 +31,7 @@
     <string name="hc_type_hr_title">Heart rate, HRV &amp; steps</string>
     <string name="hc_type_hr_sub">Spot checks, hourly background heart rate, RMSSD variability, and non-zero step counts</string>
     <string name="hc_type_bp_title">Blood pressure estimates</string>
-    <string name="hc_type_bp_sub">Systolic and diastolic values only (uncertainty and calibration details stay in Heartline)</string>
+    <string name="hc_type_bp_sub">Systolic and diastolic values up to 200 mmHg (higher readings, uncertainty, and calibration details stay in Heartline)</string>
     <string name="hc_type_spo2_title">Blood oxygen (SpO₂)</string>
     <string name="hc_type_spo2_sub">Reliable spot checks and background readings</string>
     <string name="hc_type_temp_title">Wrist skin temperature</string>

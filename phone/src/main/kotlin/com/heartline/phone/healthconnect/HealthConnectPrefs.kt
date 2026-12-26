@@ -31,7 +31,7 @@ private val Context.healthConnectStore by preferencesDataStore(
 /** Persistent user preferences and last sync metadata for optional on-device Health Connect sync. */
 data class HealthConnectSettings(
     val enabled: Boolean = false,
-    val importProfile: Boolean = true,
+    val importProfile: Boolean = false,
     val lastSyncMs: Long = 0L,
     val lastSyncedCount: Int = 0,
     val lastError: String? = null,
@@ -55,7 +55,7 @@ class HealthConnectPrefs internal constructor(
     val settings: Flow<HealthConnectSettings> = store.data.map { p ->
         HealthConnectSettings(
             enabled = p[Keys.ENABLED] ?: false,
-            importProfile = p[Keys.IMPORT_PROFILE] ?: true,
+            importProfile = p[Keys.IMPORT_PROFILE] ?: false,
             lastSyncMs = p[Keys.LAST_SYNC_MS] ?: 0L,
             lastSyncedCount = p[Keys.LAST_SYNCED_COUNT] ?: 0,
             lastError = p[Keys.LAST_ERROR],

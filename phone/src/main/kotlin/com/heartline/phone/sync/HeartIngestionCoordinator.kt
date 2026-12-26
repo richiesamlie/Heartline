@@ -78,12 +78,6 @@ class HeartIngestionCoordinator(
         batch.limits?.let { onLimits(it) }
         batch.vitals?.let { onVitalsLimits(it) }
         batch.stressLimits?.let { onStressLimits(it) }
-        onBatchStored?.let { hook ->
-            runCatching { hook(batch) }.onFailure {
-                if (it is CancellationException) throw it
-                HLog.w("Heartline/HC", "batch sync enqueue failed for ${batch.id}", it)
-            }
-        }
         if (newest != null) {
             val eval = evaluator
             val scope = posturalScope
@@ -116,6 +110,12 @@ class HeartIngestionCoordinator(
                 } else {
                     scheduleSleep(scope, sleepEval, refMs, incomingSpan)
                 }
+            }
+        }
+        onBatchStored?.let { hook ->
+            runCatching { hook(batch) }.onFailure {
+                if (it is CancellationException) throw it
+                HLog.w("Heartline/HC", "batch sync enqueue failed for ${batch.id}", it)
             }
         }
     }

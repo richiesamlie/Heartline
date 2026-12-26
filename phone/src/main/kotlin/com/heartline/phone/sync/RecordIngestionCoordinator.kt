@@ -38,23 +38,24 @@ class RecordIngestionCoordinator(
             return
         }
         records.save(meta, wave)
-        onRecordSynced?.let { hook ->
-            runCatching { hook(meta.id) }.onFailure {
-                if (it is CancellationException) throw it
-                HLog.w("Heartline/HC", "record sync enqueue failed for ${meta.id}", it)
-            }
-        }
         val watchBp = meta.summary as? RecordSummary.BloodPressure
         val immediateSafety = watchBp?.takeIf { it.confirmed && it.safety != BpSafety.NONE }?.let {
             onBpSafety(meta.id, meta.startedAtMs, it)
             it.safety
         }
-        if (!needsEnrichment(meta)) return
-        val enqueue = enqueueEnrichment
-        if (enqueue != null) {
-            enqueue(meta.id, immediateSafety)
-        } else {
-            scope.launch { onRecordSaved(meta, wave, alreadyNotifiedBpSafety = immediateSafety) }
+        if (needsEnrichment(meta)) {
+            val enqueue = enqueueEnrichment
+            if (enqueue != null) {
+                enqueue(meta.id, immediateSafety)
+            } else {
+                scope.launch { onRecordSaved(meta, wave, alreadyNotifiedBpSafety = immediateSafety) }
+            }
+        }
+        onRecordSynced?.let { hook ->
+            runCatching { hook(meta.id) }.onFailure {
+                if (it is CancellationException) throw it
+                HLog.w("Heartline/HC", "record sync enqueue failed for ${meta.id}", it)
+            }
         }
     }
 
@@ -92,14 +93,6 @@ class RecordIngestionCoordinator(
         val alreadyRefinedBeforeRetry = (meta.summary as? RecordSummary.BloodPressure)?.watchSystolic != null && rethrowOnFailure
         runCatching {
             val final = bpRefiner.refineIfReady(meta, wave)
-            if (final != null) {
-                onRecordSynced?.let { hook ->
-                    runCatching { hook(meta.id) }.onFailure {
-                        if (it is CancellationException) throw it
-                        HLog.w("Heartline/HC", "refined record sync enqueue failed for ${meta.id}", it)
-                    }
-                }
-            }
             if (final != null &&
                 !alreadyRefinedBeforeRetry &&
                 final.confirmed &&
@@ -107,6 +100,14 @@ class RecordIngestionCoordinator(
                 final.safety != alreadyNotifiedBpSafety
             ) {
                 onBpSafety(meta.id, meta.startedAtMs, final)
+            }
+            if (final != null) {
+                onRecordSynced?.let { hook ->
+                    runCatching { hook(meta.id) }.onFailure {
+                        if (it is CancellationException) throw it
+                        HLog.w("Heartline/HC", "refined record sync enqueue failed for ${meta.id}", it)
+                    }
+                }
             }
         }.onFailure {
             if (it is CancellationException) throw it
