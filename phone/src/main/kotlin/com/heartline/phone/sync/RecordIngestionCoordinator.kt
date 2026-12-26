@@ -28,6 +28,7 @@ class RecordIngestionCoordinator(
     private val onBpSafety: suspend (String, Long, RecordSummary.BloodPressure) -> Unit = { _, _, _ -> },
     private val scope: CoroutineScope,
     private val enqueueEnrichment: ((recordId: String, notifiedSafety: BpSafety?) -> Unit)? = null,
+    private val onRecordSynced: (suspend (String) -> Unit)? = null,
 ) : RecordSink {
     override suspend fun contains(id: String) = records.contains(id)
 
@@ -37,6 +38,12 @@ class RecordIngestionCoordinator(
             return
         }
         records.save(meta, wave)
+        onRecordSynced?.let { hook ->
+            runCatching { hook(meta.id) }.onFailure {
+                if (it is CancellationException) throw it
+                HLog.w("Heartline/HC", "record sync enqueue failed for ${meta.id}", it)
+            }
+        }
         val watchBp = meta.summary as? RecordSummary.BloodPressure
         val immediateSafety = watchBp?.takeIf { it.confirmed && it.safety != BpSafety.NONE }?.let {
             onBpSafety(meta.id, meta.startedAtMs, it)
@@ -85,6 +92,14 @@ class RecordIngestionCoordinator(
         val alreadyRefinedBeforeRetry = (meta.summary as? RecordSummary.BloodPressure)?.watchSystolic != null && rethrowOnFailure
         runCatching {
             val final = bpRefiner.refineIfReady(meta, wave)
+            if (final != null) {
+                onRecordSynced?.let { hook ->
+                    runCatching { hook(meta.id) }.onFailure {
+                        if (it is CancellationException) throw it
+                        HLog.w("Heartline/HC", "refined record sync enqueue failed for ${meta.id}", it)
+                    }
+                }
+            }
             if (final != null &&
                 !alreadyRefinedBeforeRetry &&
                 final.confirmed &&

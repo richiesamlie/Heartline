@@ -45,6 +45,8 @@ class PrivacyManager(
     private val onClearSleepCache: suspend () -> Unit = {},
     private val onClearPendingAcks: () -> Unit = {},
     private val onCancelWork: (Boolean) -> Unit = {},
+    private val onDeleteHealthConnectRecord: suspend (HealthRecord) -> Unit = {},
+    private val onEraseHealthConnect: suspend (Boolean) -> Unit = {},
 ) {
     enum class State { IDLE, BUSY, CLEARED, FAILED }
 
@@ -68,6 +70,7 @@ class PrivacyManager(
             notifications.cancel(LEGACY_BP_SAFETY_ID)
         }
         clearExports()
+        runCatching { onDeleteHealthConnectRecord(record) }
         queue.remember(request)
         records.delete(id)
         queue.retry()
@@ -105,6 +108,7 @@ class PrivacyManager(
         val request = Erasure(UUID.randomUUID().toString(), kind, System.currentTimeMillis())
         queue.remember(request)
         onCancelWork(kind == EraseScope.RESET)
+        runCatching { onEraseHealthConnect(kind == EraseScope.RESET) }
         onEraseEmergency(kind == EraseScope.RESET)
         val alerts = heart.alerts.first()
         clearExports()

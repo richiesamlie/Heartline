@@ -43,12 +43,21 @@ sharing off at any time.
 Heartline reads sensors on the watch through the Samsung Health Sensor SDK 1.4.1, Android Health
 Services (`com.google.android.wearable.healthservices`), and Android hardware motion sensors
 (accelerometer, gyroscope, and rotation vector, including low-power 20 Hz hardware-batched
-accelerometry for sleep stage estimates). Heartline does not read from or write to Samsung Health,
-Google Fit, or Health Connect.
+accelerometry for sleep stage estimates). Heartline does not read from or write to Samsung Health
+or Google Fit. **Android Health Connect** integration is strictly optional and **off by default**
+(see section 2).
 
 ## 2. How the data moves
 - **Watch ↔ phone:** records are sent directly between your paired devices through Google's
   Wearable Data Layer (Google Play services). They are not sent to us.
+- **Android Health Connect (optional, off by default):** if you turn on *Settings → Health Connect*
+  and grant permissions, Heartline writes supported wellness measurements locally to Android Health
+  Connect on your phone (heart rate, HRV, blood pressure estimates, blood oxygen, wrist skin
+  temperature where supported, sleep and stages, body composition, and non-zero steps). Single-lead
+  ECG waveforms, rhythm labels, stress scores, and health alerts stay only inside Heartline. If you
+  also enable *Import weight and height*, Heartline reads newer weight and missing height entries
+  from other apps on your phone. Deleting a record or clearing history/resetting Heartline also asks
+  Health Connect to remove copies Heartline wrote.
 - **Backups:** Heartline opts out of Android cloud backup, so its data is not copied to your
   Google account. The flip side: if you lose or reset a device, the data on it is gone unless you
   exported it.
@@ -94,6 +103,7 @@ removed before anything is written.
 | Permission | Used for |
 |---|---|
 | Body sensors / health data (heart rate, SpO₂, skin temperature, additional Samsung health data) | Taking the measurements you start, and the background health monitoring you turn on: heart rate, rhythm, blood oxygen, skin temperature and stress |
+| Android Health Connect (`android.permission.health.WRITE_*`, optional `READ_WEIGHT` / `READ_HEIGHT`) | Optional on-device sync to Health Connect when turned on in *Settings → Health Connect* (off by default); never sent to Heartline servers |
 | Background health data (`BODY_SENSORS_BACKGROUND`, `READ_HEALTH_DATA_IN_BACKGROUND`) | Health monitoring notices (heart rate, rhythm, blood oxygen, temperature, stress) while you're not using the app |
 | Physical activity (`ACTIVITY_RECOGNITION`) | Checking movement during measurements, automatic sleep and activity state tracking, and 20 Hz accelerometer sleep epoch collection |
 | High sampling rate sensors (`HIGH_SAMPLING_RATE_SENSORS`) | Reading fast watch IMU/motion sensors during precise and quick blood pressure measurements |

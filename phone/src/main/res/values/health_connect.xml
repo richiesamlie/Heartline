@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Copyright (C) 2026 Selin and Heartline contributors -->
+<resources>
+    <string name="hc_title">Health Connect</string>
+    <string name="hc_sync_toggle">Sync with Health Connect</string>
+    <string name="hc_sync_toggle_on">On · saving wellness measurements on this phone</string>
+    <string name="hc_sync_toggle_off">Off · measurements stay only inside Heartline</string>
+    <string name="hc_status_unavailable">Not available on this phone</string>
+    <string name="hc_status_update">Update needed</string>
+    <string name="hc_status_needs_access">Permission needed</string>
+    <string name="hc_unavailable_title">Health Connect unavailable</string>
+    <string name="hc_unavailable_body">Android Health Connect requires Android 9 or newer with Google Play services. It is not available on work profiles.</string>
+    <string name="hc_update_title">Update Health Connect</string>
+    <string name="hc_update_body">Install or update Health Connect from Google Play, then return here to turn on syncing.</string>
+    <string name="hc_grant_access">Grant permissions</string>
+    <string name="hc_manage_access">Manage access in Health Connect</string>
+    <string name="hc_open_settings">Open Health Connect settings</string>
+    <string name="hc_access_all_granted">All supported permissions granted</string>
+    <string name="hc_access_partial">%1$d of %2$d write permissions granted</string>
+    <string name="hc_access_denied_twice">Android paused permission prompts. Open Health Connect settings to enable access.</string>
+    <string name="hc_access_needed">Choose which data types Heartline can share with Health Connect</string>
+    <string name="hc_sync_now">Sync now</string>
+    <string name="hc_syncing">Syncing…</string>
+    <string name="hc_last_synced">Last synced %1$s (%2$d items)</string>
+    <string name="hc_last_error">Last sync failed (%1$s)</string>
+    <string name="hc_never_synced">Not synced yet</string>
+    <string name="hc_import_profile">Import weight and height</string>
+    <string name="hc_import_profile_sub">Read newer weight and missing height entries from other apps for body composition</string>
+    <string name="hc_what_syncs">What syncs</string>
+    <string name="hc_type_hr_title">Heart rate, HRV &amp; steps</string>
+    <string name="hc_type_hr_sub">Spot checks, hourly background heart rate, RMSSD variability, and non-zero step counts</string>
+    <string name="hc_type_bp_title">Blood pressure estimates</string>
+    <string name="hc_type_bp_sub">Systolic and diastolic values only (uncertainty and calibration details stay in Heartline)</string>
+    <string name="hc_type_spo2_title">Blood oxygen (SpO₂)</string>
+    <string name="hc_type_spo2_sub">Reliable spot checks and background readings</string>
+    <string name="hc_type_temp_title">Wrist skin temperature</string>
+    <string name="hc_type_temp_sub">Spot checks and daily skin temperature changes relative to baseline</string>
+    <string name="hc_type_sleep_title">Sleep &amp; stages</string>
+    <string name="hc_type_sleep_sub">Overnight sleep, naps, and wake / light / deep / REM stage estimates</string>
+    <string name="hc_type_body_title">Body composition</string>
+    <string name="hc_type_body_sub">Weight, height, body fat, body water mass, lean body mass, and BMR</string>
+    <string name="hc_privacy_note">Syncing is strictly optional and stays on your phone inside Android Health Connect. Heartline still sends nothing to our servers.</string>
+    <string name="hc_not_synced_note">Single-lead ECG waveforms, rhythm labels, stress scores, and health alerts stay only inside Heartline because Health Connect has no matching record types. Deleting records or history in Heartline also asks Health Connect to remove copies Heartline wrote.</string>
+    <string name="hc_open_error">Couldn’t open Health Connect. Open Settings and search for Health Connect.</string>
+</resources>

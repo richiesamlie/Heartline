@@ -173,6 +173,8 @@ class PhoneModuleGraphTest {
             assertNotNull(koin.get<com.heartline.phone.ui.emergency.EmergencyViewModel>())
             assertNotNull(koin.get<AlertsViewModel>())
             assertNotNull(koin.get<com.heartline.phone.ui.history.TodayViewModel>())
+            assertNotNull(koin.get<com.heartline.phone.healthconnect.HealthConnectSyncManager>())
+            assertNotNull(koin.get<com.heartline.phone.ui.settings.HealthConnectViewModel>())
             assertNotNull(koin.get<com.heartline.phone.ui.history.HistoryViewModel>())
             assertNotNull(koin.get<com.heartline.phone.ui.history.ReportsViewModel>())
             assertNotNull(koin.get<com.heartline.phone.ui.history.RecordViewModel>())
