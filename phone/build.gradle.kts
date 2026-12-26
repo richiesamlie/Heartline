@@ -71,6 +71,7 @@ dependencies {
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
+    implementation(libs.androidx.health.connect)
     implementation(libs.koin.android)
     implementation(libs.datastore.preferences)
     implementation(libs.work.runtime.ktx)

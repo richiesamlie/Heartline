@@ -156,6 +156,7 @@ object Routes {
     const val ALERT = "alerts/{id}"
     const val SETTINGS = "settings"
     const val NOTIFICATIONS = "settings/notifications"
+    const val HEALTH_CONNECT = "settings/health_connect"
     const val MONITORING_SETUP = "monitoring_setup"
     const val ECG = "ecg"
     const val ECG_DETAIL = "ecg/{id}"
@@ -530,6 +531,8 @@ fun HeartlineApp(
                             val link by linkVm.link.collectAsStateWithLifecycle()
                             val emergencyVm: com.heartline.phone.ui.emergency.EmergencyViewModel = koinViewModel()
                             val readiness by emergencyVm.readiness.collectAsStateWithLifecycle()
+                            val hcVm: com.heartline.phone.ui.settings.HealthConnectViewModel = koinViewModel()
+                            val hcStatus by hcVm.status.collectAsStateWithLifecycle()
                             LaunchedEffect(vm) {
                                 vm.saveFailed.collect {
                                     snackbar.showSnackbar(ctx.getString(R.string.setup_save_error))
@@ -538,6 +541,7 @@ fun HeartlineApp(
                             LifecycleResumeEffect(Unit) {
                                 linkVm.refresh()
                                 emergencyVm.refresh()
+                                hcVm.refresh()
                                 onPauseOrDispose {}
                             }
                             val connected = link?.probe == PeerProbe.REACHABLE
@@ -581,6 +585,8 @@ fun HeartlineApp(
                                     com.heartline.phone.ui.settings.SettingsPage.MAIN
                                 },
                                 emergencyStatus = stringResource(readiness.labelRes()),
+                                healthConnectSubtitle = com.heartline.phone.ui.settings.healthConnectSummary(hcStatus),
+                                onHealthConnect = { navController.navigate(Routes.HEALTH_CONNECT) },
                                 syncLabel = syncLabel,
                                 retrySync = when {
                                     needsPermission -> ({ openOnWatch("") })
@@ -905,6 +911,62 @@ fun HeartlineApp(
                             onExport = pickFolder,
                             onLocalExport = pickLocal,
                             onDelete = { vm.delete() },
+                        )
+                    }
+                    composable(Routes.HEALTH_CONNECT) {
+                        val vm: com.heartline.phone.ui.settings.HealthConnectViewModel = koinViewModel()
+                        val status by vm.status.collectAsStateWithLifecycle()
+                        val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                            contract = androidx.health.connect.client.PermissionController.createRequestPermissionResultContract(),
+                        ) { granted ->
+                            vm.onPermissionsResult(granted)
+                        }
+                        LifecycleResumeEffect(vm) {
+                            vm.refresh()
+                            onPauseOrDispose {}
+                        }
+                        com.heartline.phone.ui.settings.HealthConnectScreen(
+                            status = status,
+                            onBack = goBack,
+                            onToggleEnabled = { on ->
+                                vm.setEnabled(on)
+                                if (on && !status.hasAnyWritePermission) {
+                                    if (status.needsSettingsRedirect) {
+                                        runCatching { context.startActivity(vm.openHealthConnectSettingsIntent()) }.onFailure {
+                                            android.widget.Toast.makeText(context, R.string.hc_open_error, android.widget.Toast.LENGTH_LONG).show()
+                                        }
+                                    } else {
+                                        scope.launch {
+                                            val needed = vm.requestedPermissions()
+                                            if (needed.isNotEmpty()) permissionLauncher.launch(needed)
+                                        }
+                                    }
+                                }
+                            },
+                            onToggleImportProfile = { on ->
+                                vm.setImportProfile(on)
+                                if (on && status.enabled && !status.hasAllProfileReadPermissions) {
+                                    if (status.needsSettingsRedirect) {
+                                        runCatching { context.startActivity(vm.openHealthConnectSettingsIntent()) }.onFailure {
+                                            android.widget.Toast.makeText(context, R.string.hc_open_error, android.widget.Toast.LENGTH_LONG).show()
+                                        }
+                                    } else {
+                                        scope.launch {
+                                            val needed = vm.requestedPermissions(forceProfileRead = true)
+                                            if (needed.isNotEmpty()) permissionLauncher.launch(needed)
+                                        }
+                                    }
+                                }
+                            },
+                            onRequestPermissions = {
+                                scope.launch {
+                                    val needed = vm.requestedPermissions()
+                                    if (needed.isNotEmpty()) permissionLauncher.launch(needed)
+                                }
+                            },
+                            onOpenSettings = { context.startActivity(vm.openHealthConnectSettingsIntent()) },
+                            onOpenStore = { context.startActivity(vm.openProviderStoreIntent()) },
+                            onSyncNow = vm::syncNow,
                         )
                     }
                     composable(Routes.DOC) { entry ->

@@ -28,6 +28,7 @@ class RecordIngestionCoordinator(
     private val onBpSafety: suspend (String, Long, RecordSummary.BloodPressure) -> Unit = { _, _, _ -> },
     private val scope: CoroutineScope,
     private val enqueueEnrichment: ((recordId: String, notifiedSafety: BpSafety?) -> Unit)? = null,
+    private val onRecordSynced: (suspend (String) -> Unit)? = null,
 ) : RecordSink {
     override suspend fun contains(id: String) = records.contains(id)
 
@@ -42,12 +43,19 @@ class RecordIngestionCoordinator(
             onBpSafety(meta.id, meta.startedAtMs, it)
             it.safety
         }
-        if (!needsEnrichment(meta)) return
-        val enqueue = enqueueEnrichment
-        if (enqueue != null) {
-            enqueue(meta.id, immediateSafety)
-        } else {
-            scope.launch { onRecordSaved(meta, wave, alreadyNotifiedBpSafety = immediateSafety) }
+        if (needsEnrichment(meta)) {
+            val enqueue = enqueueEnrichment
+            if (enqueue != null) {
+                enqueue(meta.id, immediateSafety)
+            } else {
+                scope.launch { onRecordSaved(meta, wave, alreadyNotifiedBpSafety = immediateSafety) }
+            }
+        }
+        onRecordSynced?.let { hook ->
+            runCatching { hook(meta.id) }.onFailure {
+                if (it is CancellationException) throw it
+                HLog.w("Heartline/HC", "record sync enqueue failed for ${meta.id}", it)
+            }
         }
     }
 
@@ -92,6 +100,14 @@ class RecordIngestionCoordinator(
                 final.safety != alreadyNotifiedBpSafety
             ) {
                 onBpSafety(meta.id, meta.startedAtMs, final)
+            }
+            if (final != null) {
+                onRecordSynced?.let { hook ->
+                    runCatching { hook(meta.id) }.onFailure {
+                        if (it is CancellationException) throw it
+                        HLog.w("Heartline/HC", "refined record sync enqueue failed for ${meta.id}", it)
+                    }
+                }
             }
         }.onFailure {
             if (it is CancellationException) throw it

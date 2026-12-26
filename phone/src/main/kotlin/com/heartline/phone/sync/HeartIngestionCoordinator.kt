@@ -42,6 +42,7 @@ class HeartIngestionCoordinator(
     private val onAlert: suspend (HealthAlert) -> Unit = {},
     private val onAlertId: ((String) -> Unit)? = null,
     private val now: () -> Long = System::currentTimeMillis,
+    private val onBatchStored: (suspend (HrBatch) -> Unit)? = null,
 ) : HeartDataSink {
     private data class PendingSleep(val refMs: Long, val epochSpan: LongRange?)
 
@@ -109,6 +110,12 @@ class HeartIngestionCoordinator(
                 } else {
                     scheduleSleep(scope, sleepEval, refMs, incomingSpan)
                 }
+            }
+        }
+        onBatchStored?.let { hook ->
+            runCatching { hook(batch) }.onFailure {
+                if (it is CancellationException) throw it
+                HLog.w("Heartline/HC", "batch sync enqueue failed for ${batch.id}", it)
             }
         }
     }
