@@ -480,6 +480,25 @@ class PhoneScreenshotTest(private val theme: String) {
         SettingsScreen(watchConnected = true, initialPage = com.heartline.phone.ui.settings.SettingsPage.HELP)
     }
 
+    @Test fun healthConnect() = shot("health_connect") {
+        com.heartline.phone.ui.settings.HealthConnectScreen(
+            status = com.heartline.phone.healthconnect.HealthConnectStatus(
+                availability = com.heartline.phone.healthconnect.HealthConnectAvailability.AVAILABLE,
+                skinTemperatureSupported = true,
+                enabled = true,
+                importProfile = true,
+                lastSyncedCount = 42,
+            ),
+            onBack = {},
+            onToggleEnabled = {},
+            onToggleImportProfile = {},
+            onRequestPermissions = {},
+            onOpenSettings = {},
+            onOpenStore = {},
+            onSyncNow = {},
+        )
+    }
+
     @Test fun onboarding() = shot("onboarding") { OnboardingScreen() }
 
     @Test fun emergencyHub() = shot("emergency_hub") {

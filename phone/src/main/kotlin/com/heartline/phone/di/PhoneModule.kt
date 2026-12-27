@@ -135,7 +135,14 @@ val phoneModule = module {
             onClearPendingAcks = { get<DataLayerTransport>().clearAcks() },
             onCancelWork = { reset ->
                 com.heartline.phone.sync.RecordEnrichmentWorker.cancelAll(androidContext())
+                com.heartline.phone.healthconnect.HealthConnectSyncWorker.cancelAll(androidContext())
                 if (reset) com.heartline.phone.update.UpdateDownloadWorker.cancel(androidContext())
+            },
+            onDeleteHealthConnectRecord = { record ->
+                get<com.heartline.phone.healthconnect.HealthConnectSyncManager>().deleteRecord(record)
+            },
+            onEraseHealthConnect = { reset ->
+                get<com.heartline.phone.healthconnect.HealthConnectSyncManager>().deleteAll(resetPrefs = reset)
             },
         )
     }
@@ -188,11 +195,17 @@ val phoneModule = module {
     }
     single {
         val sender = get<PhoneSyncSender>()
+        val context = androidContext()
         com.heartline.phone.sleep.SleepMlEvaluator.fromAssets(
-            androidContext(),
+            context,
             get(),
             idleScope = get(APP_SCOPE),
-            onNightStaged = { sender.sendSleepSummary(it) },
+            onNightStaged = { summary ->
+                sender.sendSleepSummary(summary)
+                if (get<com.heartline.phone.healthconnect.HealthConnectSyncManager>().shouldSync()) {
+                    com.heartline.phone.healthconnect.HealthConnectSyncWorker.enqueueSleepDay(context, summary.day)
+                }
+            },
         )
     }
     single {
@@ -216,6 +229,7 @@ val phoneModule = module {
         val settings = get<SettingsRepository>()
         val updates = get<UpdateRepository>()
         val dispatcher = get<com.heartline.phone.notify.AlertDispatcher>()
+        val context = androidContext()
         HeartIngestionCoordinator(
             heart = get(),
             evaluator = get(),
@@ -226,6 +240,11 @@ val phoneModule = module {
             watchVersion = { updates.prefs.first().watchVersion },
             posturalScope = get(APP_SCOPE),
             onAlertId = dispatcher::dispatch,
+            onBatchStored = {
+                if (get<com.heartline.phone.healthconnect.HealthConnectSyncManager>().shouldSync()) {
+                    com.heartline.phone.healthconnect.HealthConnectSyncWorker.enqueueRecent(context)
+                }
+            },
         )
     }
     single { RemoteLogs(send = get<PhoneSyncSender>()::requestLogs) }
@@ -301,6 +320,11 @@ val phoneModule = module {
             },
             scope = get(APP_SCOPE),
             enqueueEnrichment = { id, safety -> com.heartline.phone.sync.RecordEnrichmentWorker.enqueue(context, id, safety) },
+            onRecordSynced = { id ->
+                if (get<com.heartline.phone.healthconnect.HealthConnectSyncManager>().shouldSync()) {
+                    com.heartline.phone.healthconnect.HealthConnectSyncWorker.enqueueRecord(context, id)
+                }
+            },
         )
     }
     single { PhoneStatusPublisher(get(), get(), get(), get()) }
@@ -497,4 +521,20 @@ val phoneModule = module {
     viewModel { com.heartline.phone.ui.history.ReportsViewModel(get(), get(), get(), get(), get(), get(), get()) }
     viewModel { com.heartline.phone.ui.history.RecordViewModel(get(), get(), get()) }
     viewModel { com.heartline.phone.ui.history.AppShellViewModel(get(), get(), get(), get(), get()) }
+    single { com.heartline.phone.healthconnect.HealthConnectPrefs(androidContext()) }
+    single<com.heartline.phone.healthconnect.HealthConnectGateway> {
+        com.heartline.phone.healthconnect.AndroidHealthConnectGateway(androidContext())
+    }
+    single {
+        com.heartline.phone.healthconnect.HealthConnectSyncManager(
+            context = androidContext(),
+            gateway = get(),
+            prefs = get(),
+            records = get(),
+            heart = get(),
+            settings = get(),
+            profiles = get(),
+        )
+    }
+    viewModel { com.heartline.phone.ui.settings.HealthConnectViewModel(get()) }
 }

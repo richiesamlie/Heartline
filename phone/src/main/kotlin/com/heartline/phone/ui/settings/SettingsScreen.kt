@@ -241,11 +241,14 @@ fun SettingsScreen(
     syncLabel: String? = null,
     retrySync: (() -> Unit)? = null,
     emergencyStatus: String? = null,
+    healthConnectSubtitle: String? = null,
+    onHealthConnect: () -> Unit = {},
     onExitPage: (() -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val resolvedSync = syncLabel ?: stringResource(R.string.settings_sync_phone_only)
     val resolvedEmergency = emergencyStatus ?: stringResource(R.string.emergency_hub_subtitle)
+    val resolvedHealthConnect = healthConnectSubtitle ?: stringResource(R.string.state_off)
     var editingPrompt by rememberSaveable { mutableStateOf(false) }
     var offStep by rememberSaveable { mutableIntStateOf(initialOffStep) }
     var offAllDay by rememberSaveable { mutableStateOf(initialOffAllDay) }
@@ -266,7 +269,14 @@ fun SettingsScreen(
             SettingsPage.MAIN -> item {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     AppearanceCard()
-                    SettingsMenu(watchConnected, updatesSubtitle ?: buildLabel(versionName), onProfile, resolvedEmergency) { page = it }
+                    SettingsMenu(
+                        watchConnected,
+                        updatesSubtitle ?: buildLabel(versionName),
+                        onProfile,
+                        resolvedEmergency,
+                        healthConnectSubtitle = resolvedHealthConnect,
+                        onHealthConnect = onHealthConnect,
+                    ) { page = it }
                 }
             }
             SettingsPage.DEVICES -> {

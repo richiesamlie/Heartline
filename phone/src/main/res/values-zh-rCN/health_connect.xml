@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Copyright (C) 2026 Selin and Heartline contributors -->
+<resources>
+    <string name="hc_title">Health Connect</string>
+    <string name="hc_sync_toggle">与 Health Connect 同步</string>
+    <string name="hc_sync_toggle_on">已开启 · 将健康与体能测量值保存在本机</string>
+    <string name="hc_sync_toggle_off">已关闭 · 测量数据仅保留在 Heartline 内</string>
+    <string name="hc_status_unavailable">此手机不支持</string>
+    <string name="hc_status_update">需要更新</string>
+    <string name="hc_status_needs_access">需要权限</string>
+    <string name="hc_unavailable_title">Health Connect 不可用</string>
+    <string name="hc_unavailable_body">Android Health Connect 需要 Android 9 或更高版本以及 Google Play 服务，且不支持工作资料。</string>
+    <string name="hc_update_title">更新 Health Connect</string>
+    <string name="hc_update_body">请先从 Google Play 安装或更新 Health Connect，然后返回此处开启同步。</string>
+    <string name="hc_grant_access">授予权限</string>
+    <string name="hc_manage_access">在 Health Connect 中管理权限</string>
+    <string name="hc_open_settings">打开 Health Connect 设置</string>
+    <string name="hc_access_all_granted">已授予全部受支持权限</string>
+    <string name="hc_access_partial">已授予 %2$d 项写入权限中的 %1$d 项</string>
+    <string name="hc_access_denied_twice">Android 已暂停权限弹窗，请打开 Health Connect 设置手动开启权限。</string>
+    <string name="hc_access_needed">选择允许 Heartline 与 Health Connect 共享的数据类型</string>
+    <string name="hc_sync_now">立即同步</string>
+    <string name="hc_syncing">正在同步…</string>
+    <string name="hc_last_synced">上次同步：%1$s（%2$d 条）</string>
+    <string name="hc_last_error">上次同步失败（%1$s）</string>
+    <string name="hc_never_synced">尚未同步</string>
+    <string name="hc_import_profile">导入体重和身高</string>
+    <string name="hc_import_profile_sub">从其他应用读取更新的体重和缺失的身高，用于体成分估算</string>
+    <string name="hc_what_syncs">同步内容</string>
+    <string name="hc_type_hr_title">心率、HRV 与步数</string>
+    <string name="hc_type_hr_sub">单次心率、每小时后台心率、RMSSD 心率变异性以及非零步数</string>
+    <string name="hc_type_bp_title">血压估算值</string>
+    <string name="hc_type_bp_sub">收缩压与舒张压数值（最高 200 mmHg；更高读数、不确定度与校准细节仅保留在 Heartline 内）</string>
+    <string name="hc_type_spo2_title">血氧（SpO₂）</string>
+    <string name="hc_type_spo2_sub">可靠的单次和后台测量值</string>
+    <string name="hc_type_temp_title">手腕皮肤温度</string>
+    <string name="hc_type_temp_sub">单次测量值以及相对基线的每日皮肤温度变化</string>
+    <string name="hc_type_sleep_title">睡眠与分期</string>
+    <string name="hc_type_sleep_sub">夜间睡眠、小睡以及清醒 / 浅睡 / 深睡 / REM 分期估算</string>
+    <string name="hc_type_body_title">体成分</string>
+    <string name="hc_type_body_sub">体重、身高、体脂率、体水分、去脂体重与基础代谢率</string>
+    <string name="hc_privacy_note">同步完全可选，并仅保存在本机的 Android Health Connect 中。Heartline 仍不会向我们的服务器发送任何数据。</string>
+    <string name="hc_not_synced_note">单导联心电波形、节律标签、压力分数和健康提醒仅保留在 Heartline 内，因为 Health Connect 没有对应的记录类型。在 Heartline 中删除记录或历史时，也会请求 Health Connect 移除由 Heartline 写入的副本。</string>
+    <string name="hc_open_error">无法打开 Health Connect。请在系统设置中搜索 Health Connect。</string>
+</resources>

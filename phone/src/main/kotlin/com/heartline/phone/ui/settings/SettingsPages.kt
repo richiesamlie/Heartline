@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.heartline.bubbles.icons.BugReport
 import com.heartline.bubbles.icons.Dashboard
+import com.heartline.bubbles.icons.HealthAndSafety
 import com.heartline.bubbles.icons.MonitorHeart
 import com.heartline.bubbles.icons.NotificationsActive
 import com.heartline.bubbles.icons.Palette
@@ -68,6 +69,8 @@ internal fun SettingsMenu(
     version: String,
     onProfile: () -> Unit,
     emergencyStatus: String,
+    healthConnectSubtitle: String = stringResource(R.string.state_off),
+    onHealthConnect: () -> Unit = {},
     onPage: (SettingsPage) -> Unit,
 ) {
     val colors = HeartlineTheme.colors
@@ -105,7 +108,16 @@ internal fun SettingsMenu(
             false -> R.string.settings_watch_not_connected
             null -> R.string.link_checking_title
         }
-        Destination(SettingsPage.DEVICES, Icons.Rounded.Watch, stringResource(status), divider = false)
+        Destination(SettingsPage.DEVICES, Icons.Rounded.Watch, stringResource(status), divider = true)
+        CardRow(
+            stringResource(R.string.hc_title),
+            subtitle = healthConnectSubtitle,
+            leading = { IconBadge(Icons.Rounded.HealthAndSafety, colors.body) },
+            trailing = { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = colors.onSurfaceVariant) },
+            onClick = onHealthConnect,
+            showDivider = false,
+            subtitleMaxLines = Int.MAX_VALUE,
+        )
     }
     RoundedCard(Modifier.gutter(), contentPadding = 0.dp) {
         Destination(SettingsPage.MONITORING, Icons.Rounded.MonitorHeart, stringResource(R.string.pref_monitoring_text))
