@@ -547,14 +547,39 @@ class PhoneScreenshotTest(private val theme: String) {
     }
 
     @Test fun emergencyCircle() = shot("emergency_circle") {
+        com.heartline.phone.ui.onboarding.TrustedContactsStep("Off", {}, {})
+    }
+
+    @Test fun accessReview() = shot("access_review") {
         com.heartline.phone.ui.onboarding.Story(
-            com.heartline.phone.ui.onboarding.Scene.CIRCLE,
-            "Stay connected",
-            "Choose trusted people to contact by SMS. Decide which details to include and practice cancelling an alert.",
-            "Set up emergency contacts",
+            com.heartline.phone.ui.onboarding.Scene.SHIELD,
+            androidx.compose.ui.res.stringResource(com.heartline.phone.R.string.access_review),
+            androidx.compose.ui.res.stringResource(com.heartline.phone.R.string.access_review_body),
+            androidx.compose.ui.res.stringResource(com.heartline.phone.R.string.action_continue),
             {},
-            {},
-        )
+        ) {
+            com.heartline.phone.ui.emergency.AccessCard(
+                notifications = false,
+                needsSms = true,
+                needsPrecise = true,
+                onNotifications = {},
+                onSms = {},
+                onLocation = {},
+            ) {
+                com.heartline.phone.ui.components.TonalPillButton(
+                    androidx.compose.ui.res.stringResource(com.heartline.phone.R.string.access_delivery_panel),
+                    {},
+                )
+                com.heartline.phone.ui.components.TonalPillButton(
+                    androidx.compose.ui.res.stringResource(com.heartline.phone.R.string.access_watch_sensors),
+                    {},
+                )
+            }
+            com.heartline.phone.ui.components.TonalPillButton(
+                androidx.compose.ui.res.stringResource(com.heartline.phone.R.string.onboarding_practice_no_sms),
+                {},
+            )
+        }
     }
 
     @Test fun emergencyPractice() = shot("emergency_practice") {

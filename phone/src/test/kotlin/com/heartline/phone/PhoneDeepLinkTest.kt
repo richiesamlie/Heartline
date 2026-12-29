@@ -5,6 +5,11 @@ package com.heartline.phone
 
 import android.content.Intent
 import android.net.Uri
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.ComposeNavigator
+import androidx.navigation.compose.composable
+import androidx.navigation.createGraph
+import androidx.test.core.app.ApplicationProvider
 import com.heartline.datalayer.DeepLinks
 import com.heartline.phone.nav.PhoneNav
 import com.heartline.phone.nav.PhoneRoutes
@@ -81,6 +86,28 @@ class PhoneDeepLinkTest {
             assertEquals(Routes.DEV_MODE_HELP, resolvePhoneDeepLink(PhoneRoutes.DEV_MODE_HELP, trusted).target)
             assertEquals(Routes.BP_CALIBRATION, resolvePhoneDeepLink(Routes.BP_CALIBRATION, trusted).target)
             assertEquals(Routes.DEV_MODE_HELP, resolvePhoneDeepLink(Routes.DEV_MODE_HELP, trusted).target)
+        }
+    }
+
+    @Test
+    fun everyWatchSetupTargetCanNavigateOnPhone() {
+        val controller = NavHostController(ApplicationProvider.getApplicationContext())
+        controller.navigatorProvider.addNavigator(ComposeNavigator())
+        controller.graph = controller.createGraph(startDestination = Routes.HOME) {
+            composable(Routes.HOME) {}
+            composable(Routes.PROFILE) {}
+            composable(Routes.BP_CALIBRATION) {}
+            composable(Routes.DEV_MODE_HELP) {}
+        }
+        for (target in SetupTarget.entries) {
+            val expected = when (target) {
+                SetupTarget.HOME -> Routes.HOME
+                SetupTarget.PROFILE -> Routes.PROFILE
+                SetupTarget.BP_CALIBRATION -> Routes.BP_CALIBRATION
+                SetupTarget.DEV_MODE_HELP -> Routes.DEV_MODE_HELP
+            }
+            controller.navigate(resolvePhoneDeepLink(target.phoneRoute, trusted = true).target)
+            assertEquals(expected, controller.currentDestination?.route)
         }
     }
 }

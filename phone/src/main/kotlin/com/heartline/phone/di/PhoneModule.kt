@@ -101,10 +101,16 @@ val phoneModule = module {
     single { ErasureQueue(androidContext()) }
     single { com.heartline.phone.data.EmergencyRepository(get<HeartlineDatabase>()) }
     single {
-        com.heartline.phone.emergency.EmergencyIntents.openHelpFactory = { ctx, history ->
+        com.heartline.phone.emergency.EmergencyIntents.openHelpFactory = { ctx, history, practice, delivery ->
             Intent(ctx, com.heartline.phone.ui.emergency.EmergencyActivity::class.java)
                 .putExtra("history", history)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra("practice", practice)
+                .putExtra("delivery", delivery)
+                .apply {
+                    if (ctx !is android.app.Activity) {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    }
+                }
         }
         com.heartline.phone.emergency.EmergencyCenter(
             app = androidContext(),

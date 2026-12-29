@@ -52,6 +52,7 @@ import com.heartline.phone.ui.theme.HeartlineTheme
 
 enum class SettingsPage(val title: Int) {
     MAIN(R.string.tab_settings),
+    ACCESS(R.string.access_review),
     DEVICES(R.string.pref_connection),
     MONITORING(R.string.pref_monitoring),
     NOTIFICATIONS(R.string.pref_notices),
@@ -132,6 +133,7 @@ internal fun SettingsMenu(
             subtitleMaxLines = Int.MAX_VALUE,
         )
         Destination(SettingsPage.NOTIFICATIONS, Icons.Rounded.NotificationsActive, stringResource(R.string.pref_notices_text))
+        Destination(SettingsPage.ACCESS, Icons.Rounded.Security)
         Destination(SettingsPage.PERSONAL, Icons.Rounded.Palette, stringResource(R.string.pref_personal_text))
         Destination(SettingsPage.SHORTCUTS, Icons.Rounded.Dashboard, divider = false)
     }
