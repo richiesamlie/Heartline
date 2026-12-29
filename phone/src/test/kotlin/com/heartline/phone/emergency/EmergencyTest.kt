@@ -176,10 +176,11 @@ class EmergencyTest {
         val enCopy = context.resolveSmsCopy(SMS_LANG_EN)
         val visibleEn = formatEmergencyMessage(enCopy, Contact(smsLanguage = SMS_LANG_EN), fields, signals, 0L, "Alex", 34, point)
         assertTrue("I may need help. Please call me now." in visibleEn)
-        assertTrue("Alex" in visibleEn)
+        assertTrue("This is Alex." in visibleEn)
         assertTrue("Age 34" in visibleEn)
-        assertTrue("88%" in visibleEn)
+        assertTrue("Reading: 88%" in visibleEn)
         assertTrue("maps.google.com" in visibleEn)
+        assertTrue(visibleEn.endsWith("Sent manually via Heartline"))
 
         val pressureEn = formatEmergencyMessage(enCopy, Contact(smsLanguage = SMS_LANG_EN), fields, listOf(Signal(Trigger.PRESSURE, "80/51")), 0L)
         assertTrue("Estimated 80/51" in pressureEn)
@@ -202,7 +203,7 @@ class EmergencyTest {
             age = 34,
             point = point,
         )
-        assertEquals("Heartline\n我可能需要帮助，请立即联系我。", maskedZh)
+        assertEquals("我可能需要帮助，请立即联系我。\n通过 Heartline 手动发送", maskedZh)
 
         val autoEn = formatEmergencyMessage(
             copy = localizedContext("en").resolveSmsCopy(SMS_LANG_AUTO),
@@ -211,7 +212,7 @@ class EmergencyTest {
             signals = signals,
             at = 0L,
         )
-        assertEquals("Heartline\nI may need help. Please call me now.", autoEn)
+        assertEquals("I may need help. Please call me now.\nSent manually via Heartline", autoEn)
 
         val autoZh = formatEmergencyMessage(
             copy = localizedContext("zh-CN").resolveSmsCopy(SMS_LANG_AUTO),
@@ -220,9 +221,80 @@ class EmergencyTest {
             signals = signals,
             at = 0L,
         )
-        assertEquals("Heartline\n我可能需要帮助，请立即联系我。", autoZh)
+        assertEquals("我可能需要帮助，请立即联系我。\n通过 Heartline 手动发送", autoZh)
 
         assertFalse(Protection().ready)
+    }
+
+    @Test
+    fun emergencyBackAndLocationChoices() {
+        assertEquals(
+            com.heartline.phone.ui.emergency.EmergencyPage.CONTACTS,
+            com.heartline.phone.ui.emergency.EmergencyPage.CONTACT.parent,
+        )
+        assertEquals(
+            com.heartline.phone.ui.emergency.EmergencyPage.PRACTICE,
+            com.heartline.phone.ui.emergency.EmergencyPage.EXPLORE.parent,
+        )
+        for (page in com.heartline.phone.ui.emergency.EmergencyPage.entries) {
+            assertEquals(com.heartline.phone.ui.emergency.EmergencyPage.HUB, page.parent.parent)
+        }
+        val p = Protection(contacts = listOf(Contact()), defaults = Fields(link = true))
+        assertTrue(p.locationSelected())
+        assertFalse(p.copy(contacts = listOf(Contact(active = false))).locationSelected())
+        assertFalse(p.copy(contacts = listOf(Contact(fields = Fields()))).locationSelected())
+    }
+
+    @Test
+    fun locationBalancesPrecisionAndAge() {
+        val gps = Point("1,2", 399_000L, 12)
+        val coarse = Point("3,4", 400_000L, 400)
+        assertEquals(gps, listOf(coarse, gps, gps.copy(at = 0L), gps.copy(at = 400_001L)).bestFix(400_000L))
+        assertEquals(coarse, listOf(coarse, gps.copy(at = 100_000L)).bestFix(400_000L))
+        assertTrue(gps.copy(at = 400_001L).improves(coarse))
+        assertFalse(gps.copy(at = 400_001L, accuracy = 51).improves(coarse))
+        assertFalse(gps.improves(coarse))
+        assertNull(listOf(gps.copy(accuracy = 0)).bestFix(400_000L))
+    }
+
+    @Test
+    fun sosHasOneTimeAndPrivateLocationUpdate() {
+        val f = Fields(link = true, type = true, note = "private")
+        val pt = Point("1,2", 0L, 400)
+
+        val enCopy = context.resolveSmsCopy(SMS_LANG_EN)
+        val enBody = formatEmergencyMessage(enCopy, Contact(smsLanguage = SMS_LANG_EN), f, listOf(Signal(Trigger.SOS)), 0L, point = pt, now = 120_000L)
+        assertEquals(1, Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}").findAll(enBody).count())
+        assertFalse("Request for help" in enBody)
+        assertTrue(enBody.endsWith("Sent manually via Heartline"))
+        assertTrue("Low accuracy" in enBody && "2 min ago" in enBody)
+        val enUpdate = formatEmergencyMessage(enCopy, Contact(smsLanguage = SMS_LANG_EN), f, emptyList(), 0L, "Alex", 21, pt, automatic = true, update = true)
+        assertFalse("private" in enUpdate || "Alex" in enUpdate)
+        assertTrue(enUpdate.endsWith("Sent automatically by Heartline"))
+
+        val zhCopy = context.resolveSmsCopy(SMS_LANG_ZH_CN)
+        val zhBody = formatEmergencyMessage(zhCopy, Contact(smsLanguage = SMS_LANG_ZH_CN), f, listOf(Signal(Trigger.SOS)), 0L, point = pt, now = 120_000L)
+        assertEquals(1, Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}").findAll(zhBody).count())
+        assertFalse("请求帮助" in zhBody)
+        assertTrue(zhBody.endsWith("通过 Heartline 手动发送"))
+        assertTrue("精度较低" in zhBody && "2 分钟前" in zhBody)
+        val zhUpdate = formatEmergencyMessage(zhCopy, Contact(smsLanguage = SMS_LANG_ZH_CN), f, emptyList(), 0L, "Alex", 21, pt, automatic = true, update = true)
+        assertFalse("private" in zhUpdate || "Alex" in zhUpdate)
+        assertTrue(zhUpdate.endsWith("由 Heartline 自动发送"))
+
+        assertFalse(f.followUp)
+        val locEpisode = EmergencyEpisode(
+            id = "location-1",
+            at = 1L,
+            signals = listOf(Signal(Trigger.SOS)),
+            phase = EmergencyPhase.SUBMITTING,
+            revision = "rev",
+            due = 0L,
+            boot = 0,
+            origin = EmergencyOrigin.LOCATION_UPDATE,
+        )
+        assertFalse(locEpisode.canPrepare())
+        assertFalse(locEpisode.canDraft())
     }
 
     @Test(expected = kotlinx.coroutines.CancellationException::class)

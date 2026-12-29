@@ -267,4 +267,50 @@
     <string name="emergency_check_notifications">Emergency notifications</string>
     <string name="emergency_check_auto_countdown">Automatic countdown</string>
     <string name="emergency_check_off">%1$s · Off</string>
+
+    <!-- Expanded SMS copy, location refinement & navigation -->
+    <string name="emergency_sms_this_is">This is %1$s.</string>
+    <string name="emergency_sms_alert_time">Alert time: %1$s</string>
+    <string name="emergency_sms_alert_type">Alert: %1$s</string>
+    <string name="emergency_sms_reading">Reading: %1$s</string>
+    <string name="emergency_sms_location_update">More precise location for my previous alert</string>
+    <string name="emergency_sms_loc_exact">Location</string>
+    <string name="emergency_sms_loc_estimated">Estimated location</string>
+    <string name="emergency_sms_loc_approximate">Approximate location</string>
+    <string name="emergency_sms_loc_low">Low accuracy</string>
+    <string name="emergency_sms_loc_rough">Very rough location</string>
+    <string name="emergency_sms_loc_meters">%1$s ±%2$d m</string>
+    <string name="emergency_sms_loc_meters_ago">%1$s ±%2$d m (%3$d min ago)</string>
+    <string name="emergency_sms_footer_auto">Sent automatically by Heartline</string>
+    <string name="emergency_sms_footer_manual">Sent manually via Heartline</string>
+    <string name="emergency_origin_location_update">Location update</string>
+    <string name="emergency_detail_follow_up">Send one more SMS if accuracy improves within 60 seconds (direct SMS only)</string>
+    <string name="emergency_allow_precise_location">Allow precise location</string>
+    <string name="emergency_precise_location_hint">Precise location helps trusted contacts find you. Messages can still go without it.</string>
+    <string name="emergency_state_precise">Precise</string>
+    <string name="emergency_state_approximate">Approximate</string>
+    <string name="emergency_precise_location_denied">For precise location, review Android app permissions.</string>
+    <string name="emergency_discard_title">Discard unsaved changes?</string>
+    <string name="emergency_discard_confirm">Discard</string>
+    <string name="emergency_discard_keep">Keep editing</string>
+
+    <!-- Permissions and access review -->
+    <string name="access_review">Permissions and access</string>
+    <string name="access_review_body">Choose what Heartline can use. Change these choices anytime in Settings.</string>
+    <string name="access_card_title">Phone and watch</string>
+    <string name="access_notifications_allowed">Notifications · Allowed</string>
+    <string name="access_review_notifications">Review notifications</string>
+    <string name="access_sms_rationale">Allow SMS for direct delivery. You still choose and confirm the SIM separately.</string>
+    <string name="access_location_rationale">Precise location can help trusted contacts find you. Messages can still go without it.</string>
+    <string name="access_contacts_load_failed">Could not load your contacts. Open Emergency to retry.</string>
+    <string name="access_overlay_missing">Review permission to display the countdown over other apps.</string>
+    <string name="access_sms_sim_review">Review SMS access and confirm your default SIM.</string>
+    <string name="access_alarms_review">Allow alarms in Delivery settings for the 60-second countdown.</string>
+    <string name="access_bg_location_review">Review background location separately for automatic alerts.</string>
+    <string name="access_delivery_panel">Delivery, SIM and alert panel</string>
+    <string name="access_watch_sensors">Review sensor access on watch</string>
+    <string name="access_dismiss_version">Dismiss for this version</string>
+    <string name="onboarding_contacts_status_body">Choose trusted people to contact by SMS. Decide which details to include.\n\nEmergency requests · %1$s</string>
+    <string name="onboarding_practice_no_sms">Practice without sending SMS</string>
+    <string name="nav_open_failed">Could not open that screen on this phone.</string>
 </resources>

@@ -267,4 +267,50 @@
     <string name="emergency_check_notifications">紧急通知</string>
     <string name="emergency_check_auto_countdown">自动倒计时</string>
     <string name="emergency_check_off">%1$s · 已关闭</string>
+
+    <!-- Expanded SMS copy, location refinement & navigation -->
+    <string name="emergency_sms_this_is">我是%1$s。</string>
+    <string name="emergency_sms_alert_time">提醒时间：%1$s</string>
+    <string name="emergency_sms_alert_type">提醒：%1$s</string>
+    <string name="emergency_sms_reading">测量值：%1$s</string>
+    <string name="emergency_sms_location_update">上一条提醒的更精确位置</string>
+    <string name="emergency_sms_loc_exact">位置</string>
+    <string name="emergency_sms_loc_estimated">估算位置</string>
+    <string name="emergency_sms_loc_approximate">大致位置</string>
+    <string name="emergency_sms_loc_low">精度较低</string>
+    <string name="emergency_sms_loc_rough">非常粗略的位置</string>
+    <string name="emergency_sms_loc_meters">%1$s ±%2$d 米</string>
+    <string name="emergency_sms_loc_meters_ago">%1$s ±%2$d 米（%3$d 分钟前）</string>
+    <string name="emergency_sms_footer_auto">由 Heartline 自动发送</string>
+    <string name="emergency_sms_footer_manual">通过 Heartline 手动发送</string>
+    <string name="emergency_origin_location_update">位置更新</string>
+    <string name="emergency_detail_follow_up">若 60 秒内定位精度提升，补充发送一条短信（仅限直接发送）</string>
+    <string name="emergency_allow_precise_location">允许精确位置</string>
+    <string name="emergency_precise_location_hint">精确位置有助于信任联系人找到你；未授权时仍可发送短信。</string>
+    <string name="emergency_state_precise">精确</string>
+    <string name="emergency_state_approximate">大致</string>
+    <string name="emergency_precise_location_denied">如需精确位置，请在 Android 应用权限中查看。</string>
+    <string name="emergency_discard_title">放弃未保存的更改？</string>
+    <string name="emergency_discard_confirm">放弃</string>
+    <string name="emergency_discard_keep">继续编辑</string>
+
+    <!-- Permissions and access review -->
+    <string name="access_review">权限与访问</string>
+    <string name="access_review_body">选择允许 Heartline 使用的权限，随时可在设置中更改。</string>
+    <string name="access_card_title">手机与手表</string>
+    <string name="access_notifications_allowed">通知 · 已允许</string>
+    <string name="access_review_notifications">检查通知权限</string>
+    <string name="access_sms_rationale">允许短信权限以支持直接发送。你仍需单独选择并确认默认 SIM 卡。</string>
+    <string name="access_location_rationale">精确位置有助于信任联系人找到你；未授权时仍可发送短信。</string>
+    <string name="access_contacts_load_failed">无法加载联系人，请打开紧急求助重试。</string>
+    <string name="access_overlay_missing">请检查在其他应用上层显示倒计时的权限。</string>
+    <string name="access_sms_sim_review">请检查短信权限并确认默认 SIM 卡。</string>
+    <string name="access_alarms_review">请在发送方式设置中允许精准闹钟，以确保 60 秒倒计时正常工作。</string>
+    <string name="access_bg_location_review">如需在自动提醒时附带位置，请单独检查后台位置权限。</string>
+    <string name="access_delivery_panel">发送方式、SIM 卡与提醒面板</string>
+    <string name="access_watch_sensors">在手表上检查传感器权限</string>
+    <string name="access_dismiss_version">此版本不再提示</string>
+    <string name="onboarding_contacts_status_body">选择通过短信联系的信任亲友，并自主决定分享哪些内容。\n\n求助请求 · %1$s</string>
+    <string name="onboarding_practice_no_sms">不发送短信进行演练</string>
+    <string name="nav_open_failed">无法在此手机上打开该页面。</string>
 </resources>

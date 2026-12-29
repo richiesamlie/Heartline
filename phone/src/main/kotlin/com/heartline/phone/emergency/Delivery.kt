@@ -33,13 +33,18 @@ import com.heartline.logging.HLog
 import com.heartline.phone.BuildConfig
 import com.heartline.phone.R
 import com.heartline.phone.di.APP_SCOPE
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.mp.KoinPlatform
 import java.util.Locale
 import kotlin.coroutines.resume
+import kotlin.math.ceil
 
 internal const val EMERGENCY_CHANNEL = "trusted_contacts"
 internal const val EMERGENCY_NOTICE_ID = 7198
@@ -47,13 +52,31 @@ internal const val EMERGENCY_NOTICE_ID = 7198
 /** Decouples non-UI emergency services from EmergencyActivity inside ui/emergency/. */
 object EmergencyIntents {
     @Volatile
-    internal var openHelpFactory: ((Context, Boolean) -> Intent)? = null
+    internal var openHelpFactory: ((Context, Boolean, Boolean, Boolean) -> Intent)? = null
 
-    fun openHelp(context: Context, history: Boolean = false): Intent =
-        openHelpFactory?.invoke(context, history)
+    fun openHelp(
+        context: Context,
+        history: Boolean = false,
+        practice: Boolean = false,
+        delivery: Boolean = false,
+    ): Intent =
+        openHelpFactory?.invoke(context, history, practice, delivery)
             ?: Intent().setClassName(context, "com.heartline.phone.ui.emergency.EmergencyActivity")
                 .putExtra("history", history)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra("practice", practice)
+                .putExtra("delivery", delivery)
+                .apply {
+                    if (context !is Activity) {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    }
+                }
+}
+
+internal fun Context.reviewedAccess() {
+    getSharedPreferences("access", 0)
+        .edit()
+        .putInt("reviewed", BuildConfig.VERSION_CODE)
+        .apply()
 }
 
 internal fun Context.allowed(name: String): Boolean =
@@ -115,7 +138,11 @@ internal fun Context.resolveSmsCopy(smsLanguage: String): EmergencySmsCopy {
         testOnly = res.getString(R.string.emergency_sms_test_only),
         safeNow = res.getString(R.string.emergency_sms_safe_now),
         needHelp = res.getString(R.string.emergency_sms_need_help),
+        thisIsName = { name -> res.getString(R.string.emergency_sms_this_is, name) },
         age = { years -> res.getString(R.string.emergency_sms_age, years) },
+        alertTime = { time -> res.getString(R.string.emergency_sms_alert_time, time) },
+        alertType = { label -> res.getString(R.string.emergency_sms_alert_type, label) },
+        readingValue = { value -> res.getString(R.string.emergency_sms_reading, value) },
         triggerLabel = { kind ->
             res.getString(
                 when (kind) {
@@ -133,6 +160,18 @@ internal fun Context.resolveSmsCopy(smsLanguage: String): EmergencySmsCopy {
         assessmentPressure = res.getString(R.string.emergency_sms_assess_pressure),
         assessmentOxygen = res.getString(R.string.emergency_sms_assess_oxygen),
         assessmentHeartRate = res.getString(R.string.emergency_sms_assess_hr),
+        locationUpdateHeader = res.getString(R.string.emergency_sms_location_update),
+        locationExact = res.getString(R.string.emergency_sms_loc_exact),
+        locationEstimated = res.getString(R.string.emergency_sms_loc_estimated),
+        locationApproximate = res.getString(R.string.emergency_sms_loc_approximate),
+        locationLowAccuracy = res.getString(R.string.emergency_sms_loc_low),
+        locationVeryRough = res.getString(R.string.emergency_sms_loc_rough),
+        locationPrecisionMeters = { label, meters -> res.getString(R.string.emergency_sms_loc_meters, label, meters) },
+        locationPrecisionMetersAgo = { label, meters, minutes ->
+            res.getString(R.string.emergency_sms_loc_meters_ago, label, meters, minutes)
+        },
+        footerAutomatic = res.getString(R.string.emergency_sms_footer_auto),
+        footerManual = res.getString(R.string.emergency_sms_footer_manual),
     )
 }
 
@@ -215,37 +254,57 @@ internal fun Context.notifyHelp(
 }
 
 @SuppressLint("MissingPermission")
-internal suspend fun Context.position(): Point? {
-    if (!allowed(Manifest.permission.ACCESS_COARSE_LOCATION)) return null
-    return runCatching {
-        val manager = getSystemService(LocationManager::class.java)
-        val providers = manager.getProviders(true)
-        val provider = listOf("fused", LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
-            .firstOrNull { it in providers }
-        val fresh = provider?.let {
-            withTimeoutOrNull(4_500) {
-                suspendCancellableCoroutine<Location?> { cont ->
-                    val cancel = CancellationSignal()
-                    cont.invokeOnCancellation { cancel.cancel() }
-                    LocationManagerCompat.getCurrentLocation(
-                        manager,
-                        it,
-                        cancel,
-                        { r -> r.run() },
-                    ) { loc ->
-                        cont.resume(loc)
+internal suspend fun Context.position(): Point? = coroutineScope {
+    if (!allowed(Manifest.permission.ACCESS_COARSE_LOCATION)) return@coroutineScope null
+    val manager = getSystemService(LocationManager::class.java)
+    val enabled = runCatching { manager.getProviders(true) }.getOrDefault(emptyList())
+    val sources = listOf(LocationManager.GPS_PROVIDER, "fused", LocationManager.NETWORK_PROVIDER)
+        .filter { it in enabled }
+    val cached = enabled.mapNotNull { runCatching { manager.getLastKnownLocation(it) }.getOrNull() }
+    val fresh = sources.map { provider ->
+        async {
+            try {
+                withTimeoutOrNull(4_500L) {
+                    suspendCancellableCoroutine<Location?> { cont ->
+                        val cancel = CancellationSignal()
+                        cont.invokeOnCancellation { cancel.cancel() }
+                        LocationManagerCompat.getCurrentLocation(
+                            manager,
+                            provider,
+                            cancel,
+                            { r -> r.run() },
+                        ) { loc ->
+                            if (cont.isActive) cont.resume(loc)
+                        }
                     }
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
             }
         }
-        (providers.mapNotNull { runCatching { manager.getLastKnownLocation(it) }.getOrNull() } + listOfNotNull(fresh))
-            .filter {
-                (SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos) in 0L..300_000_000_000L &&
-                    it.hasAccuracy() && it.accuracy <= 3_000
-            }
-            .maxByOrNull { it.elapsedRealtimeNanos }
-            ?.let { Point("${it.latitude},${it.longitude}", it.time, it.accuracy.toInt()) }
-    }.getOrNull()
+    }.awaitAll().filterNotNull()
+    val elapsed = SystemClock.elapsedRealtimeNanos()
+    val now = System.currentTimeMillis()
+    if (!allowed(Manifest.permission.ACCESS_COARSE_LOCATION)) return@coroutineScope null
+    val minElapsed = (elapsed - 300_000_000_000L).coerceAtLeast(1L)
+    (cached + fresh).mapNotNull { loc ->
+        if (
+            loc.latitude !in -90.0..90.0 ||
+            loc.longitude !in -180.0..180.0 ||
+            !loc.hasAccuracy() ||
+            !(loc.accuracy > 0f && loc.accuracy <= 3_000f) ||
+            loc.elapsedRealtimeNanos !in minElapsed..elapsed
+        ) {
+            return@mapNotNull null
+        }
+        Point(
+            coordinates = "${loc.latitude},${loc.longitude}",
+            at = now - (elapsed - loc.elapsedRealtimeNanos) / 1_000_000L,
+            accuracy = ceil(loc.accuracy).toInt(),
+        )
+    }.bestFix(now)
 }
 
 class HelpReceiver : BroadcastReceiver() {

@@ -279,6 +279,11 @@ fun SettingsScreen(
                     ) { page = it }
                 }
             }
+            SettingsPage.ACCESS -> item {
+                Box(Modifier.gutter()) {
+                    com.heartline.phone.ui.emergency.AccessReview()
+                }
+            }
             SettingsPage.DEVICES -> {
                 item {
                     com.heartline.phone.ui.onboarding.Illustration(com.heartline.phone.ui.onboarding.Scene.DEVICES, 108)

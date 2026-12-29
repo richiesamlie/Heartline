@@ -35,6 +35,9 @@ class EmergencyViewModel(
     private val configState = MutableStateFlow<Protection?>(null)
     val config: StateFlow<Protection?> = configState.asStateFlow()
 
+    private val loadFailedState = MutableStateFlow(false)
+    val loadFailed: StateFlow<Boolean> = loadFailedState.asStateFlow()
+
     fun setReviewing(reviewing: Boolean) = center.setOverlayReviewing(reviewing)
 
     fun refresh(setup: Boolean = false) {
@@ -42,17 +45,30 @@ class EmergencyViewModel(
             runCatching { center.config() }
                 .onSuccess { p ->
                     configState.value = p
+                    loadFailedState.value = false
                     readinessState.value = runCatching { center.readiness(p, setup) }.getOrDefault(EmergencyReadiness.REVIEW_SETTINGS)
                 }
                 .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    configState.value = null
+                    loadFailedState.value = true
                     readinessState.value = EmergencyReadiness.REVIEW_SETTINGS
                 }
         }
     }
 
-    suspend fun loadConfig(): Protection = center.config().also {
-        configState.value = it
-        readinessState.value = runCatching { center.readiness(it) }.getOrDefault(EmergencyReadiness.REVIEW_SETTINGS)
+    suspend fun loadConfig(): Protection = try {
+        center.config().also {
+            configState.value = it
+            loadFailedState.value = false
+            readinessState.value = runCatching { center.readiness(it) }.getOrDefault(EmergencyReadiness.REVIEW_SETTINGS)
+        }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        configState.value = null
+        loadFailedState.value = true
+        throw error
     }
 
     suspend fun computeReadiness(p: Protection, setup: Boolean = false): EmergencyReadiness =
@@ -60,6 +76,7 @@ class EmergencyViewModel(
 
     suspend fun save(next: Protection): Protection = center.save(next).also {
         configState.value = it
+        loadFailedState.value = false
         readinessState.value = runCatching { center.readiness(it) }.getOrDefault(EmergencyReadiness.REVIEW_SETTINGS)
     }
 
@@ -88,6 +105,11 @@ class EmergencyViewModel(
         id: String = java.util.UUID.randomUUID().toString(),
     ): String = center.manual(p, signal, recipients, point, id = id)
 
-    suspend fun previewText(episode: EmergencyEpisode, p: Protection, contact: com.heartline.phone.emergency.Contact, point: Point?): String =
-        center.text(episode, p, contact, point)
+    suspend fun previewText(
+        episode: EmergencyEpisode,
+        p: Protection,
+        contact: com.heartline.phone.emergency.Contact,
+        point: Point?,
+        automatic: Boolean = false,
+    ): String = center.text(episode, p, contact, point, automatic = automatic)
 }

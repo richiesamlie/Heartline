@@ -3,11 +3,7 @@
 
 package com.heartline.phone.ui.onboarding
 
-import android.Manifest
 import android.app.NotificationManager
-import android.content.Intent
-import android.os.Build
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -52,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.heartline.phone.R
 import com.heartline.phone.emergency.EmergencyIntents
 import com.heartline.phone.emergency.EmergencyReadiness
+import com.heartline.phone.emergency.reviewedAccess
 import com.heartline.phone.link.WatchLinkUi
 import com.heartline.phone.ui.WatchLinkViewModel
 import com.heartline.phone.ui.components.CardRow
@@ -155,6 +152,19 @@ fun ConnectWatchScreen(
 }
 
 @Composable
+internal fun TrustedContactsStep(readiness: String, open: () -> Unit, next: () -> Unit) {
+    Story(
+        Scene.CIRCLE,
+        stringResource(R.string.onboarding_contacts_title),
+        stringResource(R.string.onboarding_contacts_status_body, readiness),
+        stringResource(R.string.action_continue),
+        next,
+    ) {
+        TonalPillButton(stringResource(R.string.emergency_page_contacts), open)
+    }
+}
+
+@Composable
 fun OnboardingFlow(step: Int, move: (Int) -> Unit, onFinished: () -> Unit) {
     val ctx = LocalContext.current
     val profileVm: ProfileViewModel = koinViewModel()
@@ -168,11 +178,8 @@ fun OnboardingFlow(step: Int, move: (Int) -> Unit, onFinished: () -> Unit) {
     val readiness by emergencyVm.readiness.collectAsStateWithLifecycle()
     val ready = emergencyConfig?.ready == true && readiness != EmergencyReadiness.OFF && readiness != EmergencyReadiness.NOT_SET_UP
     var notices by remember { mutableStateOf(false) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        notices = it
-    }
     val configure = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        move(5)
+        // Resume the same step. LifecycleResumeEffect refreshes readiness.
     }
     LifecycleResumeEffect(step) {
         if (step >= 2) watch.refresh()
@@ -194,9 +201,14 @@ fun OnboardingFlow(step: Int, move: (Int) -> Unit, onFinished: () -> Unit) {
         }
         return
     }
+    val reduced = com.heartline.phone.ui.theme.LocalReduceMotion.current
     Box(Modifier.fillMaxSize()) {
-        key(step) {
-            when (step) {
+        androidx.compose.animation.Crossfade(
+            targetState = step,
+            animationSpec = androidx.compose.animation.core.tween(if (reduced) 0 else 180),
+            label = "Setup",
+        ) { shown ->
+            when (shown) {
                 1 -> ProfileScreen(
                     setup = true,
                     profile = profile,
@@ -210,40 +222,23 @@ fun OnboardingFlow(step: Int, move: (Int) -> Unit, onFinished: () -> Unit) {
                 } else {
                     MonitoringSetupRoute(onDone = next, onBack = back, revisit = (setupDone ?: 0) > 0)
                 }
-                4 -> Story(
-                    Scene.CIRCLE,
-                    stringResource(R.string.onboarding_contacts_title),
-                    stringResource(R.string.onboarding_contacts_body),
-                    stringResource(R.string.onboarding_contacts_action),
-                    { configure.launch(EmergencyIntents.openHelp(ctx).setFlags(0)) },
-                    next,
+                4 -> TrustedContactsStep(
+                    readiness = stringResource(readiness.labelRes()),
+                    open = { configure.launch(EmergencyIntents.openHelp(ctx)) },
+                    next = next,
                 )
                 5 -> Story(
                     Scene.SHIELD,
-                    stringResource(R.string.onboarding_notifications_title),
-                    stringResource(
-                        if (notices) R.string.onboarding_notifications_allowed else R.string.onboarding_notifications_needed,
-                    ),
-                    stringResource(
-                        if (notices) R.string.action_continue else R.string.onboarding_notifications_continue_off,
-                    ),
+                    stringResource(R.string.access_review),
+                    stringResource(R.string.access_review_body),
+                    stringResource(R.string.action_continue),
                     next,
                 ) {
-                    if (!notices) {
-                        TonalPillButton(
-                            stringResource(R.string.onboarding_notifications_allow),
-                            onClick = {
-                                if (Build.VERSION.SDK_INT >= 33) {
-                                    permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                } else {
-                                    ctx.startActivity(
-                                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                            .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName),
-                                    )
-                                }
-                            },
-                        )
-                    }
+                    com.heartline.phone.ui.emergency.AccessReview()
+                    TonalPillButton(
+                        stringResource(R.string.onboarding_practice_no_sms),
+                        { configure.launch(EmergencyIntents.openHelp(ctx, practice = true)) },
+                    )
                 }
                 else -> {
                     val name = profile?.preferredName?.takeIf { it.isNotBlank() }
@@ -258,6 +253,7 @@ fun OnboardingFlow(step: Int, move: (Int) -> Unit, onFinished: () -> Unit) {
                         stringResource(R.string.onboarding_open_app),
                         {
                             ctx.getSharedPreferences("introduction", 0).edit().putBoolean("seen", true).apply()
+                            ctx.reviewedAccess()
                             onFinished()
                         },
                     ) {
@@ -269,11 +265,8 @@ fun OnboardingFlow(step: Int, move: (Int) -> Unit, onFinished: () -> Unit) {
                             readinessText = stringResource(readiness.labelRes()),
                         ) { destination ->
                             when (destination) {
-                                4 -> ctx.startActivity(EmergencyIntents.openHelp(ctx).setFlags(0))
-                                5 -> ctx.startActivity(
-                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                        .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName),
-                                )
+                                4 -> ctx.startActivity(EmergencyIntents.openHelp(ctx))
+                                5 -> move(5)
                                 else -> review = destination
                             }
                         }
