@@ -431,7 +431,7 @@ internal interface HeartDao {
         pruneSleepEpochsBeforeMs: Long? = null,
     ): Long? {
         if (incoming.isNotEmpty()) {
-            val byMinute = incoming.map { it.minuteStartMs }.chunked(500).flatMap { minutesAt(it) }
+            val byMinute = incoming.map { it.minuteStartMs }.distinct().chunked(500).flatMap { minutesAt(it) }
                 .associate { it.minuteStartMs to with(HeartRepository) { it.toMinute() } }.toMutableMap()
             for (e in incoming) {
                 val m = with(HeartRepository) { e.toMinute() }
@@ -451,7 +451,7 @@ internal interface HeartDao {
         if (stands.isNotEmpty()) insertStandProbes(stands)
         if (activities.isNotEmpty()) insertActivities(activities)
         if (sleepEpochs.isNotEmpty()) {
-            val byEpoch = sleepEpochs.map { it.epochStartMs }.chunked(500).flatMap { sleepEpochsAt(it) }
+            val byEpoch = sleepEpochs.map { it.epochStartMs }.distinct().chunked(500).flatMap { sleepEpochsAt(it) }
                 .associate { it.epochStartMs to with(HeartRepository) { it.toEpoch() } }.toMutableMap()
             for (e in sleepEpochs) {
                 val incomingEpoch = with(HeartRepository) { e.toEpoch() }

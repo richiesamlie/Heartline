@@ -394,7 +394,7 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
         withContext(NonCancellable) {
             runCatching {
                 withTimeout(CHANNEL_CLOSE_TIMEOUT_MS) { channels.close(channel).await() }
-            }
+            }.onFailure { HLog.w(TAG, "Channel close failed", it) }
         }
     }
 

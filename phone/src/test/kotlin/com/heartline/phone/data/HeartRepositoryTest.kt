@@ -678,4 +678,16 @@ class HeartRepositoryTest {
             emergencyRepo.receipts().first().first { it.part == 0 }.status,
         )
     }
+
+    @Test
+    fun largeAndRepeatedBatchesPreserveEveryMinute() = runBlocking {
+        for (size in listOf(0, 1, 499, 500, 501, 999, 1000, 1501)) {
+            val rows = List(size) { HrMinute(it * 60_000L, 70, 66, 74, null, activity = HrContext.REST) }
+            coordinator.saveBatch(HrBatch("p-$size", rows + rows.take(1)))
+            assertEquals(rows.map { it.minuteStartMs }.toSet(), repo.minutes(0, Long.MAX_VALUE).first().map { it.minuteStartMs }.toSet())
+        }
+        val epochs = List(1050) { SleepEpoch(epochStartMs = 1_800_000_000_000L + it * 30_000L, nMot = 10, nHr = 5) }
+        coordinator.saveBatch(HrBatch("sleep-bulk", emptyList(), sleepEpochs = epochs + epochs.take(1)))
+        assertEquals(epochs.map { it.epochStartMs }.toSet(), repo.allSleepEpochs().map { it.epochStartMs }.toSet())
+    }
 }

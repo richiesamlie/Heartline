@@ -200,4 +200,43 @@ class UpdaterTest {
         updater().cleanUp { false }
         assertFalse(part.exists())
     }
+
+    @Test
+    fun rejectInvalidPackagesBeforeReadyAndOnCacheReuse() = runBlocking {
+        val reject = updater(verifier = { throw Updater.InvalidPackage("signature") })
+        assertTrue(runCatching { reject.download("1.3.0", apk, sums) }.exceptionOrNull() is Updater.InvalidPackage)
+        assertNull(repository.current().ready)
+        assertTrue(dir.listFiles().orEmpty().isEmpty())
+        val file = updater().download("1.3.0", apk, sums)
+        val part = File(dir, "${apk.name}.part").apply { writeText("partial") }
+        assertNull(reject.readyFile())
+        assertNull(repository.current().ready)
+        assertFalse(file.exists() || part.exists())
+    }
+
+    @Test
+    fun rejectInvalidNameAndUnreadableArchive() = runBlocking {
+        val real = updater(verifier = null)
+        for (name in listOf("../x.apk", "..\\x.apk", "/x.apk", "..", "", "x.txt", "a\u0000b.apk")) {
+            assertTrue(runCatching { real.download("1", apk.copy(name = name), sums) }.exceptionOrNull() is Updater.InvalidPackage)
+        }
+        assertEquals(0, source.downloads)
+        assertTrue(runCatching { real.download("1", apk, sums) }.exceptionOrNull() is Updater.InvalidPackage)
+        assertNull(repository.current().ready)
+    }
+
+    @Test
+    fun installRejectsNonReadyOrTamperedApk() = runBlocking {
+        val file = updater().download("1.3.0", apk, sums)
+        val other = File(dir, "other.apk").apply { writeBytes(apkBytes) }
+        assertTrue(runCatching { updater().install(other) }.exceptionOrNull() is Updater.InvalidPackage)
+        assertNotNull(repository.current().ready)
+        assertTrue(file.exists())
+
+        file.writeBytes(ByteArray(16))
+        assertTrue(runCatching { updater().install(file) }.exceptionOrNull() is Updater.InvalidPackage)
+        assertNull(repository.current().ready)
+        assertFalse(file.exists())
+        assertTrue(context.packageManager.packageInstaller.allSessions.isEmpty())
+    }
 }

@@ -227,7 +227,7 @@ class UpdateTest {
     @Test
     fun gitHubReleaseClientValidatesAssetNamesUrlsAndRanges() {
         assertEquals("heartline-1.2.3.apk", GitHubReleaseClient.safeAssetName("heartline-1.2.3.apk"))
-        for (bad in listOf("", ".", "..", "../evil.apk", "dir/app.apk")) {
+        for (bad in listOf("", ".", "..", "../evil.apk", "..\\evil.apk", "dir/app.apk", "a\u0000b.apk")) {
             assertTrue(runCatching { GitHubReleaseClient.safeAssetName(bad) }.exceptionOrNull() is IOException)
         }
 

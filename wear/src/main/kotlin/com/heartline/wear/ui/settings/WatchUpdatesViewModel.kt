@@ -11,6 +11,7 @@ import com.heartline.shared.update.Release
 import com.heartline.wear.link.AppForeground
 import com.heartline.wear.update.WatchUpdateStore
 import com.heartline.wear.update.WatchUpdater
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -72,8 +73,10 @@ class WatchUpdatesViewModel(
         viewModelScope.launch {
             updater.completedDownloads.collect { file ->
                 if (AppForeground.resumed) {
-                    runCatching { updater.install(file) }
-                        .onFailure { e -> state.update { it.copy(error = e.message ?: e.javaClass.simpleName) } }
+                    runCatching { updater.install(file) }.onFailure { e ->
+                        if (e is CancellationException) throw e
+                        state.update { it.copy(error = e.message ?: e.javaClass.simpleName) }
+                    }
                 }
             }
         }
@@ -124,8 +127,10 @@ class WatchUpdatesViewModel(
                 if (release != null) install() else check()
                 return@launch
             }
-            runCatching { updater.install(file) }
-                .onFailure { e -> state.update { it.copy(error = e.message ?: e.javaClass.simpleName) } }
+            runCatching { updater.install(file) }.onFailure { e ->
+                if (e is CancellationException) throw e
+                state.update { it.copy(error = e.message ?: e.javaClass.simpleName) }
+            }
         }
     }
 

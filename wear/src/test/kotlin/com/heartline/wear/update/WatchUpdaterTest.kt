@@ -4,6 +4,7 @@
 package com.heartline.wear.update
 
 import android.content.Context
+import android.content.pm.PackageInstaller
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.heartline.shared.update.AppVersion
@@ -242,5 +243,62 @@ class WatchUpdaterTest {
         assertNull(WatchUpdateStore(context, "1.2.0").current().ready)
         assertFalse(File(dir, apk.name).exists())
         assertFalse(File(dir, "${apk.name}.part").exists())
+    }
+
+    @Test
+    fun rejectInvalidPackagesBeforeReadyAndOnCacheReuse() = runBlocking {
+        val sharedStore = WatchUpdateStore(context, "1.2.0")
+        val pass = WatchUpdater(context, source, sharedStore, "1.2.0", enabled = true, packageVerifier = {})
+        val reject = WatchUpdater(context, source, sharedStore, "1.2.0", enabled = true, packageVerifier = { throw WatchUpdater.InvalidPackage("signature") })
+        assertTrue(runCatching { reject.download("1.3.0", apk, sums) }.exceptionOrNull() is WatchUpdater.InvalidPackage)
+        assertNull(sharedStore.current().ready)
+        assertTrue(dir.listFiles().orEmpty().isEmpty())
+        val file = pass.download("1.3.0", apk, sums)
+        val part = File(dir, "${apk.name}.part").apply { writeText("partial") }
+        assertNull(reject.readyFile())
+        assertNull(sharedStore.current().ready)
+        assertFalse(file.exists() || part.exists())
+    }
+
+    @Test
+    fun rejectInvalidNameAndUnreadableArchive() = runBlocking {
+        val sharedStore = WatchUpdateStore(context, "1.2.0")
+        val real = WatchUpdater(context, source, sharedStore, "1.2.0", enabled = true, packageVerifier = null)
+        for (name in listOf("../x.apk", "..\\x.apk", "/x.apk", "..", "", "x.txt", "a\u0000b.apk")) {
+            assertTrue(runCatching { real.download("1", apk.copy(name = name), sums) }.exceptionOrNull() is WatchUpdater.InvalidPackage)
+        }
+        assertEquals(0, source.downloads)
+        assertTrue(runCatching { real.download("1", apk, sums) }.exceptionOrNull() is WatchUpdater.InvalidPackage)
+        assertNull(sharedStore.current().ready)
+    }
+
+    @Test
+    fun installRejectsNonReadyOrTamperedApk() = runBlocking {
+        val sharedStore = WatchUpdateStore(context, "1.2.0")
+        val pass = WatchUpdater(context, source, sharedStore, "1.2.0", enabled = true, packageVerifier = {})
+        val file = pass.download("1.3.0", apk, sums)
+        val other = File(dir, "other.apk").apply { writeBytes(apkBytes) }
+        assertTrue(runCatching { pass.install(other) }.exceptionOrNull() is WatchUpdater.InvalidPackage)
+        assertNotNull(sharedStore.current().ready)
+        assertTrue(file.exists())
+
+        file.writeBytes(ByteArray(16))
+        assertTrue(runCatching { pass.install(file) }.exceptionOrNull() is WatchUpdater.InvalidPackage)
+        assertNull(sharedStore.current().ready)
+        assertFalse(file.exists())
+        assertTrue(context.packageManager.packageInstaller.allSessions.isEmpty())
+    }
+
+    @Test
+    fun failedSessionWriteAbandonsInstallerSession() {
+        val installer = context.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        val id = installer.createSession(params)
+        try {
+            updater().writeAndCommitSession(installer, id, File(dir, "missing.apk"))
+            fail("expected missing APK stream to fail")
+        } catch (_: IOException) {
+        }
+        assertNull(installer.getSessionInfo(id))
     }
 }
