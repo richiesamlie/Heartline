@@ -407,6 +407,8 @@ object HealthConnectMapper {
         return out
     }
 
+    fun clientRecordIdForSleepBout(dayEpoch: Long, startMs: Long): String = "hl:sleep:$dayEpoch:$startMs"
+
     private fun mapBout(
         dayEpoch: Long,
         bout: SleepBout,
@@ -419,6 +421,7 @@ object HealthConnectMapper {
         val mlStages = buildMlStages(bout.startMs, bout.endMs, stageEpochs)
         val hasMlStages = mlStages.isNotEmpty()
         val stages = if (hasMlStages) mlStages else buildSegmentStages(bout)
+        if (stages.none { it.stage != SleepSessionRecord.STAGE_TYPE_AWAKE }) return null
         val version = if (hasMlStages) {
             2_000_000L + stageEpochs.size.toLong()
         } else {
@@ -430,7 +433,7 @@ object HealthConnectMapper {
             endTime = end,
             endZoneOffset = offsetAt(zone, end),
             stages = stages,
-            metadata = autoMeta("hl:sleep:$dayEpoch:${bout.startMs}", version = version),
+            metadata = autoMeta(clientRecordIdForSleepBout(dayEpoch, bout.startMs), version = version),
         )
     }
 

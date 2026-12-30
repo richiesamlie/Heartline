@@ -112,6 +112,7 @@ data class StagedSleepSummary(
             val deepCount = sorted.count { it.stage == SleepStage.DEEP }
             val remCount = sorted.count { it.stage == SleepStage.REM }
             val asleepCount = sorted.size - wakeCount
+            if (asleepCount == 0) return null
 
             val segments = ArrayList<SleepSegment>()
             var i = 0

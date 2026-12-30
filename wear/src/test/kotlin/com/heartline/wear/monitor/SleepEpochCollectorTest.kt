@@ -383,6 +383,61 @@ class SleepEpochCollectorTest {
     }
 
     @Test
+    @Suppress("DEPRECATION")
+    fun batteryLowBroadcastMatchesPowerGuardThresholdWithoutBounce() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val perms = (
+            PermissionPolicy.permissionsFor(Metric.HEART_RATE, Build.VERSION.SDK_INT) +
+                Manifest.permission.ACTIVITY_RECOGNITION
+            ).distinct().toTypedArray()
+        shadowOf(context).grantPermissions(*perms)
+        context.getSharedPreferences("monitor", Context.MODE_PRIVATE).edit().clear().commit()
+        val settingsStore = WatchSettingsStore(context).apply {
+            update(MonitorSettings(heartMonitoring = true, updatedAtMs = 1L))
+            lastPassiveHeartRateMs = System.currentTimeMillis()
+        }
+        val collector = SleepEpochCollector()
+        startKoin {
+            modules(
+                module {
+                    single { collector }
+                    single { settingsStore }
+                },
+            )
+        }
+        try {
+            fun sendBattery(percent: Int) {
+                context.sendStickyBroadcast(
+                    Intent(Intent.ACTION_BATTERY_CHANGED).apply {
+                        putExtra(android.os.BatteryManager.EXTRA_LEVEL, percent)
+                        putExtra(android.os.BatteryManager.EXTRA_SCALE, 100)
+                    },
+                )
+            }
+
+            // At 15%, PowerGuard.isLowBattery is false (< 15), so ACTION_BATTERY_LOW must not disarm and bounce back.
+            sendBattery(15)
+            BackgroundMonitoring.syncSleepCollector(context, settingsStore.settings.value.normalized())
+            assertTrue(collector.isCollectingWindow)
+
+            BackgroundMonitoring.onPowerStateBroadcast(context, Intent.ACTION_BATTERY_LOW)
+            assertTrue(collector.isCollectingWindow)
+            BackgroundMonitoring.syncSleepCollector(context, settingsStore.settings.value.normalized())
+            assertTrue(collector.isCollectingWindow)
+
+            // At 14%, ACTION_BATTERY_LOW disarms cleanly and stays disarmed on subsequent syncs.
+            sendBattery(14)
+            BackgroundMonitoring.onPowerStateBroadcast(context, Intent.ACTION_BATTERY_LOW)
+            assertFalse(collector.isCollectingWindow)
+            BackgroundMonitoring.syncSleepCollector(context, settingsStore.settings.value.normalized())
+            assertFalse(collector.isCollectingWindow)
+        } finally {
+            context.removeStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED))
+            stopKoin()
+        }
+    }
+
+    @Test
     fun recordHrValuesPreservesFractionalPassiveBpmIntoSleepEpoch() {
         val base = 1_800_000_000_000L
         val collector = SleepEpochCollector(clockMs = { base + 45_000L })

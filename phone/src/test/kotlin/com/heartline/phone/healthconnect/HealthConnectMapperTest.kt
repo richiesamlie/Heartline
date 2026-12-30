@@ -268,4 +268,36 @@ class HealthConnectMapperTest {
         assertEquals(1, napHc.stages.size)
         assertEquals(SleepSessionRecord.STAGE_TYPE_SLEEPING, napHc.stages.single().stage)
     }
+
+    @Test
+    fun omitsAllWakeSleepBoutWhileKeepingValidNap() {
+        val start = baseMs
+        val end = baseMs + 4 * 30_000L
+        val main = SleepBout(
+            startMs = start,
+            endMs = end,
+            asleepMs = 4 * 30_000L,
+            awakeMs = 0L,
+            wakeupCount = 0,
+            segments = listOf(SleepSegment(start, end, SleepSegmentKind.ASLEEP)),
+            precision = SleepPrecision.EXACT,
+        )
+        val nap = SleepBout(
+            startMs = end + 3_600_000L,
+            endMs = end + 5_400_000L,
+            asleepMs = 1_800_000L,
+            awakeMs = 0L,
+            wakeupCount = 0,
+            segments = listOf(SleepSegment(end + 3_600_000L, end + 5_400_000L, SleepSegmentKind.ASLEEP)),
+            precision = SleepPrecision.APPROXIMATE,
+        )
+        val allWake = List(4) { i ->
+            SleepStageEpoch(start + i * 30_000L, SleepStage.WAKE, 1f, 0f, 0f, 0f)
+        }
+        assertTrue(HealthConnectMapper.fromSleepDay(SleepDay(20_797L, main, emptyList()), allWake, zone).isEmpty())
+
+        val withNap = HealthConnectMapper.fromSleepDay(SleepDay(20_797L, main, listOf(nap)), allWake, zone)
+        assertEquals(1, withNap.size)
+        assertEquals(nap.startMs, withNap.single().startTime.toEpochMilli())
+    }
 }

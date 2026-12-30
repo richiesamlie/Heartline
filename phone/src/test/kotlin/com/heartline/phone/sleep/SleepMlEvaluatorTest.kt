@@ -823,4 +823,130 @@ class SleepMlEvaluatorTest {
             dbSolo.close()
         }
     }
+
+    @Test
+    fun allWakeDayPersistsStagesWithoutZeroMinuteSummaryOrMaskingPriorNight() = runBlocking {
+        val zone = ZoneOffset.UTC
+        val night1Start = 1_780_441_200_000L
+        val night1End = night1Start + 60 * 30_000L
+        val night1Day = SleepAnalyzer.dayOf(night1End, zone)
+        // Daytime false-positive bout on the following SleepDay (within 48h).
+        val wakeStart = night1End + 24 * 3_600_000L
+        val wakeEnd = wakeStart + 60 * 30_000L
+        val wakeDay = SleepAnalyzer.dayOf(wakeEnd, zone)
+
+        repo.storeBatch(
+            HrBatch(
+                id = "all-wake-test",
+                minutes = emptyList(),
+                activities = listOf(
+                    ActivityChange(night1Start, WatchActivity.ASLEEP),
+                    ActivityChange(night1End, WatchActivity.PASSIVE),
+                    ActivityChange(wakeStart, WatchActivity.ASLEEP),
+                    ActivityChange(wakeEnd, WatchActivity.PASSIVE),
+                ),
+                sleepEpochs = makeEpochs(night1Start, 60, withMot = true, withHr = true) +
+                    makeEpochs(wakeStart, 60, withMot = true, withHr = true),
+            ),
+        )
+
+        val pushed = mutableListOf<StagedSleepSummary>()
+        val stagedDays = mutableListOf<Long>()
+        // Stage night 1 first (real sleep), then stage the all-WAKE day afterwards.
+        val evalFirst = SleepMlEvaluator(
+            heart = repo,
+            stager = { SleepStager { f -> Array(f.size) { floatArrayOf(0.05f, 0.85f, 0.05f, 0.05f) } } },
+            zone = { zone },
+            onNightStaged = { pushed += it },
+            onDayStaged = { stagedDays += it },
+        )
+        assertEquals(1, evalFirst.evaluateRecentIfNeeded(night1End + 15 * 60_000L))
+        assertEquals(1, pushed.size)
+        assertEquals(night1Day, pushed.single().day)
+        assertEquals(listOf(night1Day), stagedDays)
+
+        val evalSecond = SleepMlEvaluator(
+            heart = repo,
+            stager = { SleepStager { f -> Array(f.size) { floatArrayOf(0.95f, 0.02f, 0.02f, 0.01f) } } },
+            zone = { zone },
+            onNightStaged = { pushed += it },
+            onDayStaged = { stagedDays += it },
+        )
+        assertEquals(1, evalSecond.evaluateRecentIfNeeded(wakeEnd + 15 * 60_000L))
+        // Room keeps all-WAKE stages so phone UI displays 0m rather than falling back to v1 asleepMs.
+        assertEquals(60, repo.sleepStagesForDay(wakeDay).size)
+        assertTrue(repo.sleepStagesForDay(wakeDay).all { it.stage == SleepStage.WAKE })
+        // onDayStaged fires so Health Connect can clear any stale v1 bout, while onNightStaged does NOT push 0m.
+        assertEquals(listOf(night1Day, wakeDay), stagedDays)
+        assertEquals(1, pushed.size)
+        // latestStagedSummary skips the newer all-WAKE day and returns night 1.
+        assertEquals(night1Day, evalSecond.latestStagedSummary(wakeEnd + 15 * 60_000L)?.day)
+    }
+
+    @Test
+    fun persistedSkipSignatureSuppressesRepeatedLogsUntilCoverageChanges() = runBlocking {
+        val zone = ZoneOffset.UTC
+        val sleepStart = 1_780_441_200_000L
+        val sleepEnd = sleepStart + 60 * 30_000L
+        val sleepDay = SleepAnalyzer.dayOf(sleepEnd, zone)
+        val persisted = mutableMapOf<Long, String>()
+        val persistedSkips = mutableMapOf<Long, String>()
+        var putSkipCalls = 0
+        var removeSkipCalls = 0
+        val sigStore = object : SleepSignatureStore {
+            override fun get(sleepDay: Long): String? = persisted[sleepDay]
+            override fun put(sleepDay: Long, signature: String, pruneBeforeDay: Long) {
+                persisted[sleepDay] = signature
+            }
+            override fun getSkip(sleepDay: Long): String? = persistedSkips[sleepDay]
+            override fun putSkip(sleepDay: Long, signature: String, pruneBeforeDay: Long) {
+                putSkipCalls++
+                persistedSkips[sleepDay] = signature
+            }
+            override fun removeSkip(sleepDay: Long) {
+                removeSkipCalls++
+                persistedSkips.remove(sleepDay)
+            }
+            override fun clear() {
+                persisted.clear()
+                persistedSkips.clear()
+            }
+        }
+
+        // Low motion coverage (5/60 = 8% < 25%) gets skipped once and persisted.
+        repo.storeBatch(
+            HrBatch(
+                id = "skip-1",
+                minutes = emptyList(),
+                activities = listOf(
+                    ActivityChange(sleepStart, WatchActivity.ASLEEP),
+                    ActivityChange(sleepEnd, WatchActivity.PASSIVE),
+                ),
+                sleepEpochs = makeEpochs(sleepStart, 60, withMot = false, withHr = true) +
+                    makeEpochs(sleepStart, 5, withMot = true, withHr = false),
+            ),
+        )
+        val stager = SleepStager { f -> Array(f.size) { floatArrayOf(0.1f, 0.7f, 0.1f, 0.1f) } }
+        val afterGrace = sleepEnd + 15 * 60_000L
+
+        assertEquals(0, SleepMlEvaluator(repo, { stager }, zone = { zone }, signatureStore = sigStore).evaluateRecentIfNeeded(afterGrace))
+        assertEquals(1, putSkipCalls)
+        assertTrue(persistedSkips.containsKey(sleepDay))
+
+        // Fresh instance after restart sees persisted skip signature and does not emit/write it again.
+        assertEquals(0, SleepMlEvaluator(repo, { stager }, zone = { zone }, signatureStore = sigStore).evaluateRecentIfNeeded(afterGrace + 60_000L))
+        assertEquals(1, putSkipCalls)
+
+        // Additional motion epochs push coverage >= 25% -> stages and clears skip signature.
+        repo.storeBatch(
+            HrBatch(
+                id = "skip-2",
+                minutes = emptyList(),
+                sleepEpochs = makeEpochs(sleepStart + 5 * 30_000L, 20, withMot = true, withHr = false),
+            ),
+        )
+        assertEquals(1, SleepMlEvaluator(repo, { stager }, zone = { zone }, signatureStore = sigStore).evaluateRecentIfNeeded(afterGrace + 120_000L))
+        assertEquals(1, removeSkipCalls)
+        assertTrue(persistedSkips.isEmpty())
+    }
 }

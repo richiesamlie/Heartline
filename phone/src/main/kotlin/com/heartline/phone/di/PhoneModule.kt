@@ -206,10 +206,10 @@ val phoneModule = module {
             context,
             get(),
             idleScope = get(APP_SCOPE),
-            onNightStaged = { summary ->
-                sender.sendSleepSummary(summary)
+            onNightStaged = { summary -> sender.sendSleepSummary(summary) },
+            onDayStaged = { day ->
                 if (get<com.heartline.phone.healthconnect.HealthConnectSyncManager>().shouldSync()) {
-                    com.heartline.phone.healthconnect.HealthConnectSyncWorker.enqueueSleepDay(context, summary.day)
+                    com.heartline.phone.healthconnect.HealthConnectSyncWorker.enqueueSleepDay(context, day)
                 }
             },
         )

@@ -12,6 +12,7 @@ import androidx.health.connect.client.records.BloodPressureRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.HeightRecord
 import androidx.health.connect.client.records.Record
+import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.time.TimeRangeFilter
 import androidx.test.core.app.ApplicationProvider
@@ -27,16 +28,22 @@ import com.heartline.phone.data.WaveStore
 import com.heartline.phone.heart.PosturalAlertEvaluator
 import com.heartline.phone.sync.HeartIngestionCoordinator
 import com.heartline.phone.sync.RecordIngestionCoordinator
+import com.heartline.shared.hr.ActivityChange
 import com.heartline.shared.hr.HrBatch
 import com.heartline.shared.hr.HrMinute
 import com.heartline.shared.hr.MonitorSettings
+import com.heartline.shared.hr.WatchActivity
 import com.heartline.shared.model.RecordKind
 import com.heartline.shared.model.RecordMeta
 import com.heartline.shared.model.RecordSummary
 import com.heartline.shared.profile.UserProfile
+import com.heartline.shared.sleep.SleepAnalyzer
+import com.heartline.shared.sleep.SleepStage
+import com.heartline.shared.sleep.SleepStageEpoch
 import com.heartline.shared.sync.InMemoryTransport
 import com.heartline.shared.sync.PhoneSyncSender
 import java.io.File
+import java.time.ZoneId
 import kotlin.reflect.KClass
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -266,5 +273,71 @@ class HealthConnectSyncManagerTest {
         val required = HealthConnectPermissions.requestedPermissions(includeSkinTemp = true, includeProfileRead = true)
         val missing = required - declared
         assertTrue("Missing Health Connect manifest permissions: $missing", missing.isEmpty())
+    }
+
+    @Test
+    fun allWakeStagedSleepDeletesStaleSessionAndSkipsInsert() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val dir = File(app.cacheDir, "hc-allwake-${System.nanoTime()}").apply { mkdirs() }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val db = HeartlineDatabase.inMemory(app)
+        try {
+            val hcStore = PreferenceDataStoreFactory.create(scope = scope) { File(dir, "hc.preferences_pb") }
+            val settingsStore = PreferenceDataStoreFactory.create(scope = scope) { File(dir, "settings.preferences_pb") }
+            val prefs = HealthConnectPrefs(hcStore).apply { setEnabled(true) }
+            val records = RecordRepository(db.records(), WaveStore(File(dir, "waves")))
+            val heart = HeartRepository(db.heart())
+            val settings = SettingsRepository(settingsStore)
+            val sender = PhoneSyncSender(InMemoryTransport.pair().first, records)
+            val profiles = ProfileRepository(app, sender)
+            val gateway = FakeGateway().apply {
+                granted = setOf(HealthPermission.getWritePermission(SleepSessionRecord::class))
+            }
+            val nowMs = 1_760_000_000_000L
+            val sleepStart = nowMs - 3 * 3_600_000L
+            val sleepEnd = nowMs - 2 * 3_600_000L
+            val zone = ZoneId.of("UTC")
+            val sleepDay = SleepAnalyzer.dayOf(sleepEnd, zone)
+            heart.storeBatch(
+                HrBatch(
+                    id = "all-wake-hc",
+                    minutes = emptyList(),
+                    activities = listOf(
+                        ActivityChange(sleepStart, WatchActivity.ASLEEP),
+                        ActivityChange(sleepEnd, WatchActivity.PASSIVE),
+                    ),
+                ),
+            )
+            val allWakeStages = List(120) { i ->
+                SleepStageEpoch(sleepStart + i * 30_000L, SleepStage.WAKE, 1f, 0f, 0f, 0f)
+            }
+            heart.replaceSleepStagesForDay(sleepDay, allWakeStages)
+
+            val manager = HealthConnectSyncManager(
+                app,
+                gateway,
+                prefs,
+                records,
+                heart,
+                settings,
+                profiles,
+                now = { nowMs },
+                zone = { zone },
+            )
+            val expectedId = HealthConnectMapper.clientRecordIdForSleepBout(sleepDay, sleepStart)
+
+            manager.syncSleepDay(sleepDay)
+            assertTrue(gateway.inserted.isEmpty())
+            assertEquals(listOf(SleepSessionRecord::class to listOf(expectedId)), gateway.deletedIds)
+
+            gateway.deletedIds.clear()
+            manager.syncRecentBackground()
+            assertTrue(gateway.inserted.isEmpty())
+            assertEquals(listOf(SleepSessionRecord::class to listOf(expectedId)), gateway.deletedIds)
+        } finally {
+            db.close()
+            scope.cancel()
+            dir.deleteRecursively()
+        }
     }
 }

@@ -9,13 +9,21 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import com.heartline.datalayer.DeepLinks
 import com.heartline.logging.HLog
+import com.heartline.wear.data.WatchRecordStore
+import com.heartline.wear.di.APP_SCOPE
 import com.heartline.wear.link.AppForeground
 import com.heartline.wear.link.WatchCommandBus
 import com.heartline.wear.monitor.WatchNotifier
 import com.heartline.wear.nav.WatchRoutes
 import com.heartline.wear.sensor.SensorGateway
+import com.heartline.wear.sync.SyncWorker
 import com.heartline.wear.ui.HeartlineWearApp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
+import org.koin.core.Koin
 import org.koin.core.context.GlobalContext
 
 class MainActivity : ComponentActivity() {
@@ -67,7 +75,26 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         AppForeground.resumed = true
         WatchNotifier.cancelOpenRequest(this)
-        GlobalContext.getOrNull()?.getOrNull<SensorGateway>()?.onForegroundChanged(true)
+        val koin = GlobalContext.getOrNull()
+        koin?.getOrNull<SensorGateway>()?.onForegroundChanged(true)
+        flushPendingSyncOnForeground(koin)
+    }
+
+    private fun flushPendingSyncOnForeground(koin: Koin?) {
+        val store = koin?.getOrNull<WatchRecordStore>() ?: return
+        val scope = koin.getOrNull<CoroutineScope>(APP_SCOPE) ?: return
+        val app = applicationContext
+        scope.launch(Dispatchers.IO) {
+            try {
+                if (SyncWorker.hasPendingOutbox(store)) {
+                    SyncWorker.enqueue(app, replace = false)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                HLog.w(TAG, "foreground sync flush failed", e)
+            }
+        }
     }
 
     override fun onPause() {
