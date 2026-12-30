@@ -13,6 +13,7 @@ import androidx.lifecycle.viewModelScope
 import com.heartline.shared.update.AppVersion
 import com.heartline.shared.update.Release
 import com.heartline.shared.update.Releases
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -130,7 +131,10 @@ class UpdatesViewModel(
         if (!askedToAllow()) return
         viewModelScope.launch {
             state.update { it.copy(error = null) }
-            runCatching { downloads.start(release) }.onFailure { e -> state.update { it.copy(error = e.message ?: e.javaClass.simpleName) } }
+            runCatching { downloads.start(release) }.onFailure { e ->
+                if (e is CancellationException) throw e
+                state.update { it.copy(error = e.message ?: e.javaClass.simpleName) }
+            }
         }
     }
 
@@ -145,7 +149,10 @@ class UpdatesViewModel(
                 return@launch
             }
             onClearUpdateNotification()
-            runCatching { updater.install(file) }.onFailure { e -> state.update { it.copy(error = e.message ?: e.javaClass.simpleName) } }
+            runCatching { updater.install(file) }.onFailure { e ->
+                if (e is CancellationException) throw e
+                state.update { it.copy(error = e.message ?: e.javaClass.simpleName) }
+            }
         }
     }
 

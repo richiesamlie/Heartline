@@ -99,7 +99,7 @@ class Updater internal constructor(
             HLog.i(TAG, "$version already downloaded and verified: no download")
             return file
         }
-        val name = GitHubReleaseClient.safeAssetName(apk.name)
+        val name = safeApkName(apk.name) ?: throw InvalidPackage("Invalid APK name")
         val expected = Releases.parseChecksums(source.text(sums.url))[name] ?: throw IOException("No checksum for $name")
         val part = withContext(Dispatchers.IO) {
             val dir = dir()
@@ -117,15 +117,7 @@ class Updater internal constructor(
             }
             val file = File(dir(), name)
             Files.move(part.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            try {
-                verifyPackage(file)
-            } catch (e: InvalidPackage) {
-                file.delete()
-                part.delete()
-                repository.clearReady()
-                HLog.w(TAG, "$name: invalid package, deleted", e)
-                throw e
-            }
+            verifyOrDiscard(file)
             repository.setReady(UpdateRepository.Ready(version, file.name, expected.lowercase()))
             HLog.i(TAG, "downloaded and verified $name: ready to install")
             file
@@ -134,18 +126,43 @@ class Updater internal constructor(
 
     /**
      * The downloaded update, when there is one (of [version], if given) and its file still matches
-     * the checksum it was verified with; otherwise null, and a damaged or missing file is forgotten.
+     * the checksum and package/signing identity it was verified with; otherwise null, and a damaged,
+     * invalid, or missing file is forgotten.
      */
     suspend fun readyFile(version: String? = null): File? = withContext(Dispatchers.IO) {
         val ready = repository.current().ready ?: return@withContext null
         if (version != null && ready.version != version) return@withContext null
-        val name = runCatching { GitHubReleaseClient.safeAssetName(ready.file) }.getOrNull()
+        val name = safeApkName(ready.file)
         val file = name?.let { File(dir(), it) }
-        if (file != null && file.isFile && ReleaseSource.sha256(file).equals(ready.sha256, ignoreCase = true)) return@withContext file
+        if (file != null && file.isFile && ReleaseSource.sha256(file).equals(ready.sha256, ignoreCase = true)) {
+            try {
+                verifyOrDiscard(file)
+                return@withContext file
+            } catch (_: InvalidPackage) {
+                return@withContext null
+            }
+        }
         HLog.w(TAG, "ready update ${ready.version} is missing or damaged: downloading again")
         file?.delete()
         repository.clearReady()
         null
+    }
+
+    private fun safeApkName(name: String): String? =
+        runCatching { GitHubReleaseClient.safeAssetName(name) }
+            .getOrNull()
+            ?.takeIf { it.endsWith(".apk", ignoreCase = true) }
+
+    private suspend fun verifyOrDiscard(file: File) {
+        try {
+            verifyPackage(file)
+        } catch (e: InvalidPackage) {
+            file.delete()
+            File(file.parentFile, "${file.name}.part").delete()
+            repository.clearReady()
+            HLog.w(TAG, "${file.name}: invalid package, deleted", e)
+            throw e
+        }
     }
 
     /** Called on every start: cleans old files once installed, plus orphaned `.part` files when idle. */
@@ -178,15 +195,7 @@ class Updater internal constructor(
 
     /** Hands the verified APK to the system installer, which asks the user to confirm. */
     suspend fun install(apk: File) = withContext(Dispatchers.IO) {
-        try {
-            verifyPackage(apk)
-        } catch (e: InvalidPackage) {
-            apk.delete()
-            deletePartFiles(context)
-            repository.clearReady()
-            HLog.w(TAG, "${apk.name}: invalid package, deleted", e)
-            throw e
-        }
+        if (readyFile() != apk) throw InvalidPackage("Update is no longer verified")
         HLog.i(TAG, "installing ${apk.name}")
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -202,20 +211,19 @@ class Updater internal constructor(
     }
 
     internal fun writeAndCommitSession(installer: PackageInstaller, id: Int, apk: File) {
-        val session = installer.openSession(id)
         try {
-            session.openWrite("heartline.apk", 0, apk.length()).use { out ->
-                apk.inputStream().use { it.copyTo(out) }
-                session.fsync(out)
+            installer.openSession(id).use { session ->
+                session.openWrite("heartline.apk", 0, apk.length()).use { out ->
+                    apk.inputStream().use { it.copyTo(out) }
+                    session.fsync(out)
+                }
+                val intent = Intent(context, InstallResultReceiver::class.java)
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                session.commit(PendingIntent.getBroadcast(context, id, intent, flags).intentSender)
             }
-            val intent = Intent(context, InstallResultReceiver::class.java)
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-            session.commit(PendingIntent.getBroadcast(context, id, intent, flags).intentSender)
-        } catch (t: Throwable) {
-            runCatching { session.abandon() }
-            throw t
-        } finally {
-            session.close()
+        } catch (failure: Throwable) {
+            runCatching { installer.abandonSession(id) }
+            throw failure
         }
     }
 

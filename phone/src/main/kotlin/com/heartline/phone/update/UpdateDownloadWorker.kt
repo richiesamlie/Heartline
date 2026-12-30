@@ -110,7 +110,7 @@ class UpdateDownloadWorker(context: Context, params: WorkerParameters) :
         if (AppForeground.now()) {
             HLog.i(TAG, "$version ready: Heartline is on screen, installing")
             runCatching { updater.install(file) }.onFailure {
-                if (it is Updater.InvalidPackage) throw it
+                if (it is Updater.InvalidPackage || it is CancellationException) throw it
                 HLog.w(TAG, "install of $version failed to start", it)
                 notifier.updateReady(version)
             }

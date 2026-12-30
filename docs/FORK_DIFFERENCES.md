@@ -15,7 +15,7 @@ In software, a **fork** is an independent copy of a project that starts from the
 This fork (`richiesamlie/Heartline`) is built on top of the original **[Heartline](https://github.com/selin2005/heartline)** created by **Selin** and upstream contributors, to whom all credit goes for creating the app and its core science.
 
 - **Where this fork split from the original:** Version `0.0.2.282-beta.1` (commit `e5dc83b`, October 25, 2026)
-- **Current upstream sync point:** Synced through upstream commit `261668e` (December 27, 2026), automatic development release base `0.0.2.575`. Features added upstream up to that point are already included here, so **this document only describes where this fork differs from or improves upon current upstream Heartline**.
+- **Current upstream sync point:** Synced through upstream commit `7de5a28` (December 29, 2026), automatic development release base `0.0.2.575`. Features added upstream up to that point are already included here, so **this document only describes where this fork differs from or improves upon current upstream Heartline**.
 
 You do **not** need to be a programmer or technician to read this guide. Every section starts in plain, everyday language explaining **what changed** and **what you will actually notice** on your watch and phone. Whenever there is deeper math or code detail, it is tucked neatly inside an optional **"Behind the scenes"** dropdown so you can skip it or open it whenever you want.
 
@@ -41,9 +41,9 @@ You do **not** need to be a programmer or technician to read this guide. Every s
 
 ## At a Glance: Original vs. This Fork
 
-| Area | Original Heartline (through `261668e`) | This Fork (`0.0.2.575` dev base) |
+| Area | Original Heartline (through `7de5a28`) | This Fork (`0.0.2.575` dev base) |
 |---|---|---|
-| **Watch App Updates** | Updated via phone / `adb`; no standalone watch self-updater | **Watch can check, download, and install its own updates** directly from GitHub Releases (Stable / Beta / Dev), with ETag/Atom fallback and package/certificate verification before staging |
+| **Watch App Updates** | Updated via phone / `adb`; no standalone watch self-updater | **Watch can check, download, and install its own updates** directly from GitHub Releases (Stable / Beta / Dev), with ETag/Atom fallback, strict HTTPS GitHub-host allowlist, and full APK identity verification on download, cache reuse, and install |
 | **Where Builds Come From** | Points to `selin2005/heartline` (with Telegram link); builds Google Play `.aab` bundles too | Points to **`richiesamlie/Heartline`** (no Telegram link), distributes via **GitHub Releases only** (Play bundles off by default), and publishes automatic **Dev** builds on every `main` update |
 | **Blood Pressure (BP)** | Algorithm **6.6**; channels fused independently; personal phone model blocked for Alg. 6 watches | Algorithm **7**; calmer wrist wave priors, correlated-sensor GLS math, strict contact timeouts, **fixed & upgraded personal phone AI**, multi-second gap cap in `PapageiInput`, stricter safety confirmations, fixed calibration race & post-recording `LOST` timeout |
 | **ECG & Phone AI** | Algorithm 4 watch models + ECGFounder phone second opinion | **All 4 watch models & phone AI retrained** without voltage/length shortcuts, polarity mismatch & `mitdb_232` relabeling fixed, per-short-DB AFib bound enforced, pacemaker guard & multi-second gap cap on phone AI, **90%** pooled phone-AI AFib sensitivity (`86%` watch) with **0–2%** noise AFib (`0%` at `6–24` dB) |
@@ -55,7 +55,7 @@ You do **not** need to be a programmer or technician to read this guide. Every s
 | **Watch ↔ Phone Sync & Reliability** | Remote phone measurements could stall at **99%**; DataStore `1.2.1` concurrent update race; terminal Wear states could precede busy-flag release | **Fixed 99% remote stall**, `Features.REMOTE_CALIBRATION`, fixed Play Services binding, >64 KB `ChannelClient` streams, **WorkManager** phone AI, **DataStore `1.3.0`** (fixes `b/431787506` & `b/203087070`), and atomic busy-flag release before terminal Wear states |
 | **Privacy, Security & Localization** | Hardcoded English/Persian strings in Trusted Contact Alerts & Setup; basic diagnostic redaction | **100% EN + `zh-rCN` localization** (`locales_config.xml`, per-contact `smsLanguage`, locale-independent Wear help wire codes), Android 12+ backup/transfer exclusion, HTTPS-only downloads, JSON-safe & CJK log redaction, and `WatchErasure` preserving `WatchUpdater` |
 | **Android Health Connect** | Not supported | **Optional, off-by-default on-device Health Connect sync** (`Settings → Health Connect`) for HR, HRV, BP estimates, SpO₂, skin temperature, sleep & stages, body composition, and non-zero steps, plus optional weight/height profile import and mirrored erasure |
-| **Code Health & Windows Dev** | Room migration and screenshot tests failed on Windows; `WeightConfirmScreen` clipped on small watches | Enforced module boundaries in CI (`check-boundaries.py`), illustrated architecture docs, compact small-watch weight layout, and fixed Windows test/APK-verification issues |
+| **Code Health & Windows Dev** | No CI architecture boundary check; `WeightConfirmScreen` clipped on small watches; no Windows `.exe`/`.bat` lookup in `check-apks.py` | Enforced module boundaries in CI (`check-boundaries.py`), illustrated architecture docs, compact small-watch weight layout, Windows `.exe`/`.bat` support in `check-apks.py`, and Windows-safe atomic screenshot writes + parallel `oxipng` in `sync.py` |
 
 ---
 
@@ -72,14 +72,14 @@ You do **not** need to be a programmer or technician to read this guide. Every s
 - **Fresh Development builds:** Whenever improvements land on the `main` branch, an automated GitHub workflow builds fresh phone and watch APKs, generates `SHA256SUMS` checksum files, and publishes a development pre-release (currently on the `0.0.2.575` dev base). The README's "dev" badge also sorts by date so it always points to the newest development tag.
 
 ### Safer, Rate-Limit-Resilient Download Verification
-- Both phone and watch share a hardened download client (`GitHubReleaseClient`) that restricts downloads and redirects strictly to **HTTPS GitHub hosts**, caches responses with **ETags** and falls back to GitHub's **Atom feed** when anonymous API rate limits are hit, checks file sizes and `SHA-256` hashes, and validates **both the APK package name and signing certificate** before marking an update ready to install.
-- **Hardened phone installer:** `Updater.download` runs file I/O on `Dispatchers.IO`, and `Updater.install` cleanly abandons failed `PackageInstaller` sessions instead of leaving stale sessions behind.
+- Both phone and watch share a hardened download client (`GitHubReleaseClient`) that restricts downloads and redirects strictly to **HTTPS GitHub hosts**, caches responses with **ETags** and falls back to GitHub's **Atom feed** when anonymous API rate limits are hit, rejects backslash/NUL-byte asset names, checks file sizes and `SHA-256` hashes, and validates **APK filename, package name, and signing certificate** on download, cached reuse, and install.
+- **Hardened phone & watch installers:** `Updater.download` runs file I/O on `Dispatchers.IO`, `cleanUp` preserves active `.part` downloads, and both `Updater.install` and `WatchUpdater.install` enforce `readyFile() == apk` and cleanly abandon failed `PackageInstaller` sessions (including `openSession` failures) instead of leaving stale sessions behind.
 
 <details>
 <summary>Behind the scenes: updater & release workflow details</summary>
 
 - Watch self-updater implemented in `wear/src/main/kotlin/com/heartline/wear/update/WatchUpdater.kt` using Android `PackageInstaller`, backed by shared `GitHubReleaseClient` in `:shared` (ETag caching + Atom feed fallback).
-- Both `Updater.kt` and `WatchUpdater.kt` verify the downloaded APK's package name and signing certificate before calling `setReady(...)`.
+- Both `Updater.kt` and `WatchUpdater.kt` validate `safeApkName`, checksum, package name, and signing certificate via `verifyOrDiscard` on download, `readyFile` cache reuse, and `install`, while `GitHubReleaseClient.safeAssetName` rejects path traversal, backslashes, and NUL bytes without restricting git tags to `.apk`.
 - `.github/workflows/release-main.yml` publishes automatic dev pre-releases with `--min-base 0.0.2.575`, falling back to `keystore/debug.keystore` if release signing secrets are unset.
 - Deprecated Java `URL` constructors in `GitHubReleaseClient` and `UpdateTest` were replaced with `URI` conversions to eliminate Java 21 deprecation warnings.
 - See [Releasing documentation](RELEASING.md) for full channel, signing, and `-Pheartline.allowDebugSigning=true` rules.
@@ -366,7 +366,7 @@ Even if you never open a single line of code, these structural upgrades matter b
   - Organized all Python ML scripts cleanly under `tools/ml/` (`ecg-eval`, `ecg-ml`, `bp-ml`, `sleep-ml`) and mirrored unit test folders to match app features.
 - **Small-watch UI & Windows developer support:**
   - Refined `WeightConfirmScreen` (`34.dp` buttons + `labelSmall` hint) so 192 dp small round watches display cleanly without clipping or squishing.
-  - Fixed Room database migration tests failing on Windows backslash (`\`) paths, fixed screenshot golden comparison sorting on Windows, and updated `check-apks.py` to find `.exe`/`.bat` Android build tools on Windows.
+  - Added Windows `.exe`/`.bat` tool discovery in `check-apks.py` and Windows-safe atomic writes + parallel `oxipng` in `tools/screenshots/sync.py` (upstream merged Windows Room migration and screenshot ordering fixes in `1484ddf` / `3e9a149` / `74ae34c`).
   - Eliminated compiler warnings, fixed resource/file-stream/ONNX/CloseGuard leaks, deduplicated Gradle setup, and isolated Paparazzi screenshot tests so automated checks run faster.
 
 ---
@@ -386,7 +386,7 @@ Despite all the upgrades under the hood, Heartline's core identity, promises, an
 | Term | Plain-English Meaning |
 |---|---|
 | **Fork** | A separate copy of an open-source project maintained independently from the original creator's repository. |
-| **Upstream / Original** | The original `selin2005/heartline` project that this fork started from (`0.0.2.282-beta.1`) and currently syncs through (`5e9a7cb`). |
+| **Upstream / Original** | The original `selin2005/heartline` project that this fork started from (`0.0.2.282-beta.1`) and currently syncs through (`7de5a28`). |
 | **APK** | The installation file format for Android phone and Wear OS watch apps (like `.exe` on Windows). |
 | **ECG (Electrocardiogram)** | An electrical recording of your heartbeat made by holding your finger on the watch button for 30 seconds. |
 | **PPG (Photoplethysmogram)** | The optical pulse wave measured by shining green, red, or infrared LEDs from the bottom of the watch into your wrist. |

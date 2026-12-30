@@ -307,7 +307,7 @@ open class GitHubReleaseClient(
 
         fun safeAssetName(name: String): String {
             val clean = File(name).name
-            if (clean.isEmpty() || clean == "." || clean == ".." || clean != name) {
+            if (clean.isEmpty() || clean == "." || clean == ".." || clean != name || '\\' in name || '\u0000' in name) {
                 throw IOException("Invalid update asset name: $name")
             }
             return clean

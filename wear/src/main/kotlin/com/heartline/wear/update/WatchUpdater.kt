@@ -220,7 +220,7 @@ class WatchUpdater internal constructor(
             HLog.i(TAG, "$version already downloaded and verified: no download")
             return@withLock file
         }
-        val name = GitHubReleaseClient.safeAssetName(apk.name)
+        val name = safeApkName(apk.name) ?: throw InvalidPackage("Invalid APK name")
         val expected = Releases.parseChecksums(source.text(sums.url))[name] ?: throw IOException("No checksum for $name")
         val part = withContext(Dispatchers.IO) {
             val dir = dir()
@@ -238,15 +238,7 @@ class WatchUpdater internal constructor(
             }
             val file = File(dir(), name)
             Files.move(part.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            try {
-                verifyPackage(file)
-            } catch (e: InvalidPackage) {
-                file.delete()
-                part.delete()
-                store.clearReady()
-                HLog.w(TAG, "$name: invalid package, deleted", e)
-                throw e
-            }
+            verifyOrDiscard(file)
             store.setReady(WatchUpdateStore.Ready(version, file.name, expected.lowercase()))
             HLog.i(TAG, "downloaded and verified $name: ready to install")
             file
@@ -316,19 +308,41 @@ class WatchUpdater internal constructor(
         updatesDir.listFiles()?.filter { it.isFile && it.name.endsWith(".part") }?.forEach { it.delete() }
     }
 
-    /** Returns the verified APK file when present and matching its recorded SHA-256, or null otherwise. */
+    /** Returns the verified APK file when present and matching its recorded SHA-256 and package/signing identity, or null otherwise. */
     suspend fun readyFile(version: String? = null): File? = withContext(Dispatchers.IO) {
         val ready = store.current().ready ?: return@withContext null
         if (version != null && ready.version != version) return@withContext null
-        val name = runCatching { GitHubReleaseClient.safeAssetName(ready.file) }.getOrNull()
+        val name = safeApkName(ready.file)
         val file = name?.let { File(dir(), it) }
         if (file != null && file.isFile && WatchReleaseSource.sha256(file).equals(ready.sha256, ignoreCase = true)) {
-            return@withContext file
+            try {
+                verifyOrDiscard(file)
+                return@withContext file
+            } catch (_: InvalidPackage) {
+                return@withContext null
+            }
         }
         HLog.w(TAG, "ready update ${ready.version} is missing or damaged: downloading again")
         file?.delete()
         store.clearReady()
         null
+    }
+
+    private fun safeApkName(name: String): String? =
+        runCatching { GitHubReleaseClient.safeAssetName(name) }
+            .getOrNull()
+            ?.takeIf { it.endsWith(".apk", ignoreCase = true) }
+
+    private fun verifyOrDiscard(file: File) {
+        try {
+            verifyPackage(file)
+        } catch (e: InvalidPackage) {
+            file.delete()
+            File(file.parentFile, "${file.name}.part").delete()
+            store.clearReady()
+            HLog.w(TAG, "${file.name}: invalid package, deleted", e)
+            throw e
+        }
     }
 
     /** Deletes downloaded files once installed and removes orphaned `.part` files when idle. */
@@ -359,35 +373,30 @@ class WatchUpdater internal constructor(
 
     /** Verifies package name and signing certificates, then commits the package installer session. */
     suspend fun install(apk: File) = withContext(Dispatchers.IO) {
-        try {
-            verifyPackage(apk)
-        } catch (e: InvalidPackage) {
-            apk.delete()
-            deletePartFiles()
-            store.clearReady()
-            HLog.w(TAG, "${apk.name}: invalid package, deleted", e)
-            throw e
-        }
+        if (readyFile() != apk) throw InvalidPackage("Update is no longer verified")
         HLog.i(TAG, "installing ${apk.name}")
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
         }
         val id = installer.createSession(params)
-        val session = installer.openSession(id)
+        writeAndCommitSession(installer, id, apk)
+    }
+
+    internal fun writeAndCommitSession(installer: PackageInstaller, id: Int, apk: File) {
         try {
-            session.openWrite("heartline.apk", 0, apk.length()).use { out ->
-                apk.inputStream().use { it.copyTo(out) }
-                session.fsync(out)
+            installer.openSession(id).use { session ->
+                session.openWrite("heartline.apk", 0, apk.length()).use { out ->
+                    apk.inputStream().use { it.copyTo(out) }
+                    session.fsync(out)
+                }
+                val intent = Intent(context, WatchInstallResultReceiver::class.java)
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                session.commit(PendingIntent.getBroadcast(context, id, intent, flags).intentSender)
             }
-            val intent = Intent(context, WatchInstallResultReceiver::class.java)
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-            session.commit(PendingIntent.getBroadcast(context, id, intent, flags).intentSender)
-        } catch (t: Throwable) {
-            runCatching { session.abandon() }
-            throw t
-        } finally {
-            session.close()
+        } catch (failure: Throwable) {
+            runCatching { installer.abandonSession(id) }
+            throw failure
         }
     }
 
