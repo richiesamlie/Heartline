@@ -533,4 +533,15 @@ class SleepTest {
         val closedActs = openActs + ActivityChange(ts(2026, 12, 8, 6, 15), WatchActivity.PASSIVE)
         assertEquals(nowMs, SleepAnalyzer.effectiveEndMs(openBout, closedActs, earlyWake))
     }
+
+    @Test
+    fun allWakeStagesReturnNullSummary() {
+        val day = 20_797L
+        val startMs = ts(2026, 12, 10, 13, 25)
+        val epochMs = 30_000L
+        val epochs = List(60) { i ->
+            SleepStageEpoch(startMs + i * epochMs, SleepStage.WAKE, 1f, 0f, 0f, 0f)
+        }
+        assertNull(StagedSleepSummary.fromStages(day, startMs, startMs + 60 * epochMs, epochs))
+    }
 }

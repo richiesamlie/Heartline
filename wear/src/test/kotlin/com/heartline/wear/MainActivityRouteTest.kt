@@ -3,16 +3,35 @@
 
 package com.heartline.wear
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.testing.WorkManagerTestInitHelper
 import com.heartline.datalayer.DeepLinks
+import com.heartline.shared.diag.LogOffload
+import com.heartline.shared.sync.InMemoryTransport
+import com.heartline.shared.sync.WatchSyncEngine
+import com.heartline.wear.data.WatchDatabase
+import com.heartline.wear.data.WatchRecordStore
+import com.heartline.wear.di.APP_SCOPE
 import com.heartline.wear.link.WatchCommandBus
 import com.heartline.wear.nav.WatchRoutes
 import com.heartline.wear.sensor.GatewayState
 import com.heartline.wear.sensor.SensorGateway
 import com.heartline.wear.sensor.SensorProblem
+import com.heartline.wear.sync.SyncWorker
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,6 +45,7 @@ import org.koin.core.context.stopKoin
 import org.koin.dsl.module
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 
 /**
  * The phone's "start a measurement" link reaching an activity the system had stopped and now
@@ -152,5 +172,74 @@ class MainActivityRouteTest {
         assertEquals(listOf(true), transitions)
         controller.pause()
         assertEquals(listOf(true, false), transitions)
+    }
+
+    @Test fun resumeFlushesPendingOutboxAndCancelsDeferredSync() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        WorkManagerTestInitHelper.initializeTestWorkManager(context)
+        val db = WatchDatabase.inMemory(context)
+        val root = File(context.cacheDir, "main-activity-sync-test").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val store = WatchRecordStore(db.records(), root, db.messages())
+        val (watchSide, _) = InMemoryTransport.pair()
+        val engine = WatchSyncEngine(watchSide, store)
+        val offload = LogOffload(pending = { emptyList() }, send = { _, _ -> true })
+        val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val wm = WorkManager.getInstance(context)
+        SyncWorker.ackWaitMs = 100L
+        try {
+            stopKoin()
+            startKoin {
+                modules(
+                    module {
+                        single { bus }
+                        single { store }
+                        single { engine }
+                        single { offload }
+                        single(APP_SCOPE) { appScope }
+                    },
+                )
+            }
+
+            // Empty outbox does not enqueue SyncWorker on resume.
+            Robolectric.buildActivity(MainActivity::class.java, Intent(Intent.ACTION_MAIN)).create().resume()
+            Thread.sleep(150)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(wm.getWorkInfosForUniqueWork(SyncWorker.NAME).get().isEmpty())
+
+            // Pending outbox cancels deferred sync and enqueues immediate SyncWorker on resume.
+            runBlocking { store.enqueueMessage("m-1", "/hl/v1/hr/batch", byteArrayOf(1, 2, 3)) }
+            SyncWorker.enqueueDeferred(context, delayMs = 600_000L)
+            assertEquals(WorkInfo.State.ENQUEUED, wm.getWorkInfosForUniqueWork(SyncWorker.DEFERRED_NAME).get().single().state)
+
+            Robolectric.buildActivity(MainActivity::class.java, Intent(Intent.ACTION_MAIN)).create().resume()
+            val deadline = System.currentTimeMillis() + 2_000L
+            while (wm.getWorkInfosForUniqueWork(SyncWorker.NAME).get().isEmpty() && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20)
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+            val deferred = wm.getWorkInfosForUniqueWork(SyncWorker.DEFERRED_NAME).get()
+            assertTrue(deferred.isEmpty() || deferred.single().state == WorkInfo.State.CANCELLED)
+            val immediate = wm.getWorkInfosForUniqueWork(SyncWorker.NAME).get()
+            assertEquals(1, immediate.size)
+            assertTrue(
+                "Unexpected SyncWorker state: ${immediate.single().state}",
+                immediate.single().state in setOf(WorkInfo.State.ENQUEUED, WorkInfo.State.RUNNING, WorkInfo.State.SUCCEEDED),
+            )
+            // Drain any in-flight SyncWorker before closing test WorkDatabase.
+            val finishDeadline = System.currentTimeMillis() + 5_000L
+            while (wm.getWorkInfosForUniqueWork(SyncWorker.NAME).get().any { !it.state.isFinished } && System.currentTimeMillis() < finishDeadline) {
+                Thread.sleep(20)
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+        } finally {
+            SyncWorker.ackWaitMs = 2_000L
+            appScope.cancel()
+            db.close()
+            root.deleteRecursively()
+            WorkManagerTestInitHelper.closeWorkDatabase()
+        }
     }
 }

@@ -34,6 +34,12 @@ internal interface SleepSignatureStore {
 
     fun put(sleepDay: Long, signature: String, pruneBeforeDay: Long)
 
+    fun getSkip(sleepDay: Long): String? = null
+
+    fun putSkip(sleepDay: Long, signature: String, pruneBeforeDay: Long) = Unit
+
+    fun removeSkip(sleepDay: Long) = Unit
+
     fun clear()
 }
 
@@ -44,12 +50,35 @@ internal class PrefsSleepSignatureStore(private val prefs: SharedPreferences) : 
     @Synchronized
     override fun put(sleepDay: Long, signature: String, pruneBeforeDay: Long) {
         val editor = prefs.edit().putString("$KEY_PREFIX$sleepDay", signature)
+        pruneOlder(editor, pruneBeforeDay)
+        editor.apply()
+    }
+
+    @Synchronized
+    override fun getSkip(sleepDay: Long): String? = prefs.getString("$SKIP_KEY_PREFIX$sleepDay", null)
+
+    @Synchronized
+    override fun putSkip(sleepDay: Long, signature: String, pruneBeforeDay: Long) {
+        val editor = prefs.edit().putString("$SKIP_KEY_PREFIX$sleepDay", signature)
+        pruneOlder(editor, pruneBeforeDay)
+        editor.apply()
+    }
+
+    @Synchronized
+    override fun removeSkip(sleepDay: Long) {
+        prefs.edit().remove("$SKIP_KEY_PREFIX$sleepDay").apply()
+    }
+
+    private fun pruneOlder(editor: SharedPreferences.Editor, pruneBeforeDay: Long) {
         for (k in prefs.all.keys) {
-            if (!k.startsWith(KEY_PREFIX)) continue
-            val day = k.removePrefix(KEY_PREFIX).toLongOrNull() ?: continue
+            val raw = when {
+                k.startsWith(KEY_PREFIX) -> k.removePrefix(KEY_PREFIX)
+                k.startsWith(SKIP_KEY_PREFIX) -> k.removePrefix(SKIP_KEY_PREFIX)
+                else -> continue
+            }
+            val day = raw.toLongOrNull() ?: continue
             if (day < pruneBeforeDay) editor.remove(k)
         }
-        editor.apply()
     }
 
     @Synchronized
@@ -59,6 +88,7 @@ internal class PrefsSleepSignatureStore(private val prefs: SharedPreferences) : 
 
     private companion object {
         const val KEY_PREFIX = "d_"
+        const val SKIP_KEY_PREFIX = "s_"
     }
 }
 
@@ -77,6 +107,7 @@ class SleepMlEvaluator internal constructor(
     private val now: () -> Long = System::currentTimeMillis,
     private val signatureStore: SleepSignatureStore? = null,
     private val onNightStaged: suspend (StagedSleepSummary) -> Unit = {},
+    private val onDayStaged: suspend (Long) -> Unit = {},
 ) : AutoCloseable {
     private val evalMutex = Mutex()
     private val lastSignature = ConcurrentHashMap<Long, String>()
@@ -118,6 +149,7 @@ class SleepMlEvaluator internal constructor(
         incomingEpochSpan: LongRange? = null,
     ): Int {
         var latestStagedSummary: StagedSleepSummary? = null
+        val stagedDays = mutableListOf<Long>()
         val stagedNights = evalMutex.withLock {
             val currentZone = zone()
             val fromMs = referenceMs - (LOOKBACK_DAYS + 2) * DAY_MS
@@ -209,7 +241,10 @@ class SleepMlEvaluator internal constructor(
                 val hrCov = hrCount.toDouble() / nEpochs
                 val sig = "v$MODEL_SIGNATURE_VERSION:$startEpoch:$nEpochs:$motCount:$hrCount"
                 if (nEpochs < MIN_STAGING_EPOCHS || motCov < MIN_MOT_COVERAGE || hrCov < MIN_HR_COVERAGE) {
-                    if (lastSkipSignature.put(day.day, sig) != sig) {
+                    val alreadySkipped = lastSkipSignature[day.day] == sig || signatureStore?.getSkip(day.day) == sig
+                    lastSkipSignature[day.day] = sig
+                    if (!alreadySkipped) {
+                        signatureStore?.putSkip(day.day, sig, pruneBeforeDay = day.day - HeartRepository.SLEEP_STAGES_KEPT_DAYS)
                         HLog.i(
                             TAG,
                             "skipped sleep staging day=${day.day} epochs=$nEpochs " +
@@ -260,9 +295,11 @@ class SleepMlEvaluator internal constructor(
                 }
                 heart.replaceSleepStagesForDay(day.day, stagedEpochs)
                 signatureStore?.put(day.day, sig, pruneBeforeDay = day.day - HeartRepository.SLEEP_STAGES_KEPT_DAYS)
+                signatureStore?.removeSkip(day.day)
                 lastSignature[day.day] = sig
                 lastSkipSignature.remove(day.day)
                 staged++
+                stagedDays += day.day
                 StagedSleepSummary.fromStages(day.day, main.startMs, effectiveEndMs, stagedEpochs)?.let {
                     latestStagedSummary = it
                 }
@@ -313,6 +350,12 @@ class SleepMlEvaluator internal constructor(
                 HLog.w(TAG, "sleep summary push failed", it)
             }
         }
+        for (dayEpoch in stagedDays) {
+            runCatching { onDayStaged(dayEpoch) }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                HLog.w(TAG, "sleep day hook failed for day=$dayEpoch", it)
+            }
+        }
         return stagedNights
     }
 
@@ -328,14 +371,19 @@ class SleepMlEvaluator internal constructor(
         val minutes = heart.minutesBetween(fromMs, Long.MAX_VALUE)
         val bouts = SleepAnalyzer.extractBouts(activities, minutes, referenceMs)
         val days = SleepAnalyzer.groupByDay(bouts, currentZone)
-        val latest = days.lastOrNull { it.main != null && it.main!!.endMs >= referenceMs - WATCH_SUMMARY_MAX_AGE_MS }
-            ?: return null
-        val main = latest.main ?: return null
-        val stages = heart.sleepStagesForDay(latest.day)
-        if (stages.isEmpty()) return null
-        val stagedEndMs = stages.maxOf { it.epochStartMs } + EPOCH_MS
-        val effectiveEndMs = SleepAnalyzer.effectiveEndMs(main, activities, stagedEndMs)
-        return StagedSleepSummary.fromStages(latest.day, main.startMs, effectiveEndMs, stages)
+        val cutoff = referenceMs - WATCH_SUMMARY_MAX_AGE_MS
+        for (day in days.asReversed()) {
+            val main = day.main ?: continue
+            if (main.endMs < cutoff) continue
+            val stages = heart.sleepStagesForDay(day.day)
+            if (stages.isEmpty()) continue
+            val stagedEndMs = stages.maxOf { it.epochStartMs } + EPOCH_MS
+            val effectiveEndMs = SleepAnalyzer.effectiveEndMs(main, activities, stagedEndMs)
+            StagedSleepSummary.fromStages(day.day, main.startMs, effectiveEndMs, stages)?.let {
+                return it
+            }
+        }
+        return null
     }
 
     private suspend fun detectEarlyWakeEndMs(startEpoch: Long, evalLimitMs: Long, openSleepStartMs: Long): Long? {
@@ -460,6 +508,7 @@ class SleepMlEvaluator internal constructor(
             heart: HeartRepository,
             idleScope: CoroutineScope? = null,
             onNightStaged: suspend (StagedSleepSummary) -> Unit = {},
+            onDayStaged: suspend (Long) -> Unit = {},
         ): SleepMlEvaluator {
             val stagerHolder = RetryableHolder(
                 idleTimeoutMs = MlModelRegistry.DEFAULT_IDLE_TIMEOUT_MS,
@@ -499,6 +548,7 @@ class SleepMlEvaluator internal constructor(
                 },
                 signatureStore = sigStore,
                 onNightStaged = onNightStaged,
+                onDayStaged = onDayStaged,
             )
         }
 

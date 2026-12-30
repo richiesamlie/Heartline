@@ -6,6 +6,7 @@ package com.heartline.phone.healthconnect
 import android.content.Context
 import android.content.Intent
 import androidx.health.connect.client.records.Record
+import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.time.TimeRangeFilter
 import com.heartline.logging.HLog
 import com.heartline.phone.data.HealthRecord
@@ -15,6 +16,8 @@ import com.heartline.phone.data.RecordRepository
 import com.heartline.phone.data.SettingsRepository
 import com.heartline.shared.profile.UserProfile
 import com.heartline.shared.sleep.SleepAnalyzer
+import com.heartline.shared.sleep.SleepStage
+import com.heartline.shared.sleep.SleepStageEpoch
 import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
@@ -179,8 +182,14 @@ class HealthConnectSyncManager(
 
             val bg = heart.backgroundAll(nowMs, z)
             val stagesByDay = heart.allSleepStages().groupBy({ it.first }, { it.second })
+            val staleSleepIds = mutableListOf<String>()
             bg.sleep.forEach { day ->
-                all.addAll(HealthConnectMapper.fromSleepDay(day, stagesByDay[day.day].orEmpty(), z))
+                val stages = stagesByDay[day.day].orEmpty()
+                val main = day.main
+                if (main != null && isAllWakeStaged(stages)) {
+                    staleSleepIds += HealthConnectMapper.clientRecordIdForSleepBout(day.day, main.startMs)
+                }
+                all.addAll(HealthConnectMapper.fromSleepDay(day, stages, z))
             }
 
             val permitted = HealthConnectMapper.deduplicate(
@@ -189,6 +198,7 @@ class HealthConnectSyncManager(
             if (permitted.isNotEmpty()) {
                 gateway.insertRecords(permitted)
             }
+            deleteStaleAllWakeSleep(current.grantedPermissions, staleSleepIds)
             if (importProfile && current.importProfile) {
                 importProfileLocked(current.grantedPermissions, nowMs)
             }
@@ -251,6 +261,7 @@ class HealthConnectSyncManager(
             if (mapped.isNotEmpty()) {
                 gateway.insertRecords(mapped)
                 prefs.recordSyncSuccess(now(), mapped.size)
+                HLog.i(TAG, "record sync wrote ${mapped.size} record(s) for ${record.kind.name}")
                 refreshStatusLocked()
             }
         } catch (e: CancellationException) {
@@ -286,8 +297,13 @@ class HealthConnectSyncManager(
                 HealthConnectMapper.fromTempDay(dayBucket, list, baselineC, z)?.let { batch += it }
             }
 
+            val staleSleepIds = mutableListOf<String>()
             heart.recentSleepDays(RECENT_SLEEP_DAYS, nowMs, z).forEach { day ->
                 val stages = heart.sleepStagesForDay(day.day)
+                val main = day.main
+                if (main != null && isAllWakeStaged(stages)) {
+                    staleSleepIds += HealthConnectMapper.clientRecordIdForSleepBout(day.day, main.startMs)
+                }
                 batch.addAll(HealthConnectMapper.fromSleepDay(day, stages, z))
             }
 
@@ -297,8 +313,10 @@ class HealthConnectSyncManager(
             if (permitted.isNotEmpty()) {
                 gateway.insertRecords(permitted)
                 prefs.recordSyncSuccess(nowMs, permitted.size)
+                HLog.i(TAG, "background sync wrote ${permitted.size} record(s)")
                 refreshStatusLocked()
             }
+            deleteStaleAllWakeSleep(granted, staleSleepIds)
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
@@ -325,10 +343,19 @@ class HealthConnectSyncManager(
             val day = SleepAnalyzer.groupByDay(SleepAnalyzer.extractBouts(activities, minutes, nowMs), z)
                 .firstOrNull { it.day == dayEpoch } ?: return@withLock
             val stages = heart.sleepStagesForDay(dayEpoch)
+            val main = day.main
+            if (main != null && isAllWakeStaged(stages)) {
+                gateway.deleteRecordsByClientIds(
+                    SleepSessionRecord::class,
+                    listOf(HealthConnectMapper.clientRecordIdForSleepBout(day.day, main.startMs)),
+                )
+                HLog.i(TAG, "sleep sync cleared all-wake session for day=$dayEpoch")
+            }
             val mapped = HealthConnectMapper.fromSleepDay(day, stages, z)
             if (mapped.isNotEmpty()) {
                 gateway.insertRecords(mapped)
                 prefs.recordSyncSuccess(nowMs, mapped.size)
+                HLog.i(TAG, "sleep sync wrote ${mapped.size} record(s) for day=$dayEpoch")
                 refreshStatusLocked()
             }
         } catch (e: CancellationException) {
@@ -338,6 +365,17 @@ class HealthConnectSyncManager(
             prefs.recordSyncError(t::class.simpleName ?: "error")
             refreshStatusLocked()
         }
+    }
+
+    private fun isAllWakeStaged(stages: List<SleepStageEpoch>): Boolean =
+        stages.isNotEmpty() && stages.all { it.stage == SleepStage.WAKE }
+
+    private suspend fun deleteStaleAllWakeSleep(granted: Set<String>, staleIds: List<String>) {
+        if (staleIds.isEmpty()) return
+        val sleepPerm = HealthConnectPermissions.writePermissions(includeSkinTemp = false)
+            .firstOrNull { it.endsWith("WRITE_SLEEP") } ?: return
+        if (sleepPerm !in granted) return
+        gateway.deleteRecordsByClientIds(SleepSessionRecord::class, staleIds.distinct())
     }
 
     suspend fun deleteRecord(record: HealthRecord): Unit = lock.withLock {

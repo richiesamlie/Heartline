@@ -276,16 +276,11 @@ object BackgroundMonitoring {
             Intent.ACTION_POWER_DISCONNECTED -> false
             else -> null
         }
-        val throttledOverride = when (action) {
-            Intent.ACTION_BATTERY_LOW -> true
-            else -> null
-        }
         runCatching {
             syncSleepCollector(
                 context = context,
                 settings = settings,
                 chargingOverride = chargingOverride,
-                throttledOverride = throttledOverride,
             )
         }.onFailure { HLog.w(TAG, "power state sleep collector update failed", it) }
         if (action == Intent.ACTION_POWER_CONNECTED && (HLog.segmentFiles().isNotEmpty() || RawCapture.files().isNotEmpty())) {

@@ -11,6 +11,7 @@ import com.heartline.shared.profile.Gender
 import com.heartline.shared.profile.UserProfile
 import com.heartline.shared.sensor.TrackerKind
 import com.heartline.wear.sensor.sdk.SdkBiaSource
+import com.heartline.wear.sensor.sdk.SdkBpAuxSensors
 import com.heartline.wear.sensor.sdk.SdkSensorGateway
 import com.heartline.wear.sensor.sdk.SdkServiceHandle
 import com.heartline.wear.sensor.sdk.SdkSkinTempSource
@@ -336,6 +337,23 @@ class SdkQuickSourcesTest {
             )
             dropper.join()
             assertEquals(null, droppedResult)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun bpSkinTempReturnsNullWhenTrackerUnsupported() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            // Lazy connect path: gateway starts Disconnected and reports only SPO2_ON_DEMAND (no SKIN_TEMPERATURE_ON_DEMAND).
+            val (gw, _) = gateway(scope, setOf(TrackerKind.SPO2_ON_DEMAND))
+            val aux = SdkBpAuxSensors(gw)
+            assertEquals(null, aux.skinTemp())
+
+            // Already-connected path: returns null immediately without launching SdkSkinTempSource.
+            assertTrue(gw.awaitConnected(1_000L) is GatewayState.Connected)
+            assertEquals(null, aux.skinTemp())
         } finally {
             scope.cancel()
         }
