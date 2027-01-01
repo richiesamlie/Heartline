@@ -324,16 +324,210 @@ class HealthConnectSyncManagerTest {
                 now = { nowMs },
                 zone = { zone },
             )
-            val expectedId = HealthConnectMapper.clientRecordIdForSleepBout(sleepDay, sleepStart)
+            val expectedId = HealthConnectMapper.clientRecordIdForSleepBout(sleepStart)
 
             manager.syncSleepDay(sleepDay)
             assertTrue(gateway.inserted.isEmpty())
-            assertEquals(listOf(SleepSessionRecord::class to listOf(expectedId)), gateway.deletedIds)
+            assertTrue(
+                "expected deletion of $expectedId, got ${gateway.deletedIds}",
+                gateway.deletedIds.any { it.first == SleepSessionRecord::class && expectedId in it.second },
+            )
+            assertTrue(prefs.isLegacySleepMigrated())
 
             gateway.deletedIds.clear()
             manager.syncRecentBackground()
             assertTrue(gateway.inserted.isEmpty())
             assertEquals(listOf(SleepSessionRecord::class to listOf(expectedId)), gateway.deletedIds)
+        } finally {
+            db.close()
+            scope.cancel()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun syncSkipsUnchangedRecordsAndAdvancesMonotonicVersionOnMutationsEvenWithFixedClock() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val dir = File(app.cacheDir, "hc-versions-${System.nanoTime()}").apply { mkdirs() }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val db = HeartlineDatabase.inMemory(app)
+        try {
+            val hcStore = PreferenceDataStoreFactory.create(scope = scope) { File(dir, "hc.preferences_pb") }
+            val settingsStore = PreferenceDataStoreFactory.create(scope = scope) { File(dir, "settings.preferences_pb") }
+            val prefs = HealthConnectPrefs(hcStore).apply { setEnabled(true) }
+            val records = RecordRepository(db.records(), WaveStore(File(dir, "waves")))
+            val heart = HeartRepository(db.heart())
+            val settings = SettingsRepository(settingsStore)
+            val sender = PhoneSyncSender(InMemoryTransport.pair().first, records)
+            val profiles = ProfileRepository(app, sender)
+            val gateway = FakeGateway().apply {
+                granted = HealthConnectPermissions.writePermissions(includeSkinTemp = true)
+            }
+            val nowMs = 1_760_000_000_000L
+            val zone = ZoneId.of("UTC")
+            val hourStart = ((nowMs - 3 * 3_600_000L) / 3_600_000L) * 3_600_000L
+            val sleepStart = nowMs - 6 * 3_600_000L
+            val sleepEnd = nowMs - 4 * 3_600_000L
+            val sleepDay = SleepAnalyzer.dayOf(sleepEnd, zone)
+            val tempTs = nowMs - 2 * 3_600_000L
+
+            heart.storeBatch(
+                HrBatch(
+                    id = "b1",
+                    minutes = listOf(HrMinute(hourStart, avgBpm = 62, minBpm = 60, maxBpm = 65, rmssdMs = 45.0, steps = 120)),
+                    activities = listOf(
+                        ActivityChange(sleepStart, WatchActivity.ASLEEP),
+                        ActivityChange(sleepEnd, WatchActivity.PASSIVE),
+                    ),
+                    skinTemp = listOf(com.heartline.shared.vitals.TempSample(tempTs, 33.4f, 22.0f, com.heartline.shared.hr.HrContext.REST)),
+                ),
+            )
+            heart.replaceSleepStagesForDay(
+                sleepDay,
+                List(4) { i -> SleepStageEpoch(sleepStart + i * 30_000L, SleepStage.LIGHT, 0f, 1f, 0f, 0f) },
+            )
+            settings.saveVitalsLimits(
+                com.heartline.shared.vitals.VitalsLimits(
+                    spo2Low = 90,
+                    spo2DayNormal = 97,
+                    spo2NightNormal = 96,
+                    spo2NightDrop = 4,
+                    tempBaseline = 33.0f,
+                    tempRise = 0.8f,
+                ),
+            )
+
+            val manager = HealthConnectSyncManager(app, gateway, prefs, records, heart, settings, profiles, now = { nowMs }, zone = { zone })
+
+            manager.syncRecentBackground()
+            val firstCount = gateway.inserted.size
+            assertTrue(firstCount >= 4)
+            val firstSleep = gateway.inserted.filterIsInstance<SleepSessionRecord>().single()
+            val firstSteps = gateway.inserted.filterIsInstance<androidx.health.connect.client.records.StepsRecord>().single()
+            val firstHrv = gateway.inserted.filterIsInstance<androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord>().single()
+            val firstTemp = gateway.inserted.filterIsInstance<androidx.health.connect.client.records.SkinTemperatureRecord>().single()
+            assertTrue(firstSleep.metadata.clientRecordVersion >= nowMs)
+            assertTrue(firstSteps.metadata.clientRecordVersion >= nowMs)
+
+            // Unchanged sync must perform zero Health Connect inserts.
+            gateway.inserted.clear()
+            manager.syncRecentBackground()
+            assertTrue("unchanged background sync should write 0 records", gateway.inserted.isEmpty())
+
+            // Mutate sleep (same epoch count, LIGHT -> DEEP), steps (0-step extension), HRV (StressSample), and temp baseline.
+            heart.replaceSleepStagesForDay(
+                sleepDay,
+                List(4) { i -> SleepStageEpoch(sleepStart + i * 30_000L, SleepStage.DEEP, 0f, 0f, 1f, 0f) },
+            )
+            heart.storeBatch(
+                HrBatch(
+                    id = "b2",
+                    minutes = listOf(HrMinute(hourStart + 60_000L, avgBpm = 64, minBpm = 62, maxBpm = 66, steps = 0)),
+                    stress = listOf(com.heartline.shared.stress.StressSample(hourStart + 5_000L, 52.0, 62, 25, com.heartline.shared.hr.HrContext.REST)),
+                ),
+            )
+            settings.saveVitalsLimits(
+                com.heartline.shared.vitals.VitalsLimits(
+                    spo2Low = 90,
+                    spo2DayNormal = 97,
+                    spo2NightNormal = 96,
+                    spo2NightDrop = 4,
+                    tempBaseline = 33.2f,
+                    tempRise = 0.8f,
+                ),
+            )
+
+            manager.syncRecentBackground()
+            val updatedSleep = gateway.inserted.filterIsInstance<SleepSessionRecord>().single()
+            val updatedSteps = gateway.inserted.filterIsInstance<androidx.health.connect.client.records.StepsRecord>().single()
+            val updatedHrv = gateway.inserted.filterIsInstance<androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord>().single()
+            val updatedTemp = gateway.inserted.filterIsInstance<androidx.health.connect.client.records.SkinTemperatureRecord>().single()
+            assertTrue(updatedSleep.metadata.clientRecordVersion > firstSleep.metadata.clientRecordVersion)
+            assertTrue(updatedSteps.metadata.clientRecordVersion > firstSteps.metadata.clientRecordVersion)
+            assertTrue(updatedHrv.metadata.clientRecordVersion > firstHrv.metadata.clientRecordVersion)
+            assertTrue(updatedTemp.metadata.clientRecordVersion > firstTemp.metadata.clientRecordVersion)
+
+            // Manual forceRewrite re-inserts unchanged records with strictly higher versions.
+            gateway.inserted.clear()
+            manager.syncAll(forceRewrite = true)
+            val forcedSleep = gateway.inserted.filterIsInstance<SleepSessionRecord>().single()
+            assertTrue(forcedSleep.metadata.clientRecordVersion > updatedSleep.metadata.clientRecordVersion)
+
+            // deleteAll(resetPrefs = false) clears syncState so a subsequent sync writes again.
+            gateway.inserted.clear()
+            manager.deleteAll(resetPrefs = false)
+            manager.syncAll(forceRewrite = false)
+            assertTrue(gateway.inserted.isNotEmpty())
+        } finally {
+            db.close()
+            scope.cancel()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun legacySleepMigrationIsGatedOnWriteSleepAndDeleteSuccess() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val dir = File(app.cacheDir, "hc-migrate-${System.nanoTime()}").apply { mkdirs() }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val db = HeartlineDatabase.inMemory(app)
+        try {
+            val hcStore = PreferenceDataStoreFactory.create(scope = scope) { File(dir, "hc.preferences_pb") }
+            val settingsStore = PreferenceDataStoreFactory.create(scope = scope) { File(dir, "settings.preferences_pb") }
+            val prefs = HealthConnectPrefs(hcStore).apply { setEnabled(true) }
+            val records = RecordRepository(db.records(), WaveStore(File(dir, "waves")))
+            val heart = HeartRepository(db.heart())
+            val settings = SettingsRepository(settingsStore)
+            val sender = PhoneSyncSender(InMemoryTransport.pair().first, records)
+            val profiles = ProfileRepository(app, sender)
+            val nowMs = 1_760_000_000_000L
+            val zone = ZoneId.of("UTC")
+            val sleepStart = nowMs - 5 * 86_400_000L
+            val sleepEnd = sleepStart + 7 * 3_600_000L
+            val sleepDay = SleepAnalyzer.dayOf(sleepEnd, zone)
+            heart.storeBatch(
+                HrBatch(
+                    id = "mig-1",
+                    minutes = emptyList(),
+                    activities = listOf(
+                        ActivityChange(sleepStart, WatchActivity.ASLEEP),
+                        ActivityChange(sleepEnd, WatchActivity.PASSIVE),
+                    ),
+                ),
+            )
+            val gateway = FakeGateway()
+            val manager = HealthConnectSyncManager(app, gateway, prefs, records, heart, settings, profiles, now = { nowMs }, zone = { zone })
+
+            // Without WRITE_SLEEP, migration must not run or mark complete.
+            gateway.granted = setOf(HealthPermission.getWritePermission(HeartRateRecord::class))
+            manager.syncRecentBackground()
+            assertFalse(prefs.isLegacySleepMigrated())
+
+            // When delete throws, new record may be written first, but migration flag must remain false.
+            gateway.granted = setOf(HealthPermission.getWritePermission(SleepSessionRecord::class))
+            gateway.throwOnDelete = true
+            manager.syncRecentBackground()
+            assertFalse(prefs.isLegacySleepMigrated())
+            assertTrue(gateway.inserted.any { it is SleepSessionRecord && it.metadata.clientRecordId == "hl:sleep:$sleepStart" })
+
+            // Once delete succeeds on a clean migration run, all boundary legacy IDs are deleted,
+            // marker is committed, and migration writes are reported in lastSyncMs/lastSyncedCount.
+            gateway.throwOnDelete = false
+            gateway.deletedIds.clear()
+            prefs.clearSyncState()
+            manager.syncRecentBackground()
+            assertTrue(prefs.isLegacySleepMigrated())
+            assertEquals(nowMs, prefs.current().lastSyncMs)
+            assertTrue(prefs.current().lastSyncedCount >= 1)
+            val deleted = gateway.deletedIds.filter { it.first == SleepSessionRecord::class }.flatMap { it.second }.toSet()
+            assertTrue(deleted.contains(HealthConnectMapper.legacyClientRecordIdForSleepBout(sleepDay - 1L, sleepStart)))
+            assertTrue(deleted.contains(HealthConnectMapper.legacyClientRecordIdForSleepBout(sleepDay, sleepStart)))
+            assertTrue(deleted.contains(HealthConnectMapper.legacyClientRecordIdForSleepBout(sleepDay + 1L, sleepStart)))
+
+            // Subsequent sync does not repeat legacy deletion.
+            gateway.deletedIds.clear()
+            manager.syncRecentBackground()
+            assertTrue(gateway.deletedIds.isEmpty())
         } finally {
             db.close()
             scope.cancel()

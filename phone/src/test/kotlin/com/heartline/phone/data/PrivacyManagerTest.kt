@@ -438,4 +438,64 @@ class PrivacyManagerTest {
             h.close()
         }
     }
+
+    @Test
+    fun healthConnectDeletionRunsAfterWorkCancelAndRoomErasure() = runBlocking {
+        val h = newHarness()
+        val events = mutableListOf<String>()
+        var recordPresentDuringHcDelete: Boolean? = null
+        var roomEmptyDuringHcErase: Boolean? = null
+        val manager = PrivacyManager(
+            context = app,
+            scope = h.scope,
+            queue = h.queue,
+            records = h.records,
+            heart = h.heart,
+            bp = h.bp,
+            settings = h.settings,
+            profile = h.profile,
+            diagnostics = h.diagnostics,
+            updates = h.updates,
+            sync = { h.engine },
+            onCancelWork = { events += "cancel_all:$it" },
+            onCancelRecordWork = { events += "cancel_record:$it" },
+            onDeleteHealthConnectRecord = { rec ->
+                events += "hc_delete:${rec.id}"
+                recordPresentDuringHcDelete = h.records.get(rec.id) != null
+            },
+            onEraseHealthConnect = { reset ->
+                events += "hc_erase:$reset"
+                roomEmptyDuringHcErase = h.records.all().isEmpty() &&
+                    h.bp.calibration.first() == null &&
+                    h.heart.alerts.first().isEmpty()
+            },
+        )
+        try {
+            val now = 1_750_000_000_000L
+            h.records.save(
+                RecordMeta("hr-del", RecordKind.HEART_RATE, now, 30_000L, 1, 30, RecordSummary.HeartRate(70, 68, 72, 30)),
+                null,
+            )
+            manager.deleteRecord("hr-del")
+            assertEquals(listOf("cancel_record:hr-del", "hc_delete:hr-del"), events)
+            assertFalse("Room record must be deleted before Health Connect delete", recordPresentDuringHcDelete!!)
+
+            events.clear()
+            roomEmptyDuringHcErase = null
+            h.records.save(
+                RecordMeta("hr-hist", RecordKind.HEART_RATE, now, 30_000L, 1, 30, RecordSummary.HeartRate(72, 70, 74, 30)),
+                null,
+            )
+            h.db.bp().insert(BpCalibrationEntity("cal-hist", now, "{}"))
+            h.heart.storeAlert(HealthAlert("a-hist", AlertKind.HIGH_HEART_RATE, now, 130, threshold = 120))
+
+            manager.clear(EraseScope.HISTORY)
+            awaitTerminal(manager)
+            assertEquals(PrivacyManager.State.CLEARED, manager.state.value)
+            assertEquals(listOf("cancel_all:false", "hc_erase:false"), events)
+            assertTrue("Room tables must be empty before Health Connect erase", roomEmptyDuringHcErase!!)
+        } finally {
+            h.close()
+        }
+    }
 }

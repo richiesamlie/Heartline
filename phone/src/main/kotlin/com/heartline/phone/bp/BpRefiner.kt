@@ -13,6 +13,7 @@ import com.heartline.shared.bp.BpChannel
 import com.heartline.shared.bp.BpEstimate
 import com.heartline.shared.bp.BpEstimator
 import com.heartline.shared.bp.BpPipeline
+import com.heartline.shared.bp.BpSafety
 import com.heartline.shared.bp.BpSessionReplay
 import com.heartline.shared.bp.HybridBpModel
 import com.heartline.shared.bp.MorphologyEmbedder
@@ -88,6 +89,10 @@ class BpRefiner(
         val beyond = summary.beyondCalibration ||
             (sysSpan != null && (sys < sysSpan.first - BpEstimator.BEYOND_DELTA_SYS || sys > sysSpan.last + BpEstimator.BEYOND_DELTA_SYS)) ||
             (diaSpan != null && (dia < diaSpan.first - BpEstimator.BEYOND_DELTA_DIA || dia > diaSpan.last + BpEstimator.BEYOND_DELTA_DIA))
+        val refinedSafety = BpSafety.of(sys, dia).let {
+            if (it == BpSafety.VERY_HIGH && summary.heartRateDominated) BpSafety.NONE else it
+        }
+        val crossedIntoNewSafety = refinedSafety != BpSafety.NONE && refinedSafety != summary.safety
         HLog.i(
             TAG,
             "refined ${summary.systolic}/${summary.diastolic} → $sys/$dia " +
@@ -98,7 +103,7 @@ class BpRefiner(
             diastolic = dia,
             uncertainty = refinedSd,
             beyondCalibration = beyond,
-            confirmed = summary.confirmed && !refinedRangeOnly,
+            confirmed = summary.confirmed && !refinedRangeOnly && !crossedIntoNewSafety,
             rangeOnly = refinedRangeOnly,
             algorithm = maxOf(summary.algorithm, ALGORITHM_HYBRID),
             watchSystolic = summary.systolic,

@@ -33,6 +33,7 @@ import com.heartline.shared.irn.IrnState
 import com.heartline.shared.stress.StressHistory
 import com.heartline.shared.vitals.VitalsHistory
 import com.heartline.shared.bp.BpSafety
+import com.heartline.shared.model.EcgNote
 import com.heartline.shared.model.EcgResult
 import com.heartline.shared.model.Temperature
 import com.heartline.shared.sleep.SleepEpoch
@@ -497,13 +498,25 @@ class WatchSettingsStore(context: Context, private val now: () -> Long = System:
     }
 
     /**
-     * An ECG result: a sinus one (with or without frequent extra beats) soon after a rhythm
-     * notification makes the next one more cautious.
+     * An ECG result: a regular sinus recording (with or without frequent extra beats, excluding pauses)
+     * soon after a rhythm notification makes the next one more cautious. Unreadable, noisy, pause, or
+     * sinus-only rate notes leave the state unchanged, while AFib signs, high heart rate, non-sinus
+     * low rate, and other inconclusive results clear any suppression timestamp.
      */
     @Synchronized
-    fun noteEcg(result: EcgResult, atMs: Long) {
+    fun noteEcg(result: EcgResult, note: EcgNote = EcgNote.NONE, atMs: Long) {
+        val regular = when (result) {
+            EcgResult.POOR_RECORDING -> return
+            EcgResult.SINUS_RHYTHM, EcgResult.FREQUENT_EXTRA_BEATS ->
+                if (note == EcgNote.PAUSES) return else true
+            EcgResult.LOW_HEART_RATE ->
+                if (note == EcgNote.SINUS_SLOW) return else false
+            EcgResult.INCONCLUSIVE ->
+                if (note == EcgNote.NOISY_RHYTHM || note == EcgNote.SINUS_FAST) return else false
+            EcgResult.AFIB_SIGNS, EcgResult.HIGH_HEART_RATE -> false
+        }
         val state = irnState
-        val next = state.withEcg(result == EcgResult.SINUS_RHYTHM || result == EcgResult.FREQUENT_EXTRA_BEATS, atMs)
+        val next = state.withEcg(regular, atMs)
         if (next != state) irnState = next
     }
 

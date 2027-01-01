@@ -14,6 +14,7 @@ import com.heartline.shared.ecg.EcgSession
 import com.heartline.shared.ecg.RPeakDetector
 import com.heartline.shared.ecg.RhythmFeatures
 import com.heartline.shared.model.EcgMetrics
+import com.heartline.shared.model.EcgNote
 import com.heartline.shared.model.EcgResult
 import com.heartline.shared.model.RecordKind
 import com.heartline.shared.model.RecordMeta
@@ -64,8 +65,8 @@ class EcgSessionRunner(
     private val sync: SyncScheduler,
     private val now: () -> Long = System::currentTimeMillis,
     private val uiIntervalMs: Long = 40,
-    /** Every finished recording's result and time (the rhythm notifications learn from it). */
-    private val onResult: (EcgResult, Long) -> Unit = { _, _ -> },
+    /** Every stored recording's result, note, and time (the rhythm notifications learn from it). */
+    private val onResult: (EcgResult, EcgNote, Long) -> Unit = { _, _, _ -> },
 ) {
     suspend fun run(onState: (EcgRunState) -> Unit, resultNote: (() -> String)? = null) {
         val fs = source.sampleRateHz
@@ -222,8 +223,8 @@ class EcgSessionRunner(
         if (recording.size >= MIN_STORED_SEC * recorder.sampleRateHz) {
             store.add(meta, recording)
             sync.schedule()
+            onResult(analysis.result, m.note, now())
         }
-        onResult(analysis.result, now())
         return EcgRunState.Done(id, analysis.result, analysis.averageBpm, m)
     }
 

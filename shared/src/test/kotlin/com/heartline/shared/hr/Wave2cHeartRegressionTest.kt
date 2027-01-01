@@ -71,7 +71,9 @@ class Wave2cHeartRegressionTest {
 
     @Test
     fun irnEnforcesMinWindowGapAndClearsRegularEcgTimestampOnNonRegularEcg() {
-        val cleared = IrnState().withEcg(regular = true, atMs = 1_000L).withEcg(regular = false, atMs = 2_000L)
+        val suppressed = IrnState(lastAlertMs = 500L).withEcg(regular = true, atMs = 1_000L)
+        assertEquals(1_000L, suppressed.regularEcgAtMs)
+        val cleared = suppressed.withEcg(regular = false, atMs = 2_000L)
         assertNull(cleared.regularEcgAtMs)
 
         // Build two windows whose start times are 2 minutes apart (< 5 min minimum spacing).

@@ -10,6 +10,12 @@ to get updates.** Local release builds without the key fail unless you explicitl
 `-Pheartline.allowDebugSigning=true` to fall back to the shared test key in `keystore/`;
 builds signed with that test key cannot update a build from Releases.
 
+> **Fork note:** Automated dev pre-releases on this fork (`.github/workflows/release-main.yml`)
+> currently run with `allow_debug_signing: true` and fall back to `keystore/debug.keystore` while
+> private `RELEASE_KEYSTORE_*` secrets are not yet configured. Switching to a private release key
+> later requires a one-time reinstall of both the phone and watch apps; public/production releases
+> should always use a private release keystore.
+
 ```bash
 keytool -genkeypair -v -keystore heartline-release.jks -alias heartline \
   -keyalg RSA -keysize 4096 -validity 10000

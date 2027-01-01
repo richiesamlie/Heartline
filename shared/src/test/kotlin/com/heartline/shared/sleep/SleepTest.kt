@@ -18,6 +18,7 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -543,5 +544,25 @@ class SleepTest {
             SleepStageEpoch(startMs + i * epochMs, SleepStage.WAKE, 1f, 0f, 0f, 0f)
         }
         assertNull(StagedSleepSummary.fromStages(day, startMs, startMs + 60 * epochMs, epochs))
+    }
+
+    @Test
+    fun sleepBoutOngoingTracksOnlyUnclosedIntervalsWithoutWakeFallback() {
+        val bed = ts(2026, 12, 11, 23, 0)
+        val nowMs = ts(2026, 12, 12, 1, 0)
+        val openActs = listOf(ActivityChange(bed, WatchActivity.ASLEEP))
+
+        val drifting = SleepAnalyzer.extractBouts(openActs, emptyList(), nowMs).single()
+        assertTrue(drifting.ongoing)
+
+        val wakeMinute = HrMinute(bed + 45 * 60_000L, avgBpm = 68, minBpm = 65, maxBpm = 72, activity = HrContext.REST)
+        val sleepMinute = HrMinute(bed + 20 * 60_000L, avgBpm = 56, minBpm = 54, maxBpm = 58, activity = HrContext.SLEEP)
+        val fallbackClosed = SleepAnalyzer.extractBouts(openActs, listOf(sleepMinute, wakeMinute), nowMs).single()
+        assertFalse(fallbackClosed.ongoing)
+        assertEquals(wakeMinute.minuteStartMs, fallbackClosed.endMs)
+
+        val closedActs = openActs + ActivityChange(ts(2026, 12, 12, 0, 30), WatchActivity.PASSIVE)
+        val closed = SleepAnalyzer.extractBouts(closedActs, emptyList(), nowMs).single()
+        assertFalse(closed.ongoing)
     }
 }

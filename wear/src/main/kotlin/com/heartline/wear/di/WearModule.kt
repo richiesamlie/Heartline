@@ -409,7 +409,14 @@ val wearModule = module {
         val source = requireNotNull(get<QuickSources>()[metric]) { "Unsupported quick metric: $metric" }
         QuickMeasureViewModel(source, get(), get(), get(), gateway = get(), settingsStore = get(), coordinator = get())
     }
-    factory { EcgSessionRunner(get(), get(), get(), onResult = get<WatchSettingsStore>()::noteEcg) }
+    factory {
+        EcgSessionRunner(
+            get(),
+            get(),
+            get(),
+            onResult = { r, note, atMs -> get<WatchSettingsStore>().noteEcg(r, note, atMs) },
+        )
+    }
     viewModel { EcgMeasureViewModel(runner = get(), gateway = get(), settingsStore = get(), coordinator = get()) }
     viewModel { RemoteMeasureViewModel(get(), get()) }
     single { com.heartline.wear.update.WatchUpdateStore(androidContext(), BuildConfig.VERSION_NAME) }

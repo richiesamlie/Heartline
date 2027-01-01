@@ -113,7 +113,7 @@ sequenceDiagram
   PE->>RIC: save(meta, wave)
   RIC->>DB: Insert RecordEntity + write waves/<id>.bin
   PE->>SW: /hl/v1/record/ack (Ack{id, ok=true})
-  SW->>Out: markDelivered(id) → deletes outbox wave & prunes old delivered records (keep 300)
+  SW->>Out: markDelivered(id) → deletes outbox wave & prunes old delivered records (keep 400)
   RIC->>AI: Enqueue RecordEnrichmentWorker(recordId, notifiedSafety)
   AI->>DB: BpRefiner.refineIfReady() → Update RecordSummary + safety notice if needed
   AI->>DB: EcgSecondOpinion.onRecordSaved() → RecordRepository.updateEcgSecondOpinion()
@@ -194,7 +194,7 @@ flowchart TD
 
 | Device | Store | Schema / Format | Contents & Retention |
 |---|---|---|---|
-| **Watch (`:wear`)** | `WatchDatabase` | Room v3 (`records`, `messages` with indices) | Pending + recent measurement metadata (pruned to newest 300 delivered); outbound `HrBatch` (7-day TTL) & `HealthAlert` (30-day TTL). |
+| **Watch (`:wear`)** | `WatchDatabase` | Room v3 (`records`, `messages` with indices) | Pending + recent measurement metadata (pruned to newest 400 delivered); outbound `HrBatch` (7-day TTL) & `HealthAlert` (30-day TTL). |
 | **Watch (`:wear`)** | Files (`filesDir`) | Binary `HLW1` (`outbox/`), gzip `HLBP` (`bp-sessions/`), gzip `SegmentedLog` (`logs/`, `raw/`) | Unacknowledged waveforms (deleted on ack); raw BP sessions (64 MB cap); `HLog` (20 MB) + `RawCapture` (30 MB) = 50 MB total watch diagnostic budget, offloaded to phone. |
 | **Watch (`:wear`)** | SharedPreferences / stores | `WatchSettingsStore`, `WatchBpStore`, `WatchProfileStore`, `WatchLinkStore`, `PeerBackoff`, `LauncherPrefs` (`wear/data/`) | Synced `MonitorSettings`, active `BpCalibration`, `UserProfile`, `PhoneStatus`, Data Layer backoff timers, and launcher/tile state. |
 | **Phone (`:phone`)** | `HeartlineDatabase` | Room v18 (**18 tables**) | `records`, `deleted_records` (tombstones), `hr_minutes`, `alerts`, `spo2_samples`, `skin_temp_samples`, `stress_samples`, `bp_calibrations`, `bp_validations`, `spo2_attempts`, `stand_probes`, `rise_symptoms`, `activity_changes`, `sleep_epochs`, `sleep_stages`, `emergency_contacts`, `emergency_events`, `emergency_delivery`. |

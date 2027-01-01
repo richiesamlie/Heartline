@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.heartline.shared.hr.MonitorSettings
 import com.heartline.shared.model.EcgMetrics
+import com.heartline.shared.model.EcgNote
 import com.heartline.shared.model.EcgResult
 import com.heartline.wear.data.WatchRecordStore
 import com.heartline.wear.ecg.EcgRunState
@@ -70,7 +71,7 @@ class EcgMeasureViewModel(
         sync: SyncScheduler,
         now: () -> Long = System::currentTimeMillis,
         uiIntervalMs: Long = 40,
-        onResult: (EcgResult, Long) -> Unit = { _, _ -> },
+        onResult: (EcgResult, EcgNote, Long) -> Unit = { _, _, _ -> },
     ) : this(EcgSessionRunner(source, store, sync, now, uiIntervalMs, onResult))
 
     private val mutable = MutableStateFlow<EcgMeasureState>(EcgMeasureState.Idle)

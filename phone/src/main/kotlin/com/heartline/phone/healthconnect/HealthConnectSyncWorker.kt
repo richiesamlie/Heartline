@@ -114,6 +114,10 @@ class HealthConnectSyncWorker(context: Context, params: WorkerParameters) :
             WorkManager.getInstance(context).enqueueUniqueWork("$WORK_SLEEP_PREFIX$dayEpoch", ExistingWorkPolicy.REPLACE, req)
         }
 
+        fun cancelRecord(context: Context, recordId: String) {
+            WorkManager.getInstance(context).cancelUniqueWork("$WORK_RECORD_PREFIX$recordId")
+        }
+
         fun cancelAll(context: Context) {
             WorkManager.getInstance(context).cancelAllWorkByTag(WORK_TAG)
         }

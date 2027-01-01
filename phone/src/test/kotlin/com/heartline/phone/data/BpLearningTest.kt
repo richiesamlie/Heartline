@@ -42,6 +42,7 @@ import org.koin.core.context.stopKoin
 import org.koin.dsl.module
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -491,8 +492,9 @@ class BpLearningTest {
             val savedUp = records.get("up-1")!!.summary as RecordSummary.BloodPressure
             assertTrue("expected refined systolic >= 180, got ${savedUp.systolic}", savedUp.systolic >= 180)
             assertEquals(BpSafety.VERY_HIGH, savedUp.safety)
-            assertEquals(1, notified.size)
-            assertEquals(BpSafety.VERY_HIGH, notified.single().safety)
+            // Crossing from NONE into VERY_HIGH during phone refinement clears confirmed so onBpSafety waits for two agreeing watch readings.
+            assertFalse(savedUp.confirmed)
+            assertTrue(notified.isEmpty())
 
             // Refining a watch VERY_HIGH reading down below crisis clears stale safety.
             val waveDown = SyntheticPpg.generate(20.0, 70.0, 0.25, seed = 162)
