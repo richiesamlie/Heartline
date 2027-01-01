@@ -15,7 +15,7 @@ In software, a **fork** is an independent copy of a project that starts from the
 This fork (`richiesamlie/Heartline`) is built on top of the original **[Heartline](https://github.com/selin2005/heartline)** created by **Selin** and upstream contributors, to whom all credit goes for creating the app and its core science.
 
 - **Where this fork split from the original:** Version `0.0.2.282-beta.1` (commit `e5dc83b`, October 25, 2026)
-- **Current upstream sync point:** Synced through upstream commit `7de5a28` (December 29, 2026), automatic development release base `0.0.2.576`. Features added upstream up to that point are already included here, so **this document only describes where this fork differs from or improves upon current upstream Heartline**.
+- **Current upstream sync point:** Synced through upstream commit `7de5a28` (December 29, 2026), automatic development release base `0.0.2.577`. Features added upstream up to that point are already included here, so **this document only describes where this fork differs from or improves upon current upstream Heartline**.
 
 You do **not** need to be a programmer or technician to read this guide. Every section starts in plain, everyday language explaining **what changed** and **what you will actually notice** on your watch and phone. Whenever there is deeper math or code detail, it is tucked neatly inside an optional **"Behind the scenes"** dropdown so you can skip it or open it whenever you want.
 
@@ -41,7 +41,7 @@ You do **not** need to be a programmer or technician to read this guide. Every s
 
 ## At a Glance: Original vs. This Fork
 
-| Area | Original Heartline (through `7de5a28`) | This Fork (`0.0.2.576` dev base) |
+| Area | Original Heartline (through `7de5a28`) | This Fork (`0.0.2.577` dev base) |
 |---|---|---|
 | **Watch App Updates** | Updated via phone / `adb`; no standalone watch self-updater | **Watch can check, download, and install its own updates** directly from GitHub Releases (Stable / Beta / Dev), with ETag/Atom fallback, strict HTTPS GitHub-host allowlist, and full APK identity verification on download, cache reuse, and install |
 | **Where Builds Come From** | Points to `selin2005/heartline` (with Telegram link); builds Google Play `.aab` bundles too | Points to **`richiesamlie/Heartline`** (no Telegram link), distributes via **GitHub Releases only** (Play bundles off by default), and publishes automatic **Dev** builds on every `main` update |
@@ -69,7 +69,7 @@ You do **not** need to be a programmer or technician to read this guide. Every s
 ### Fork-Specific Releases & Automatic Dev Builds
 - **Separate release home:** Update checks, "What's new" links, and issue links inside the app point to **`richiesamlie/Heartline`** instead of the original repository, and upstream Telegram community links are omitted.
 - **GitHub Releases only:** This fork distributes exclusively through **GitHub Releases**. Building Google Play Store `.aab` bundles is turned off by default (`play_bundles: false`) so releases focus on direct APK installs.
-- **Fresh Development builds:** Whenever improvements land on the `main` branch, an automated GitHub workflow builds fresh phone and watch APKs, generates `SHA256SUMS` checksum files, and publishes a development pre-release (currently on the `0.0.2.576` dev base). The README's "dev" badge also sorts by date so it always points to the newest development tag.
+- **Fresh Development builds:** Whenever improvements land on the `main` branch, an automated GitHub workflow builds fresh phone and watch APKs, generates `SHA256SUMS` checksum files, and publishes a development pre-release (currently on the `0.0.2.577` dev base). The README's "dev" badge also sorts by date so it always points to the newest development tag.
 
 ### Safer, Rate-Limit-Resilient Download Verification
 - Both phone and watch share a hardened download client (`GitHubReleaseClient`) that restricts downloads and redirects strictly to **HTTPS GitHub hosts**, caches responses with **ETags** and falls back to GitHub's **Atom feed** when anonymous API rate limits are hit, rejects backslash/NUL-byte asset names, checks file sizes and `SHA-256` hashes, and validates **APK filename, package name, and signing certificate** on download, cached reuse, and install.
@@ -80,7 +80,7 @@ You do **not** need to be a programmer or technician to read this guide. Every s
 
 - Watch self-updater implemented in `wear/src/main/kotlin/com/heartline/wear/update/WatchUpdater.kt` using Android `PackageInstaller`, backed by shared `GitHubReleaseClient` in `:shared` (ETag caching + Atom feed fallback).
 - Both `Updater.kt` and `WatchUpdater.kt` validate `safeApkName`, checksum, package name, and signing certificate via `verifyOrDiscard` on download, `readyFile` cache reuse, and `install`, while `GitHubReleaseClient.safeAssetName` rejects path traversal, backslashes, and NUL bytes without restricting git tags to `.apk`.
-- `.github/workflows/release-main.yml` publishes automatic dev pre-releases reading `--min-base` from `tools/release/min-base.txt` (`0.0.2.576`), falling back to `keystore/debug.keystore` if release signing secrets are unset.
+- `.github/workflows/release-main.yml` publishes automatic dev pre-releases reading `--min-base` from `tools/release/min-base.txt` (`0.0.2.577`), falling back to `keystore/debug.keystore` if release signing secrets are unset.
 - Deprecated Java `URL` constructors in `GitHubReleaseClient` and `UpdateTest` were replaced with `URI` conversions to eliminate Java 21 deprecation warnings.
 - See [Releasing documentation](RELEASING.md) for full channel, signing, and `-Pheartline.allowDebugSigning=true` rules.
 
