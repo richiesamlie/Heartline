@@ -600,8 +600,11 @@ object BpEstimator {
             abs(dSys) > BEYOND_DELTA_SYS ||
             abs(dDia) > BEYOND_DELTA_DIA ||
             systolic.toDouble() != rawSys.roundToInt().toDouble() ||
+            diastolic != rawDia.roundToInt() ||
             rawSys < model.minSys - BEYOND_DELTA_SYS ||
             rawSys > model.maxSys + BEYOND_DELTA_SYS ||
+            rawDia < model.minDia - BEYOND_DELTA_DIA ||
+            rawDia > model.maxDia + BEYOND_DELTA_DIA ||
             hrDominated
         return BpOutcome.Ok(
             BpEstimate(
@@ -715,6 +718,8 @@ object BpEstimator {
         val latestPointMs: Long,
         val minSys: Double,
         val maxSys: Double,
+        val minDia: Double,
+        val maxDia: Double,
         val diaRatioVar: Double = 0.0
     )
 
@@ -842,6 +847,8 @@ object BpEstimator {
             timed.maxOf { it.second },
             points.minOf { it.cuffSystolic }.toDouble(),
             points.maxOf { it.cuffSystolic }.toDouble(),
+            points.minOf { it.cuffDiastolic }.toDouble(),
+            points.maxOf { it.cuffDiastolic }.toDouble(),
             1.0 / ratioPrecision
         )
     }

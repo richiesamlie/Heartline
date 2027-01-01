@@ -405,13 +405,18 @@ object BpPipeline {
             ?: calPoints.map { it.cuffDiastolic }.average()
         val minSys = calPoints.minOf { it.cuffSystolic }.toDouble()
         val maxSys = calPoints.maxOf { it.cuffSystolic }.toDouble()
+        val minDia = calPoints.minOf { it.cuffDiastolic }.toDouble()
+        val maxDia = calPoints.maxOf { it.cuffDiastolic }.toDouble()
         val deltaSys = fused.systolic - refSys
         val deltaDia = fused.diastolic - refDia
         val fusedBeyond = abs(deltaSys) > BpEstimator.BEYOND_DELTA_SYS ||
             abs(deltaDia) > BpEstimator.BEYOND_DELTA_DIA ||
             systolic != fused.systolic.roundToInt() ||
+            diastolic != fused.diastolic.roundToInt() ||
             fused.systolic < minSys - BpEstimator.BEYOND_DELTA_SYS ||
-            fused.systolic > maxSys + BpEstimator.BEYOND_DELTA_SYS
+            fused.systolic > maxSys + BpEstimator.BEYOND_DELTA_SYS ||
+            fused.diastolic < minDia - BpEstimator.BEYOND_DELTA_DIA ||
+            fused.diastolic > maxDia + BpEstimator.BEYOND_DELTA_DIA
         // A posture unlike the calibration's (lying down, the hand raised or hanging): the wave may
         // differ for reasons the model hasn't seen. Shown with a wider ± and flagged.
         val postureSd = if (postureDiffers) POSTURE_SD else 0.0

@@ -51,7 +51,7 @@ class EcgSessionRunnerTest {
             store,
             { scheduled++ },
             uiIntervalMs = 0,
-            onResult = { r, _ -> notedResult = r },
+            onResult = { r, _, _ -> notedResult = r },
         )
         val states = mutableListOf<EcgRunState>()
         runner.run(onState = { states += it })
@@ -61,6 +61,23 @@ class EcgSessionRunnerTest {
         assertEquals(notedResult, done.result)
         assertEquals(1, scheduled)
         assertEquals(1, store.pending().size)
+
+        var abandonedCalled = false
+        val shortSource = object : EcgSource {
+            override fun stream(): Flow<EcgChunk> = flow {
+                val ecg = com.heartline.shared.sample.SyntheticEcg.generate(5.0, 72.0, seed = 2)
+                emit(EcgChunk(ecg, leadOff = false, timestampMs = 5_000L))
+            }
+        }
+        val shortRunner = EcgSessionRunner(
+            shortSource,
+            store,
+            {},
+            uiIntervalMs = 0,
+            onResult = { _, _, _ -> abandonedCalled = true },
+        )
+        shortRunner.run(onState = {})
+        assertTrue("abandoned < 10s recording must not invoke onResult", !abandonedCalled)
     }
 
     @Test

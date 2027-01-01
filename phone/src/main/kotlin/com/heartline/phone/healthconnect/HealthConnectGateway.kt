@@ -96,23 +96,38 @@ class AndroidHealthConnectGateway(private val context: Context) : HealthConnectG
         val endMs = end.toEpochMilli()
         val start = end.minus(IMPORT_LOOKBACK_DAYS, ChronoUnit.DAYS)
         return try {
-            client.readRecords(
-                ReadRecordsRequest(
-                    recordType = WeightRecord::class,
-                    timeRangeFilter = TimeRangeFilter.between(start, end),
-                ),
-            ).records
-                .filter { it.metadata.dataOrigin.packageName != ownPackageName }
-                .mapNotNull { record ->
-                    val kg = record.weight.inKilograms.toFloat()
-                    val timeMs = record.time.toEpochMilli()
-                    if (kg.isFinite() && kg in UserProfile.WEIGHT_KG && timeMs <= endMs) {
-                        ImportedMeasure(kg, timeMs)
-                    } else {
-                        null
+            var pageToken: String? = null
+            var pages = 0
+            var best: ImportedMeasure? = null
+            do {
+                val response = client.readRecords(
+                    ReadRecordsRequest(
+                        recordType = WeightRecord::class,
+                        timeRangeFilter = TimeRangeFilter.between(start, end),
+                        ascendingOrder = false,
+                        pageToken = pageToken,
+                    ),
+                )
+                pages++
+                val candidate = response.records
+                    .filter { it.metadata.dataOrigin.packageName != ownPackageName }
+                    .mapNotNull { record ->
+                        val kg = record.weight.inKilograms.toFloat()
+                        val timeMs = record.time.toEpochMilli()
+                        if (kg.isFinite() && kg in UserProfile.WEIGHT_KG && timeMs <= endMs) {
+                            ImportedMeasure(kg, timeMs)
+                        } else {
+                            null
+                        }
                     }
+                    .maxByOrNull { it.timeMs }
+                if (candidate != null && (best == null || candidate.timeMs > best.timeMs)) {
+                    best = candidate
                 }
-                .maxByOrNull { it.timeMs }
+                if (best != null) break
+                pageToken = response.pageToken
+            } while (!pageToken.isNullOrEmpty() && pages < MAX_IMPORT_PAGES)
+            best
         } catch (_: SecurityException) {
             null
         }
@@ -124,23 +139,38 @@ class AndroidHealthConnectGateway(private val context: Context) : HealthConnectG
         val endMs = end.toEpochMilli()
         val start = end.minus(IMPORT_LOOKBACK_DAYS, ChronoUnit.DAYS)
         return try {
-            client.readRecords(
-                ReadRecordsRequest(
-                    recordType = HeightRecord::class,
-                    timeRangeFilter = TimeRangeFilter.between(start, end),
-                ),
-            ).records
-                .filter { it.metadata.dataOrigin.packageName != ownPackageName }
-                .mapNotNull { record ->
-                    val cm = (record.height.inMeters * 100.0).toFloat()
-                    val timeMs = record.time.toEpochMilli()
-                    if (cm.isFinite() && cm in UserProfile.HEIGHT_CM && timeMs <= endMs) {
-                        ImportedMeasure(cm, timeMs)
-                    } else {
-                        null
+            var pageToken: String? = null
+            var pages = 0
+            var best: ImportedMeasure? = null
+            do {
+                val response = client.readRecords(
+                    ReadRecordsRequest(
+                        recordType = HeightRecord::class,
+                        timeRangeFilter = TimeRangeFilter.between(start, end),
+                        ascendingOrder = false,
+                        pageToken = pageToken,
+                    ),
+                )
+                pages++
+                val candidate = response.records
+                    .filter { it.metadata.dataOrigin.packageName != ownPackageName }
+                    .mapNotNull { record ->
+                        val cm = (record.height.inMeters * 100.0).toFloat()
+                        val timeMs = record.time.toEpochMilli()
+                        if (cm.isFinite() && cm in UserProfile.HEIGHT_CM && timeMs <= endMs) {
+                            ImportedMeasure(cm, timeMs)
+                        } else {
+                            null
+                        }
                     }
+                    .maxByOrNull { it.timeMs }
+                if (candidate != null && (best == null || candidate.timeMs > best.timeMs)) {
+                    best = candidate
                 }
-                .maxByOrNull { it.timeMs }
+                if (best != null) break
+                pageToken = response.pageToken
+            } while (!pageToken.isNullOrEmpty() && pages < MAX_IMPORT_PAGES)
+            best
         } catch (_: SecurityException) {
             null
         }
@@ -162,5 +192,6 @@ class AndroidHealthConnectGateway(private val context: Context) : HealthConnectG
         const val PROVIDER_PACKAGE = "com.google.android.apps.healthdata"
         private const val BATCH_SIZE = 500
         private const val IMPORT_LOOKBACK_DAYS = 30L
+        private const val MAX_IMPORT_PAGES = 20
     }
 }

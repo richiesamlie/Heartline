@@ -34,7 +34,7 @@ class HealthConnectViewModel(
     }
 
     fun syncNow() {
-        viewModelScope.launch { manager.syncAll(importProfile = status.value.importProfile) }
+        viewModelScope.launch { manager.syncAll(importProfile = status.value.importProfile, forceRewrite = true) }
     }
 
     suspend fun requestedPermissions(forceProfileRead: Boolean = false): Set<String> =

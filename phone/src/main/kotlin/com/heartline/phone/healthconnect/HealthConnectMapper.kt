@@ -38,6 +38,7 @@ import com.heartline.shared.sleep.SleepStageEpoch
 import com.heartline.shared.stress.StressSample
 import com.heartline.shared.vitals.Spo2Sample
 import com.heartline.shared.vitals.TempSample
+import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.reflect.KClass
@@ -399,27 +400,254 @@ object HealthConnectMapper {
     ): List<SleepSessionRecord> {
         val out = mutableListOf<SleepSessionRecord>()
         day.main?.let { main ->
-            mapBout(day.day, main, stageEpochs, zone)?.let { out += it }
+            mapBout(main, stageEpochs, zone)?.let { out += it }
         }
         day.naps.forEach { nap ->
-            mapBout(day.day, nap, emptyList(), zone)?.let { out += it }
+            mapBout(nap, emptyList(), zone)?.let { out += it }
         }
         return out
     }
 
-    fun clientRecordIdForSleepBout(dayEpoch: Long, startMs: Long): String = "hl:sleep:$dayEpoch:$startMs"
+    fun clientRecordIdForSleepBout(startMs: Long): String = "hl:sleep:$startMs"
+
+    fun legacyClientRecordIdForSleepBout(dayEpoch: Long, startMs: Long): String = "hl:sleep:$dayEpoch:$startMs"
+
+    /** True when at least one ML stage epoch overlaps [bout] and every clamped epoch is [SleepStage.WAKE]. */
+    fun isAllWakeStaged(bout: SleepBout, stageEpochs: List<SleepStageEpoch>): Boolean {
+        val clamped = clampMlEpochs(bout.startMs, bout.endMs, stageEpochs)
+        return clamped.isNotEmpty() && clamped.all { it.third == SleepStage.WAKE }
+    }
+
+    /** Stable sync-state key combining record class and clientRecordId, or null for unkeyed records. */
+    fun syncKey(record: Record): String? = record.metadata.clientRecordId?.let { "${record::class.simpleName}:$it" }
+
+    /** Deterministic content digest over all semantic record fields, excluding clientRecordVersion. */
+    fun fingerprint(record: Record): String {
+        val sb = StringBuilder(256)
+        sb.append(record::class.simpleName).append('|')
+        sb.append(record.metadata.clientRecordId.orEmpty()).append('|')
+        sb.append(record.metadata.recordingMethod).append('|')
+        sb.append(record.metadata.device?.type ?: -1).append('|')
+        when (record) {
+            is HeartRateRecord -> {
+                sb.append(record.startTime.toEpochMilli()).append('|')
+                sb.append(record.startZoneOffset?.totalSeconds ?: 0).append('|')
+                sb.append(record.endTime.toEpochMilli()).append('|')
+                sb.append(record.endZoneOffset?.totalSeconds ?: 0).append('|')
+                record.samples.forEach { s ->
+                    sb.append(s.time.toEpochMilli()).append(':').append(s.beatsPerMinute).append(',')
+                }
+            }
+            is BloodPressureRecord -> {
+                sb.append(record.time.toEpochMilli()).append('|')
+                sb.append(record.zoneOffset?.totalSeconds ?: 0).append('|')
+                sb.append(record.systolic.inMillimetersOfMercury.toRawBits()).append('|')
+                sb.append(record.diastolic.inMillimetersOfMercury.toRawBits()).append('|')
+                sb.append(record.bodyPosition).append('|')
+                sb.append(record.measurementLocation)
+            }
+            is OxygenSaturationRecord -> {
+                sb.append(record.time.toEpochMilli()).append('|')
+                sb.append(record.zoneOffset?.totalSeconds ?: 0).append('|')
+                sb.append(record.percentage.value.toRawBits())
+            }
+            is SkinTemperatureRecord -> {
+                sb.append(record.startTime.toEpochMilli()).append('|')
+                sb.append(record.startZoneOffset?.totalSeconds ?: 0).append('|')
+                sb.append(record.endTime.toEpochMilli()).append('|')
+                sb.append(record.endZoneOffset?.totalSeconds ?: 0).append('|')
+                sb.append(record.baseline?.inCelsius?.toRawBits() ?: 0L).append('|')
+                sb.append(record.measurementLocation).append('|')
+                record.deltas.forEach { d ->
+                    sb.append(d.time.toEpochMilli()).append(':').append(d.delta.inCelsius.toRawBits()).append(',')
+                }
+            }
+            is HeartRateVariabilityRmssdRecord -> {
+                sb.append(record.time.toEpochMilli()).append('|')
+                sb.append(record.zoneOffset?.totalSeconds ?: 0).append('|')
+                sb.append(record.heartRateVariabilityMillis.toRawBits())
+            }
+            is BodyFatRecord -> {
+                sb.append(record.time.toEpochMilli()).append('|')
+                sb.append(record.zoneOffset?.totalSeconds ?: 0).append('|')
+                sb.append(record.percentage.value.toRawBits())
+            }
+            is WeightRecord -> {
+                sb.append(record.time.toEpochMilli()).append('|')
+                sb.append(record.zoneOffset?.totalSeconds ?: 0).append('|')
+                sb.append(record.weight.inKilograms.toRawBits())
+            }
+            is HeightRecord -> {
+                sb.append(record.time.toEpochMilli()).append('|')
+                sb.append(record.zoneOffset?.totalSeconds ?: 0).append('|')
+                sb.append(record.height.inMeters.toRawBits())
+            }
+            is BodyWaterMassRecord -> {
+                sb.append(record.time.toEpochMilli()).append('|')
+                sb.append(record.zoneOffset?.totalSeconds ?: 0).append('|')
+                sb.append(record.mass.inKilograms.toRawBits())
+            }
+            is LeanBodyMassRecord -> {
+                sb.append(record.time.toEpochMilli()).append('|')
+                sb.append(record.zoneOffset?.totalSeconds ?: 0).append('|')
+                sb.append(record.mass.inKilograms.toRawBits())
+            }
+            is BasalMetabolicRateRecord -> {
+                sb.append(record.time.toEpochMilli()).append('|')
+                sb.append(record.zoneOffset?.totalSeconds ?: 0).append('|')
+                sb.append(record.basalMetabolicRate.inKilocaloriesPerDay.toRawBits())
+            }
+            is StepsRecord -> {
+                sb.append(record.startTime.toEpochMilli()).append('|')
+                sb.append(record.startZoneOffset?.totalSeconds ?: 0).append('|')
+                sb.append(record.endTime.toEpochMilli()).append('|')
+                sb.append(record.endZoneOffset?.totalSeconds ?: 0).append('|')
+                sb.append(record.count)
+            }
+            is SleepSessionRecord -> {
+                sb.append(record.startTime.toEpochMilli()).append('|')
+                sb.append(record.startZoneOffset?.totalSeconds ?: 0).append('|')
+                sb.append(record.endTime.toEpochMilli()).append('|')
+                sb.append(record.endZoneOffset?.totalSeconds ?: 0).append('|')
+                record.stages.forEach { s ->
+                    sb.append(s.startTime.toEpochMilli()).append('-')
+                        .append(s.endTime.toEpochMilli()).append(':')
+                        .append(s.stage).append(',')
+                }
+            }
+            else -> throw IllegalArgumentException("Unsupported Health Connect record type: ${record::class.qualifiedName}")
+        }
+        val digest = MessageDigest.getInstance("SHA-256").digest(sb.toString().toByteArray(Charsets.UTF_8))
+        val hex = CharArray(32)
+        val digits = "0123456789abcdef"
+        for (i in 0 until 16) {
+            val b = digest[i].toInt() and 0xFF
+            hex[i * 2] = digits[b ushr 4]
+            hex[i * 2 + 1] = digits[b and 0x0F]
+        }
+        return String(hex)
+    }
+
+    /** Returns a copy of [record] with [version] as `clientRecordVersion`, preserving payload and metadata. */
+    fun withVersion(record: Record, version: Long): Record {
+        val id = record.metadata.clientRecordId ?: return record
+        val device = record.metadata.device ?: WATCH
+        val metadata = if (record.metadata.recordingMethod == Metadata.RECORDING_METHOD_ACTIVELY_RECORDED) {
+            Metadata.activelyRecorded(device = device, clientRecordId = id, clientRecordVersion = version)
+        } else {
+            Metadata.autoRecorded(device = device, clientRecordId = id, clientRecordVersion = version)
+        }
+        return when (record) {
+            is HeartRateRecord -> HeartRateRecord(
+                startTime = record.startTime,
+                startZoneOffset = record.startZoneOffset,
+                endTime = record.endTime,
+                endZoneOffset = record.endZoneOffset,
+                samples = record.samples,
+                metadata = metadata,
+            )
+            is BloodPressureRecord -> BloodPressureRecord(
+                time = record.time,
+                zoneOffset = record.zoneOffset,
+                systolic = record.systolic,
+                diastolic = record.diastolic,
+                bodyPosition = record.bodyPosition,
+                measurementLocation = record.measurementLocation,
+                metadata = metadata,
+            )
+            is OxygenSaturationRecord -> OxygenSaturationRecord(
+                time = record.time,
+                zoneOffset = record.zoneOffset,
+                percentage = record.percentage,
+                metadata = metadata,
+            )
+            is SkinTemperatureRecord -> SkinTemperatureRecord(
+                startTime = record.startTime,
+                startZoneOffset = record.startZoneOffset,
+                endTime = record.endTime,
+                endZoneOffset = record.endZoneOffset,
+                deltas = record.deltas,
+                baseline = record.baseline,
+                measurementLocation = record.measurementLocation,
+                metadata = metadata,
+            )
+            is HeartRateVariabilityRmssdRecord -> HeartRateVariabilityRmssdRecord(
+                time = record.time,
+                zoneOffset = record.zoneOffset,
+                heartRateVariabilityMillis = record.heartRateVariabilityMillis,
+                metadata = metadata,
+            )
+            is BodyFatRecord -> BodyFatRecord(
+                time = record.time,
+                zoneOffset = record.zoneOffset,
+                percentage = record.percentage,
+                metadata = metadata,
+            )
+            is WeightRecord -> WeightRecord(
+                time = record.time,
+                zoneOffset = record.zoneOffset,
+                weight = record.weight,
+                metadata = metadata,
+            )
+            is HeightRecord -> HeightRecord(
+                time = record.time,
+                zoneOffset = record.zoneOffset,
+                height = record.height,
+                metadata = metadata,
+            )
+            is BodyWaterMassRecord -> BodyWaterMassRecord(
+                time = record.time,
+                zoneOffset = record.zoneOffset,
+                mass = record.mass,
+                metadata = metadata,
+            )
+            is LeanBodyMassRecord -> LeanBodyMassRecord(
+                time = record.time,
+                zoneOffset = record.zoneOffset,
+                mass = record.mass,
+                metadata = metadata,
+            )
+            is BasalMetabolicRateRecord -> BasalMetabolicRateRecord(
+                time = record.time,
+                zoneOffset = record.zoneOffset,
+                basalMetabolicRate = record.basalMetabolicRate,
+                metadata = metadata,
+            )
+            is StepsRecord -> StepsRecord(
+                count = record.count,
+                startTime = record.startTime,
+                startZoneOffset = record.startZoneOffset,
+                endTime = record.endTime,
+                endZoneOffset = record.endZoneOffset,
+                metadata = metadata,
+            )
+            is SleepSessionRecord -> SleepSessionRecord(
+                startTime = record.startTime,
+                startZoneOffset = record.startZoneOffset,
+                endTime = record.endTime,
+                endZoneOffset = record.endZoneOffset,
+                stages = record.stages,
+                metadata = metadata,
+            )
+            else -> throw IllegalArgumentException("Unsupported Health Connect record type: ${record::class.qualifiedName}")
+        }
+    }
 
     private fun mapBout(
-        dayEpoch: Long,
         bout: SleepBout,
         stageEpochs: List<SleepStageEpoch>,
         zone: ZoneId,
     ): SleepSessionRecord? {
         if (bout.endMs <= bout.startMs) return null
-        val start = Instant.ofEpochMilli(bout.startMs)
-        val end = Instant.ofEpochMilli(bout.endMs)
         val mlStages = buildMlStages(bout.startMs, bout.endMs, stageEpochs)
         val hasMlStages = mlStages.isNotEmpty()
+        if (bout.ongoing && !hasMlStages) return null
+        val start = Instant.ofEpochMilli(bout.startMs)
+        val end = if (bout.ongoing && hasMlStages) {
+            mlStages.last().endTime
+        } else {
+            Instant.ofEpochMilli(bout.endMs)
+        }
         val stages = if (hasMlStages) mlStages else buildSegmentStages(bout)
         if (stages.none { it.stage != SleepSessionRecord.STAGE_TYPE_AWAKE }) return null
         val version = if (hasMlStages) {
@@ -433,22 +661,28 @@ object HealthConnectMapper {
             endTime = end,
             endZoneOffset = offsetAt(zone, end),
             stages = stages,
-            metadata = autoMeta(clientRecordIdForSleepBout(dayEpoch, bout.startMs), version = version),
+            metadata = autoMeta(clientRecordIdForSleepBout(bout.startMs), version = version),
         )
     }
+
+    private fun clampMlEpochs(
+        boutStartMs: Long,
+        boutEndMs: Long,
+        epochs: List<SleepStageEpoch>,
+    ): List<Triple<Long, Long, SleepStage>> = epochs
+        .sortedBy { it.epochStartMs }
+        .mapNotNull { ep ->
+            val s = maxOf(ep.epochStartMs, boutStartMs)
+            val e = minOf(ep.epochStartMs + STAGE_EPOCH_MS, boutEndMs)
+            if (e <= s) null else Triple(s, e, ep.stage)
+        }
 
     private fun buildMlStages(
         boutStartMs: Long,
         boutEndMs: Long,
         epochs: List<SleepStageEpoch>,
     ): List<SleepSessionRecord.Stage> {
-        val clamped = epochs
-            .sortedBy { it.epochStartMs }
-            .mapNotNull { ep ->
-                val s = maxOf(ep.epochStartMs, boutStartMs)
-                val e = minOf(ep.epochStartMs + STAGE_EPOCH_MS, boutEndMs)
-                if (e <= s) null else Triple(s, e, ep.stage)
-            }
+        val clamped = clampMlEpochs(boutStartMs, boutEndMs, epochs)
         if (clamped.isEmpty()) return emptyList()
 
         val merged = mutableListOf<SleepSessionRecord.Stage>()

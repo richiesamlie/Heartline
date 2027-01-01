@@ -16,8 +16,6 @@ import com.heartline.phone.data.RecordRepository
 import com.heartline.phone.data.SettingsRepository
 import com.heartline.shared.profile.UserProfile
 import com.heartline.shared.sleep.SleepAnalyzer
-import com.heartline.shared.sleep.SleepStage
-import com.heartline.shared.sleep.SleepStageEpoch
 import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
@@ -128,7 +126,7 @@ class HealthConnectSyncManager(
         enabledCache.set(on)
         val updated = refreshStatusLocked()
         if (on && updated.availability == HealthConnectAvailability.AVAILABLE && updated.hasAnyWritePermission) {
-            return@withLock runSyncAllLocked(importProfile = updated.importProfile)
+            return@withLock runSyncAllLocked(importProfile = updated.importProfile, forceRewrite = false)
         }
         updated
     }
@@ -146,16 +144,16 @@ class HealthConnectSyncManager(
         prefs.recordPermissionOutcome(grantedAny = relevant)
         val updated = refreshStatusLocked()
         if (updated.enabled && updated.availability == HealthConnectAvailability.AVAILABLE && updated.hasAnyWritePermission) {
-            return@withLock runSyncAllLocked(importProfile = updated.importProfile)
+            return@withLock runSyncAllLocked(importProfile = updated.importProfile, forceRewrite = false)
         }
         updated
     }
 
-    suspend fun syncAll(importProfile: Boolean = false): HealthConnectStatus = lock.withLock {
-        runSyncAllLocked(importProfile = importProfile)
+    suspend fun syncAll(importProfile: Boolean = false, forceRewrite: Boolean = false): HealthConnectStatus = lock.withLock {
+        runSyncAllLocked(importProfile = importProfile, forceRewrite = forceRewrite)
     }
 
-    private suspend fun runSyncAllLocked(importProfile: Boolean): HealthConnectStatus {
+    private suspend fun runSyncAllLocked(importProfile: Boolean, forceRewrite: Boolean): HealthConnectStatus {
         val current = refreshStatusLocked(syncing = true)
         if (!current.enabled || current.availability != HealthConnectAvailability.AVAILABLE || !current.hasAnyWritePermission) {
             return refreshStatusLocked(syncing = false)
@@ -164,6 +162,8 @@ class HealthConnectSyncManager(
         val nowMs = now()
         val fromMs = alignedLookbackStart(nowMs, FULL_SYNC_LOOKBACK_DAYS * DAY_MS, z)
         return try {
+            val migratedWritten = migrateLegacySleepIfNeededLocked(current.grantedPermissions, nowMs, z)
+
             val all = mutableListOf<Record>()
             records.all().forEach { rec -> all.addAll(HealthConnectMapper.fromRecord(rec, z)) }
 
@@ -186,8 +186,8 @@ class HealthConnectSyncManager(
             bg.sleep.forEach { day ->
                 val stages = stagesByDay[day.day].orEmpty()
                 val main = day.main
-                if (main != null && isAllWakeStaged(stages)) {
-                    staleSleepIds += HealthConnectMapper.clientRecordIdForSleepBout(day.day, main.startMs)
+                if (main != null && HealthConnectMapper.isAllWakeStaged(main, stages)) {
+                    staleSleepIds += HealthConnectMapper.clientRecordIdForSleepBout(main.startMs)
                 }
                 all.addAll(HealthConnectMapper.fromSleepDay(day, stages, z))
             }
@@ -195,15 +195,19 @@ class HealthConnectSyncManager(
             val permitted = HealthConnectMapper.deduplicate(
                 all.filter { HealthConnectPermissions.writePermissionFor(it) in current.grantedPermissions },
             )
-            if (permitted.isNotEmpty()) {
-                gateway.insertRecords(permitted)
-            }
+            val written = writeChangedRecordsLocked(
+                permitted = permitted,
+                nowMs = nowMs,
+                forceRewrite = forceRewrite,
+                pruneToPermitted = true,
+            )
+            val totalWritten = if (forceRewrite) written else migratedWritten + written
             deleteStaleAllWakeSleep(current.grantedPermissions, staleSleepIds)
             if (importProfile && current.importProfile) {
                 importProfileLocked(current.grantedPermissions, nowMs)
             }
-            prefs.recordSyncSuccess(nowMs, permitted.size)
-            HLog.i(TAG, "full sync wrote ${permitted.size} record(s)")
+            prefs.recordSyncSuccess(nowMs, totalWritten)
+            HLog.i(TAG, "full sync wrote $totalWritten record(s)")
             refreshStatusLocked(syncing = false)
         } catch (e: CancellationException) {
             refreshStatusLocked(syncing = false)
@@ -255,13 +259,14 @@ class HealthConnectSyncManager(
         val granted = gateway.grantedPermissions()
         if (granted.isEmpty()) return@withLock
         val record = records.get(recordId) ?: return@withLock
+        val nowMs = now()
         try {
             val mapped = HealthConnectMapper.fromRecord(record, zone())
                 .filter { HealthConnectPermissions.writePermissionFor(it) in granted }
-            if (mapped.isNotEmpty()) {
-                gateway.insertRecords(mapped)
-                prefs.recordSyncSuccess(now(), mapped.size)
-                HLog.i(TAG, "record sync wrote ${mapped.size} record(s) for ${record.kind.name}")
+            val written = writeChangedRecordsLocked(mapped, nowMs)
+            if (written > 0) {
+                prefs.recordSyncSuccess(nowMs, written)
+                HLog.i(TAG, "record sync wrote $written record(s) for ${record.kind.name}")
                 refreshStatusLocked()
             }
         } catch (e: CancellationException) {
@@ -280,9 +285,11 @@ class HealthConnectSyncManager(
         val granted = gateway.grantedPermissions()
         if (granted.isEmpty()) return@withLock
         val nowMs = now()
-        val fromMs = alignedLookbackStart(nowMs, windowMs, zone())
         val z = zone()
+        val fromMs = alignedLookbackStart(nowMs, windowMs, z)
         try {
+            val migratedWritten = migrateLegacySleepIfNeededLocked(granted, nowMs, z)
+
             val batch = mutableListOf<Record>()
             val minutes = heart.minutesBetween(fromMs, Long.MAX_VALUE)
             minutes.groupBy { it.minuteStartMs / HOUR_MS }.forEach { (hour, group) ->
@@ -301,8 +308,8 @@ class HealthConnectSyncManager(
             heart.recentSleepDays(RECENT_SLEEP_DAYS, nowMs, z).forEach { day ->
                 val stages = heart.sleepStagesForDay(day.day)
                 val main = day.main
-                if (main != null && isAllWakeStaged(stages)) {
-                    staleSleepIds += HealthConnectMapper.clientRecordIdForSleepBout(day.day, main.startMs)
+                if (main != null && HealthConnectMapper.isAllWakeStaged(main, stages)) {
+                    staleSleepIds += HealthConnectMapper.clientRecordIdForSleepBout(main.startMs)
                 }
                 batch.addAll(HealthConnectMapper.fromSleepDay(day, stages, z))
             }
@@ -310,10 +317,11 @@ class HealthConnectSyncManager(
             val permitted = HealthConnectMapper.deduplicate(
                 batch.filter { HealthConnectPermissions.writePermissionFor(it) in granted },
             )
-            if (permitted.isNotEmpty()) {
-                gateway.insertRecords(permitted)
-                prefs.recordSyncSuccess(nowMs, permitted.size)
-                HLog.i(TAG, "background sync wrote ${permitted.size} record(s)")
+            val written = writeChangedRecordsLocked(permitted, nowMs)
+            val totalWritten = migratedWritten + written
+            if (totalWritten > 0) {
+                prefs.recordSyncSuccess(nowMs, totalWritten)
+                HLog.i(TAG, "background sync wrote $totalWritten record(s)")
                 refreshStatusLocked()
             }
             deleteStaleAllWakeSleep(granted, staleSleepIds)
@@ -331,31 +339,38 @@ class HealthConnectSyncManager(
         enabledCache.set(p.enabled)
         if (!p.enabled || gateway.availability() != HealthConnectAvailability.AVAILABLE) return@withLock
         val granted = gateway.grantedPermissions()
-        val sleepPerm = HealthConnectPermissions.writePermissions(includeSkinTemp = false)
-            .firstOrNull { it.endsWith("WRITE_SLEEP") } ?: return@withLock
+        val sleepPerm = androidx.health.connect.client.permission.HealthPermission.getWritePermission(SleepSessionRecord::class)
         if (sleepPerm !in granted) return@withLock
         val z = zone()
         val nowMs = now()
         try {
+            val migratedWritten = migrateLegacySleepIfNeededLocked(granted, nowMs, z)
+
             val fromMs = nowMs - FULL_SYNC_LOOKBACK_DAYS * DAY_MS
             val activities = heart.activitiesSinceOnce(fromMs)
             val minutes = heart.minutesBetween(fromMs, Long.MAX_VALUE)
             val day = SleepAnalyzer.groupByDay(SleepAnalyzer.extractBouts(activities, minutes, nowMs), z)
-                .firstOrNull { it.day == dayEpoch } ?: return@withLock
+                .firstOrNull { it.day == dayEpoch }
+            if (day == null) {
+                if (migratedWritten > 0) {
+                    prefs.recordSyncSuccess(nowMs, migratedWritten)
+                    HLog.i(TAG, "sleep sync migrated $migratedWritten record(s) (day=$dayEpoch absent)")
+                    refreshStatusLocked()
+                }
+                return@withLock
+            }
             val stages = heart.sleepStagesForDay(dayEpoch)
             val main = day.main
-            if (main != null && isAllWakeStaged(stages)) {
-                gateway.deleteRecordsByClientIds(
-                    SleepSessionRecord::class,
-                    listOf(HealthConnectMapper.clientRecordIdForSleepBout(day.day, main.startMs)),
-                )
+            if (main != null && HealthConnectMapper.isAllWakeStaged(main, stages)) {
+                deleteStaleAllWakeSleep(granted, listOf(HealthConnectMapper.clientRecordIdForSleepBout(main.startMs)))
                 HLog.i(TAG, "sleep sync cleared all-wake session for day=$dayEpoch")
             }
             val mapped = HealthConnectMapper.fromSleepDay(day, stages, z)
-            if (mapped.isNotEmpty()) {
-                gateway.insertRecords(mapped)
-                prefs.recordSyncSuccess(nowMs, mapped.size)
-                HLog.i(TAG, "sleep sync wrote ${mapped.size} record(s) for day=$dayEpoch")
+            val written = writeChangedRecordsLocked(mapped, nowMs)
+            val totalWritten = migratedWritten + written
+            if (totalWritten > 0) {
+                prefs.recordSyncSuccess(nowMs, totalWritten)
+                HLog.i(TAG, "sleep sync wrote $totalWritten record(s) for day=$dayEpoch")
                 refreshStatusLocked()
             }
         } catch (e: CancellationException) {
@@ -367,15 +382,79 @@ class HealthConnectSyncManager(
         }
     }
 
-    private fun isAllWakeStaged(stages: List<SleepStageEpoch>): Boolean =
-        stages.isNotEmpty() && stages.all { it.stage == SleepStage.WAKE }
+    private suspend fun migrateLegacySleepIfNeededLocked(granted: Set<String>, nowMs: Long, z: ZoneId): Int {
+        val sleepPerm = androidx.health.connect.client.permission.HealthPermission.getWritePermission(SleepSessionRecord::class)
+        if (sleepPerm !in granted || prefs.isLegacySleepMigrated()) return 0
+
+        val bg = heart.backgroundAll(nowMs, z)
+        val stagesByDay = heart.allSleepStages().groupBy({ it.first }, { it.second })
+        val newRecords = mutableListOf<Record>()
+        val legacyIds = mutableListOf<String>()
+        bg.sleep.forEach { day ->
+            val stages = stagesByDay[day.day].orEmpty()
+            newRecords.addAll(HealthConnectMapper.fromSleepDay(day, stages, z))
+            for (bout in listOfNotNull(day.main) + day.naps) {
+                legacyIds += HealthConnectMapper.legacyClientRecordIdForSleepBout(day.day - 1L, bout.startMs)
+                legacyIds += HealthConnectMapper.legacyClientRecordIdForSleepBout(day.day, bout.startMs)
+                legacyIds += HealthConnectMapper.legacyClientRecordIdForSleepBout(day.day + 1L, bout.startMs)
+            }
+        }
+        // Write stable IDs first so an interrupted migration never leaves a gap.
+        val migratedWritten = if (newRecords.isNotEmpty()) {
+            writeChangedRecordsLocked(HealthConnectMapper.deduplicate(newRecords), nowMs)
+        } else {
+            0
+        }
+        if (legacyIds.isNotEmpty()) {
+            gateway.deleteRecordsByClientIds(SleepSessionRecord::class, legacyIds.distinct())
+        }
+        prefs.markLegacySleepMigrated()
+        return migratedWritten
+    }
+
+    private suspend fun writeChangedRecordsLocked(
+        permitted: List<Record>,
+        nowMs: Long,
+        forceRewrite: Boolean = false,
+        pruneToPermitted: Boolean = false,
+    ): Int {
+        if (permitted.isEmpty() && !pruneToPermitted) return 0
+        val currentState = prefs.readSyncState()
+        val toWrite = mutableListOf<Record>()
+        val updates = LinkedHashMap<String, SyncRecordState>()
+        val retainKeys = if (pruneToPermitted) HashSet<String>(permitted.size) else null
+
+        for (record in permitted) {
+            val key = HealthConnectMapper.syncKey(record)
+            if (key == null) {
+                toWrite += record
+                continue
+            }
+            retainKeys?.add(key)
+            val hash = HealthConnectMapper.fingerprint(record)
+            val prev = currentState[key]
+            if (!forceRewrite && prev != null && prev.hash == hash) continue
+            val nextVersion = maxOf((prev?.version ?: 0L) + 1L, nowMs, record.metadata.clientRecordVersion)
+            toWrite += HealthConnectMapper.withVersion(record, nextVersion)
+            updates[key] = SyncRecordState(hash = hash, version = nextVersion)
+        }
+
+        if (toWrite.isNotEmpty()) {
+            gateway.insertRecords(toWrite)
+        }
+        if (updates.isNotEmpty() || retainKeys != null) {
+            prefs.putSyncState(updates, retainKeys = retainKeys)
+        }
+        return toWrite.size
+    }
 
     private suspend fun deleteStaleAllWakeSleep(granted: Set<String>, staleIds: List<String>) {
         if (staleIds.isEmpty()) return
-        val sleepPerm = HealthConnectPermissions.writePermissions(includeSkinTemp = false)
-            .firstOrNull { it.endsWith("WRITE_SLEEP") } ?: return
+        val sleepPerm = androidx.health.connect.client.permission.HealthPermission.getWritePermission(SleepSessionRecord::class)
         if (sleepPerm !in granted) return
-        gateway.deleteRecordsByClientIds(SleepSessionRecord::class, staleIds.distinct())
+        val distinctIds = staleIds.distinct()
+        gateway.deleteRecordsByClientIds(SleepSessionRecord::class, distinctIds)
+        prefs.removeSyncStateKeys(distinctIds.map { "${SleepSessionRecord::class.simpleName}:$it" })
     }
 
     suspend fun deleteRecord(record: HealthRecord): Unit = lock.withLock {
@@ -383,15 +462,18 @@ class HealthConnectSyncManager(
         val granted = gateway.grantedPermissions()
         if (granted.isEmpty()) return@withLock
         val idMap = HealthConnectMapper.clientRecordIdsForRecord(record)
+        val keysToRemove = mutableListOf<String>()
         idMap.forEach { (type, ids) ->
             val perm = androidx.health.connect.client.permission.HealthPermission.getWritePermission(type)
             if (perm !in granted) return@forEach
+            ids.forEach { keysToRemove += "${type.simpleName}:$it" }
             runCatching { gateway.deleteRecordsByClientIds(type, ids) }
                 .onFailure { t ->
                     if (t is CancellationException) throw t
                     HLog.w(TAG, "failed deleting ${type.simpleName} for ${record.id}", t)
                 }
         }
+        prefs.removeSyncStateKeys(keysToRemove)
     }
 
     suspend fun deleteAll(resetPrefs: Boolean): Unit = lock.withLock {
@@ -411,6 +493,8 @@ class HealthConnectSyncManager(
         if (resetPrefs) {
             prefs.reset()
             enabledCache.set(false)
+        } else {
+            prefs.clearSyncState()
         }
         refreshStatusLocked(syncing = false)
     }

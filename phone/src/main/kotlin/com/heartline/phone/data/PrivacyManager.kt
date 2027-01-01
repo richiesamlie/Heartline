@@ -45,6 +45,7 @@ class PrivacyManager(
     private val onClearSleepCache: suspend () -> Unit = {},
     private val onClearPendingAcks: () -> Unit = {},
     private val onCancelWork: (Boolean) -> Unit = {},
+    private val onCancelRecordWork: (String) -> Unit = {},
     private val onDeleteHealthConnectRecord: suspend (HealthRecord) -> Unit = {},
     private val onEraseHealthConnect: suspend (Boolean) -> Unit = {},
 ) {
@@ -60,6 +61,7 @@ class PrivacyManager(
     /** Called under the sync engine lock to avoid interleaving with an incoming wave or summary. */
     suspend fun deleteRecord(id: String) = withContext(Dispatchers.IO + NonCancellable) {
         val record = records.get(id) ?: return@withContext
+        onCancelRecordWork(id)
         val reading = record.summary as? RecordSummary.BloodPressure
         val request = Erasure(UUID.randomUUID().toString(), EraseScope.RECORD, System.currentTimeMillis(), id, reading?.sessionId)
         if (reading != null) {
@@ -70,11 +72,11 @@ class PrivacyManager(
             notifications.cancel(LEGACY_BP_SAFETY_ID)
         }
         clearExports()
+        queue.remember(request)
+        records.delete(id)
         runCatching { onDeleteHealthConnectRecord(record) }.onFailure {
             if (it is CancellationException) throw it
         }
-        queue.remember(request)
-        records.delete(id)
         queue.retry()
     }
 
@@ -110,9 +112,6 @@ class PrivacyManager(
         val request = Erasure(UUID.randomUUID().toString(), kind, System.currentTimeMillis())
         queue.remember(request)
         onCancelWork(kind == EraseScope.RESET)
-        runCatching { onEraseHealthConnect(kind == EraseScope.RESET) }.onFailure {
-            if (it is CancellationException) throw it
-        }
         onEraseEmergency(kind == EraseScope.RESET)
         val alerts = heart.alerts.first()
         clearExports()
@@ -130,6 +129,9 @@ class PrivacyManager(
         notifications.cancel(PhoneNotifier.WEEKLY_ID)
         notifications.cancel(PhoneNotifier.DAILY_ID)
         notifications.cancel(PhoneNotifier.CALIBRATION_ID)
+        runCatching { onEraseHealthConnect(kind == EraseScope.RESET) }.onFailure {
+            if (it is CancellationException) throw it
+        }
         if (kind == EraseScope.RESET) {
             diagnostics.clearLocalLogs()
             diagnostics.reset()

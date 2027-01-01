@@ -300,4 +300,115 @@ class HealthConnectMapperTest {
         assertEquals(1, withNap.size)
         assertEquals(nap.startMs, withNap.single().startTime.toEpochMilli())
     }
+
+    @Test
+    fun ongoingSleepBoutsAreSkippedWithoutMlAndCappedWithEarlyWakeMl() {
+        val start = baseMs
+        val nowMs = baseMs + 10 * 30_000L
+        val ongoing = SleepBout(
+            startMs = start,
+            endMs = nowMs,
+            asleepMs = nowMs - start,
+            awakeMs = 0L,
+            wakeupCount = 0,
+            segments = listOf(SleepSegment(start, nowMs, SleepSegmentKind.ASLEEP)),
+            precision = SleepPrecision.EXACT,
+            ongoing = true,
+        )
+        assertTrue(HealthConnectMapper.fromSleepDay(SleepDay(20_797L, ongoing), emptyList(), zone).isEmpty())
+
+        val earlyWakeEpochs = listOf(
+            SleepStageEpoch(start, SleepStage.LIGHT, 0f, 1f, 0f, 0f),
+            SleepStageEpoch(start + 30_000L, SleepStage.DEEP, 0f, 0f, 1f, 0f),
+        )
+        val mapped = HealthConnectMapper.fromSleepDay(SleepDay(20_797L, ongoing), earlyWakeEpochs, zone).single()
+        assertEquals(start + 60_000L, mapped.endTime.toEpochMilli())
+        assertEquals("hl:sleep:$start", mapped.metadata.clientRecordId)
+    }
+
+    @Test
+    fun sleepIdIsStableAcrossDayBoundaryAndAllWakeClampsToBout() {
+        val start = baseMs
+        val end = baseMs + 4 * 30_000L
+        val bout = SleepBout(
+            startMs = start,
+            endMs = end,
+            asleepMs = end - start,
+            awakeMs = 0L,
+            wakeupCount = 0,
+            segments = listOf(SleepSegment(start, end, SleepSegmentKind.ASLEEP)),
+            precision = SleepPrecision.EXACT,
+        )
+        val day1 = HealthConnectMapper.fromSleepDay(SleepDay(20_797L, bout), emptyList(), zone).single()
+        val day2 = HealthConnectMapper.fromSleepDay(SleepDay(20_798L, bout), emptyList(), zone).single()
+        assertEquals("hl:sleep:$start", day1.metadata.clientRecordId)
+        assertEquals(day1.metadata.clientRecordId, day2.metadata.clientRecordId)
+        assertEquals(HealthConnectMapper.fingerprint(day1), HealthConnectMapper.fingerprint(day2))
+
+        val outsideOnlyWake = listOf(SleepStageEpoch(start - 60_000L, SleepStage.WAKE, 1f, 0f, 0f, 0f))
+        assertTrue(!HealthConnectMapper.isAllWakeStaged(bout, outsideOnlyWake))
+        assertEquals(1, HealthConnectMapper.fromSleepDay(SleepDay(20_797L, bout), outsideOnlyWake, zone).size)
+
+        val insideWake = listOf(SleepStageEpoch(start + 30_000L, SleepStage.WAKE, 1f, 0f, 0f, 0f))
+        assertTrue(HealthConnectMapper.isAllWakeStaged(bout, insideWake))
+        assertTrue(HealthConnectMapper.fromSleepDay(SleepDay(20_797L, bout), insideWake, zone).isEmpty())
+    }
+
+    @Test
+    fun fingerprintIgnoresVersionAndWithVersionRoundTripsAll13RecordTypes() {
+        val hourBucket = baseMs / 3_600_000L
+        val m0 = hourBucket * 3_600_000L
+        val sleepStart = baseMs
+        val sleepEnd = baseMs + 4 * 30_000L
+        val sleepBout = SleepBout(
+            startMs = sleepStart,
+            endMs = sleepEnd,
+            asleepMs = sleepEnd - sleepStart,
+            awakeMs = 0L,
+            wakeupCount = 0,
+            segments = listOf(SleepSegment(sleepStart, sleepEnd, SleepSegmentKind.ASLEEP)),
+            precision = SleepPrecision.EXACT,
+        )
+        val allTypes = buildList {
+            addAll(HealthConnectMapper.fromRecord(HealthRecord("hr-1", RecordKind.HEART_RATE, baseMs, 30_000L, 1, 30, RecordSummary.HeartRate(72, 68, 76, 30)), zone))
+            addAll(HealthConnectMapper.fromRecord(HealthRecord("bp-1", RecordKind.BLOOD_PRESSURE, baseMs, 20_000L, 100, 2000, RecordSummary.BloodPressure(122, 78, 70)), zone))
+            addAll(HealthConnectMapper.fromRecord(HealthRecord("s-1", RecordKind.SPO2, baseMs, 10_000L, 1, 10, RecordSummary.Spo2(98, 70, false)), zone))
+            addAll(HealthConnectMapper.fromRecord(HealthRecord("st-1", RecordKind.STRESS, baseMs, 60_000L, 1, 60, RecordSummary.Stress(40, 48.5)), zone))
+            addAll(
+                HealthConnectMapper.fromRecord(
+                    HealthRecord(
+                        "bc-1",
+                        RecordKind.BODY_COMPOSITION,
+                        baseMs,
+                        5_000L,
+                        1,
+                        1,
+                        RecordSummary.BodyComposition(18.5f, 31.2f, 41.0f, 1650, weightKg = 70.0f, heightCm = 175.0f, fatFreeMassKg = 57.0f),
+                    ),
+                    zone,
+                ),
+            )
+            add(HealthConnectMapper.fromHrHour(hourBucket, listOf(HrMinute(m0, 62, 60, 65, steps = 45)), zone).filterIsInstance<StepsRecord>().single())
+            add(HealthConnectMapper.fromTempDay(20_000L, listOf(TempSample(m0, 33.0f, 22.0f, HrContext.SLEEP)), baselineC = 33.0, zone = zone)!!)
+            addAll(HealthConnectMapper.fromSleepDay(SleepDay(20_797L, sleepBout), emptyList(), zone))
+        }
+        assertEquals(13, allTypes.map { it::class }.toSet().size)
+
+        allTypes.forEach { record ->
+            val h1 = HealthConnectMapper.fingerprint(record)
+            val bumped = HealthConnectMapper.withVersion(record, 1_790_000_000_123L)
+            assertEquals("version must match for ${record::class.simpleName}", 1_790_000_000_123L, bumped.metadata.clientRecordVersion)
+            assertEquals("recordingMethod changed for ${record::class.simpleName}", record.metadata.recordingMethod, bumped.metadata.recordingMethod)
+            assertEquals("clientRecordId changed for ${record::class.simpleName}", record.metadata.clientRecordId, bumped.metadata.clientRecordId)
+            assertEquals("device changed for ${record::class.simpleName}", record.metadata.device, bumped.metadata.device)
+            assertEquals("fingerprint must ignore version for ${record::class.simpleName}", h1, HealthConnectMapper.fingerprint(bumped))
+        }
+
+        // Changing a semantic field (even with same stage count) changes the fingerprint.
+        val lightEpochs = List(4) { i -> SleepStageEpoch(sleepStart + i * 30_000L, SleepStage.LIGHT, 0f, 1f, 0f, 0f) }
+        val deepEpochs = List(4) { i -> SleepStageEpoch(sleepStart + i * 30_000L, SleepStage.DEEP, 0f, 0f, 1f, 0f) }
+        val lightRec = HealthConnectMapper.fromSleepDay(SleepDay(20_797L, sleepBout), lightEpochs, zone).single()
+        val deepRec = HealthConnectMapper.fromSleepDay(SleepDay(20_797L, sleepBout), deepEpochs, zone).single()
+        assertTrue(HealthConnectMapper.fingerprint(lightRec) != HealthConnectMapper.fingerprint(deepRec))
+    }
 }

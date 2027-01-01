@@ -144,6 +144,9 @@ val phoneModule = module {
                 com.heartline.phone.healthconnect.HealthConnectSyncWorker.cancelAll(androidContext())
                 if (reset) com.heartline.phone.update.UpdateDownloadWorker.cancel(androidContext())
             },
+            onCancelRecordWork = { id ->
+                com.heartline.phone.healthconnect.HealthConnectSyncWorker.cancelRecord(androidContext(), id)
+            },
             onDeleteHealthConnectRecord = { record ->
                 get<com.heartline.phone.healthconnect.HealthConnectSyncManager>().deleteRecord(record)
             },

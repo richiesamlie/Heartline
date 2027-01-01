@@ -38,6 +38,9 @@ data class HealthConnectSettings(
     val deniedAttempts: Int = 0,
 )
 
+/** Per-record content digest and last written monotonic Health Connect version. */
+internal data class SyncRecordState(val hash: String, val version: Long)
+
 class HealthConnectPrefs internal constructor(
     private val store: DataStore<Preferences>,
 ) {
@@ -50,6 +53,8 @@ class HealthConnectPrefs internal constructor(
         val LAST_SYNCED_COUNT = intPreferencesKey("last_synced_count")
         val LAST_ERROR = stringPreferencesKey("last_error")
         val DENIED_ATTEMPTS = intPreferencesKey("denied_attempts")
+        val LEGACY_SLEEP_MIGRATED = booleanPreferencesKey("legacy_sleep_migrated")
+        val SYNC_FINGERPRINTS = stringPreferencesKey("sync_fingerprints")
     }
 
     val settings: Flow<HealthConnectSettings> = store.data.map { p ->
@@ -100,7 +105,78 @@ class HealthConnectPrefs internal constructor(
         }
     }
 
+    suspend fun isLegacySleepMigrated(): Boolean =
+        store.data.first()[Keys.LEGACY_SLEEP_MIGRATED] ?: false
+
+    suspend fun markLegacySleepMigrated() {
+        store.edit { it[Keys.LEGACY_SLEEP_MIGRATED] = true }
+    }
+
+    internal suspend fun readSyncState(): Map<String, SyncRecordState> =
+        decodeSyncState(store.data.first()[Keys.SYNC_FINGERPRINTS])
+
+    internal suspend fun putSyncState(
+        updates: Map<String, SyncRecordState>,
+        retainKeys: Set<String>? = null,
+    ) {
+        if (updates.isEmpty() && retainKeys == null) return
+        store.edit { prefs ->
+            val current = decodeSyncState(prefs[Keys.SYNC_FINGERPRINTS]).toMutableMap()
+            current.putAll(updates)
+            val next = if (retainKeys != null) {
+                current.filterKeys { it in retainKeys }
+            } else {
+                current
+            }
+            if (next.isEmpty()) {
+                prefs.remove(Keys.SYNC_FINGERPRINTS)
+            } else {
+                prefs[Keys.SYNC_FINGERPRINTS] = encodeSyncState(next)
+            }
+        }
+    }
+
+    internal suspend fun removeSyncStateKeys(keys: Collection<String>) {
+        if (keys.isEmpty()) return
+        store.edit { prefs ->
+            val current = decodeSyncState(prefs[Keys.SYNC_FINGERPRINTS]).toMutableMap()
+            var changed = false
+            for (k in keys) {
+                if (current.remove(k) != null) changed = true
+            }
+            if (changed) {
+                if (current.isEmpty()) {
+                    prefs.remove(Keys.SYNC_FINGERPRINTS)
+                } else {
+                    prefs[Keys.SYNC_FINGERPRINTS] = encodeSyncState(current)
+                }
+            }
+        }
+    }
+
+    internal suspend fun clearSyncState() {
+        store.edit { it.remove(Keys.SYNC_FINGERPRINTS) }
+    }
+
     suspend fun reset() {
         store.edit { it.clear() }
     }
+
+    private fun decodeSyncState(raw: String?): Map<String, SyncRecordState> {
+        if (raw.isNullOrEmpty()) return emptyMap()
+        val out = LinkedHashMap<String, SyncRecordState>()
+        for (line in raw.lineSequence()) {
+            if (line.isEmpty()) continue
+            val parts = line.split('\t')
+            if (parts.size != 3) continue
+            val version = parts[2].toLongOrNull() ?: continue
+            out[parts[0]] = SyncRecordState(hash = parts[1], version = version)
+        }
+        return out
+    }
+
+    private fun encodeSyncState(map: Map<String, SyncRecordState>): String =
+        map.entries.sortedBy { it.key }.joinToString("\n") { (key, state) ->
+            "$key\t${state.hash}\t${state.version}"
+        }
 }

@@ -229,4 +229,49 @@ class Wave4aBpHardeningTest {
         val farEst = BpEstimator.estimate(cal, farDelta, 1_000L, peerFeatures = measBase.copy(perfusionIndex = 0.63)) as BpOutcome.Ok
         assertTrue(farEst.estimate.channels.single().parts["extrapolation"]!!.isFinite())
     }
+
+    @Test
+    fun watchBpBeyondCalibrationFlagsDiastolicClampAndCalibrationSpanDrift() {
+        val baseWave = SyntheticPpg.generate(25.0, 72.0, 0.55, seed = 21)
+        val baseFv = PpgFeatures.extract(baseWave, 100)!!
+
+        // 1. DIASTOLIC_LIMITS lower clamp (rawDia=32 clamped to 35).
+        val lowDiaCal = BpCalibration(
+            "low-dia",
+            0L,
+            (1..3).map { CalibrationPoint(baseFv, 95, 42, 72) }
+        )
+        val clampedEst = (BpEstimator.estimate(lowDiaCal, baseFv, 1_000L, hydrostaticMmHg = 10.0) as BpOutcome.Ok).estimate
+        assertEquals(35, clampedEst.diastolic)
+        assertTrue("rawDia=32 clamped to 35 must flag beyondCalibration", clampedEst.beyondCalibration)
+
+        // 2. Calibration span breach on diastolic alone: with BEYOND_DELTA_SYS=20 and BEYOND_DELTA_DIA=14,
+        // hydro=16 shifts rawSys to 104 (within 100..140) and rawDia to 64 (strictly below 80 - 14 = 66).
+        val spanCal = BpCalibration(
+            "dia-span",
+            0L,
+            listOf(
+                CalibrationPoint(baseFv, 120, 80, 72),
+                CalibrationPoint(baseFv, 121, 80, 72),
+                CalibrationPoint(baseFv, 119, 80, 72)
+            )
+        )
+        val spanEst = (BpEstimator.estimate(spanCal, baseFv, 1_000L, hydrostaticMmHg = 16.0) as BpOutcome.Ok).estimate
+        assertTrue("rawDia=64 outside [66, 94] must flag beyondCalibration", spanEst.beyondCalibration)
+
+        // Verify fitted model carries minDia and maxDia.
+        val fitted = BpEstimator.fit(spanCal, 1_000L)
+        assertEquals(80.0, fitted.minDia, 1e-6)
+        assertEquals(80.0, fitted.maxDia, 1e-6)
+
+        // 3. Pulse-pressure clamp (diastolic clamped to systolic - 15).
+        val narrowPpCal = BpCalibration(
+            "narrow-pp",
+            0L,
+            (1..3).map { CalibrationPoint(baseFv, 100, 90, 72) }
+        )
+        val ppEst = (BpEstimator.estimate(narrowPpCal, baseFv, 1_000L) as BpOutcome.Ok).estimate
+        assertEquals(85, ppEst.diastolic)
+        assertTrue("diastolic clamped to systolic - 15 must flag beyondCalibration", ppEst.beyondCalibration)
+    }
 }

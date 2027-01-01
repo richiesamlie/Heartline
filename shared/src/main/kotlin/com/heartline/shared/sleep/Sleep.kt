@@ -53,7 +53,8 @@ data class SleepBout(
     val awakeMs: Long,
     val wakeupCount: Int,
     val segments: List<SleepSegment>,
-    val precision: SleepPrecision
+    val precision: SleepPrecision,
+    val ongoing: Boolean = false
 ) {
     val totalSpanMs: Long get() = (endMs - startMs).coerceAtLeast(0L)
 
@@ -279,6 +280,8 @@ object SleepAnalyzer {
         return (exactBouts + fallbackBouts).sortedBy { it.startMs }
     }
 
+    private data class RawInterval(val startMs: Long, val endMs: Long, val ongoing: Boolean = false)
+
     private fun extractExactBouts(changes: List<ActivityChange>, sortedMinutes: List<HrMinute>, nowMs: Long): List<SleepBout> {
         if (changes.isEmpty()) return emptyList()
         // Deduplicate same timestamp (last entry wins), then collapse consecutive identical states.
@@ -295,7 +298,7 @@ object SleepAnalyzer {
             if (collapsed.lastOrNull()?.activity != c.activity) collapsed += c
         }
 
-        val rawIntervals = mutableListOf<Pair<Long, Long>>()
+        val rawIntervals = mutableListOf<RawInterval>()
         var sleepStart: Long? = null
         for (c in collapsed) {
             if (c.activity == WatchActivity.ASLEEP) {
@@ -303,11 +306,11 @@ object SleepAnalyzer {
             } else if (sleepStart != null) {
                 if (c.atMs > sleepStart) {
                     if (c.atMs - MAX_OPEN_SLEEP_MS <= sleepStart) {
-                        rawIntervals += sleepStart to c.atMs
+                        rawIntervals += RawInterval(sleepStart, c.atMs)
                     } else {
                         val endByMinute = findOpenWakeMinute(sortedMinutes, sleepStart, nowMs, upperBoundMs = c.atMs)
                         if (endByMinute != null && endByMinute - MAX_OPEN_SLEEP_MS <= sleepStart) {
-                            rawIntervals += sleepStart to endByMinute
+                            rawIntervals += RawInterval(sleepStart, endByMinute)
                         }
                     }
                 }
@@ -318,7 +321,7 @@ object SleepAnalyzer {
             val endByMinute = findOpenWakeMinute(sortedMinutes, sleepStart, nowMs)
             val candidateEnd = endByMinute ?: nowMs
             if (candidateEnd > sleepStart && candidateEnd - sleepStart <= MAX_OPEN_SLEEP_MS) {
-                rawIntervals += sleepStart to candidateEnd
+                rawIntervals += RawInterval(sleepStart, candidateEnd, ongoing = endByMinute == null)
             }
         }
         return mergeIntervals(rawIntervals, SleepPrecision.EXACT)
@@ -356,7 +359,7 @@ object SleepAnalyzer {
         if (uncovered.isEmpty()) return emptyList()
 
         // Group sparse HR sleep minutes (polls every 5–10 min) into raw asleep intervals.
-        val rawIntervals = mutableListOf<Pair<Long, Long>>()
+        val rawIntervals = mutableListOf<RawInterval>()
         var start = uncovered.first().minuteStartMs
         var end = start + MINUTE_MS
         for (i in 1 until uncovered.size) {
@@ -365,18 +368,18 @@ object SleepAnalyzer {
             if (gap <= HR_MINUTE_CONTIGUOUS_GAP_MS) {
                 end = maxOf(end, m.minuteStartMs + MINUTE_MS)
             } else {
-                rawIntervals += start to end
+                rawIntervals += RawInterval(start, end)
                 start = m.minuteStartMs
                 end = m.minuteStartMs + MINUTE_MS
             }
         }
-        rawIntervals += start to end
+        rawIntervals += RawInterval(start, end)
         return mergeIntervals(rawIntervals, SleepPrecision.APPROXIMATE)
     }
 
-    private fun mergeIntervals(intervals: List<Pair<Long, Long>>, precision: SleepPrecision): List<SleepBout> {
+    private fun mergeIntervals(intervals: List<RawInterval>, precision: SleepPrecision): List<SleepBout> {
         if (intervals.isEmpty()) return emptyList()
-        val sorted = intervals.filter { it.second > it.first }.sortedBy { it.first }
+        val sorted = intervals.filter { it.endMs > it.startMs }.sortedBy { it.startMs }
         if (sorted.isEmpty()) return emptyList()
 
         val bouts = mutableListOf<SleepBout>()
@@ -388,9 +391,9 @@ object SleepAnalyzer {
             var awakeMs = 0L
             var wakeups = 0
             for (idx in current.indices) {
-                val (s, e) = current[idx]
+                val (s, e, _) = current[idx]
                 if (idx > 0) {
-                    val prevEnd = current[idx - 1].second
+                    val prevEnd = current[idx - 1].endMs
                     if (s > prevEnd) {
                         val gapMs = s - prevEnd
                         segments += SleepSegment(prevEnd, s, SleepSegmentKind.AWAKE)
@@ -403,13 +406,14 @@ object SleepAnalyzer {
             }
             if (asleepMs >= MIN_BOUT_ASLEEP_MS) {
                 bouts += SleepBout(
-                    startMs = current.first().first,
-                    endMs = current.last().second,
+                    startMs = current.first().startMs,
+                    endMs = current.last().endMs,
                     asleepMs = asleepMs,
                     awakeMs = awakeMs,
                     wakeupCount = wakeups,
                     segments = segments,
-                    precision = precision
+                    precision = precision,
+                    ongoing = current.any { it.ongoing }
                 )
             }
         }
@@ -417,13 +421,15 @@ object SleepAnalyzer {
         for (i in 1 until sorted.size) {
             val prev = current.last()
             val next = sorted[i]
-            if (next.first - prev.second <= MAX_WAKE_GAP_MS) {
-                if (next.second > prev.second) {
-                    if (next.first <= prev.second) {
-                        current[current.lastIndex] = prev.first to next.second
+            if (next.startMs - prev.endMs <= MAX_WAKE_GAP_MS) {
+                if (next.endMs > prev.endMs) {
+                    if (next.startMs <= prev.endMs) {
+                        current[current.lastIndex] = RawInterval(prev.startMs, next.endMs, prev.ongoing || next.ongoing)
                     } else {
                         current += next
                     }
+                } else if (next.ongoing && !prev.ongoing) {
+                    current[current.lastIndex] = prev.copy(ongoing = true)
                 }
             } else {
                 flush()
