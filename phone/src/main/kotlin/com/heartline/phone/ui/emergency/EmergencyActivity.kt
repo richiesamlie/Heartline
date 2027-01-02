@@ -22,15 +22,11 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,7 +40,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -55,13 +50,11 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -1173,7 +1166,14 @@ private fun EmergencyScreen(
                                     },
                                 )
                                 if (p.ready) {
-                                    RequestButton {
+                                    RequestButton(
+                                        enabled = canRequestHelp(
+                                            busy = busy,
+                                            pending = pending != null,
+                                            confirm = confirm != null,
+                                            manual = manual != null,
+                                        ),
+                                    ) {
                                         confirmingId = null
                                         confirm = Trigger.SOS
                                     }
@@ -1483,10 +1483,17 @@ private fun EmergencyScreen(
         confirm = null
         confirmingId = null
     }
+    LaunchedEffect(manual != null, config?.ready, confirmingId) {
+        if (shouldDismissConfirmDialog(manual != null, confirmingId, config?.ready == true)) {
+            confirm = null
+            confirmingId = null
+        }
+    }
     confirm?.let { t ->
         val requestId = confirmingId
         var preview by remember(t) { mutableStateOf<Point?>(null) }
         val p = config ?: return@let
+        if (shouldDismissConfirmDialog(manual != null, requestId, p.ready)) return@let
         val preparing = t == Trigger.SOS && requestId == null && ctx.direct(p) && p.locationSelected()
         LaunchedEffect(preparing, p.revision) {
             if (preparing) vm.trackLocation(30_000L) { preview = it }
@@ -1597,53 +1604,30 @@ internal fun ContactReminder() {
     }
 }
 
+internal fun canRequestHelp(
+    busy: Boolean,
+    pending: Boolean,
+    confirm: Boolean,
+    manual: Boolean,
+): Boolean = !busy && !pending && !confirm && !manual
+
+internal fun shouldDismissConfirmDialog(
+    manualActive: Boolean,
+    confirmingId: String?,
+    ready: Boolean,
+): Boolean = manualActive || (confirmingId == null && !ready)
+
 @Composable
-private fun RequestButton(confirm: () -> Unit) {
-    val source = remember { MutableInteractionSource() }
-    val held by source.collectIsPressedAsState()
-    val progress = remember { Animatable(0f) }
-    var completed by remember { mutableStateOf(false) }
-    var showHoldHint by remember { mutableStateOf(false) }
-    LaunchedEffect(held) {
-        if (held) {
-            completed = false
-            showHoldHint = false
-            progress.animateTo(1f, tween(3_000, easing = LinearEasing))
-            completed = true
-            showHoldHint = false
-            confirm()
-        } else {
-            progress.snapTo(0f)
-        }
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Button(
-            onClick = {
-                if (completed) {
-                    completed = false
-                } else {
-                    showHoldHint = true
-                }
-            },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-            interactionSource = source,
-            colors = ButtonDefaults.buttonColors(containerColor = HeartlineTheme.colors.statusAlert),
-        ) {
-            if (held) {
-                CircularProgressIndicator(
-                    progress = { progress.value },
-                    modifier = Modifier.size(22.dp),
-                    color = LocalContentColor.current,
-                )
-            }
-            Text(stringResource(R.string.emergency_action_request_help))
-        }
-        if (showHoldHint) {
-            Text(
-                text = stringResource(R.string.emergency_hold_request_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = HeartlineTheme.colors.onSurfaceVariant,
-            )
-        }
+internal fun RequestButton(
+    enabled: Boolean = true,
+    confirm: () -> Unit,
+) {
+    Button(
+        onClick = confirm,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = HeartlineTheme.colors.statusAlert),
+    ) {
+        Text(stringResource(R.string.emergency_action_request_help))
     }
 }

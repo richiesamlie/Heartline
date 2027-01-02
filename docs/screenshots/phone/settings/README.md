@@ -13,6 +13,8 @@ Settings, updates, what's new, diagnostics, sharing, help and about.
 | **Right-to-left layout with larger text** | <img src="monitoring_rtl_light.png" width="240" alt=""> | <img src="monitoring_rtl_dark.png" width="240" alt=""> |
 | **GPS accuracy check** | <img src="emergency_location_light.png" width="240" alt=""> | <img src="emergency_location_dark.png" width="240" alt=""> |
 | **Emergency contacts, alerts and practice** | <img src="emergency_hub_light.png" width="240" alt=""> | <img src="emergency_hub_dark.png" width="240" alt=""> |
+| **Request help button (enabled and disabled)** | <img src="emergency_request_light.png" width="240" alt=""> | <img src="emergency_request_dark.png" width="240" alt=""> |
+| **Request help button at 2x text size** | <img src="emergency_request_large_font_light.png" width="240" alt=""> | <img src="emergency_request_large_font_dark.png" width="240" alt=""> |
 | **Background monitoring** | <img src="settings_monitoring_light.png" width="240" alt=""> | <img src="settings_monitoring_dark.png" width="240" alt=""> |
 | **Sharing** | <img src="settings_sharing_light.png" width="240" alt=""> | <img src="settings_sharing_dark.png" width="240" alt=""> |
 | **Help & diagnostics and source code** | <img src="settings_help_light.png" width="240" alt=""> | <img src="settings_help_dark.png" width="240" alt=""> |

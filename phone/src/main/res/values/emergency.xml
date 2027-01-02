@@ -126,7 +126,6 @@
     <string name="emergency_action_safe">I\'m okay</string>
     <string name="emergency_action_send_now">Send help now</string>
     <string name="emergency_action_request_help">Request help</string>
-    <string name="emergency_hold_request_hint">Hold for 3 seconds to request help</string>
     <string name="emergency_action_send_draft">Prepare</string>
     <string name="emergency_action_send_direct">Send now</string>
     <string name="emergency_action_prepare_messages">Prepare messages</string>

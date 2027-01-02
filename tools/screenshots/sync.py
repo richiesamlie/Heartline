@@ -157,6 +157,8 @@ PHONE = [
         ("monitoring_rtl", "Right-to-left layout with larger text"),
         ("emergency_location", "GPS accuracy check"),
         ("emergency_hub", "Emergency contacts, alerts and practice"),
+        ("emergency_request", "Request help button (enabled and disabled)"),
+        ("emergency_request_large_font", "Request help button at 2x text size"),
         ("settings_monitoring", "Background monitoring"),
         ("settings_sharing", "Sharing"),
         ("settings_help", "Help & diagnostics and source code"),
