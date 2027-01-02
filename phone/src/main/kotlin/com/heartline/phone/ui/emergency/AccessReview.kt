@@ -74,10 +74,11 @@ internal fun AccessReview(
     val precise = remember(revision) { context.allowed(ACCESS_FINE_LOCATION) }
     val automatic = sms && p.triggers.isNotEmpty()
     val background = remember(revision) {
-        Build.VERSION.SDK_INT < 29 || context.allowed(ACCESS_BACKGROUND_LOCATION)
+        !BuildConfig.DIRECT_SMS || Build.VERSION.SDK_INT < 29 || context.allowed(ACCESS_BACKGROUND_LOCATION)
     }
     val overlayMissing = remember(revision) {
-        context.getSharedPreferences(OVERLAY_PREFS, 0).getBoolean("enabled", false) &&
+        BuildConfig.DIRECT_SMS &&
+            context.getSharedPreferences(OVERLAY_PREFS, 0).getBoolean("enabled", false) &&
             !Settings.canDrawOverlays(context)
     }
     val directMissing = remember(revision, p) {

@@ -106,6 +106,32 @@ class WatchPositionTest {
         position.stop("req-other")
         assertEquals(1, shadowManager.locationUpdateListeners.size)
         position.stop("req-2")
+        // stop("other") must preserve active warming listener for a different session.
+        position.arm("req-3", "phone-1")
+        position.prepare()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, shadowManager.locationUpdateListeners.size)
+        position.stop("other")
+        assertEquals(1, shadowManager.locationUpdateListeners.size)
+        position.stop("req-3")
+        assertTrue(shadowManager.locationUpdateListeners.isEmpty())
+
+        // request() rejects delimiterless payloads, extra segments, and unsafe IDs.
+        position.arm("req-4", "phone-1")
+        position.request("phone-1", "req-4")
+        position.request("phone-1", "req-4|30000|extra")
+        position.request("phone-1", "../bad|30000")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(shadowManager.locationUpdateListeners.isEmpty())
+        position.stopAll()
+
+        // Unarmed prepare(id) ignores stop("other") and cleans up on stop(id).
+        position.prepare("req-a")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, shadowManager.locationUpdateListeners.size)
+        position.stop("other")
+        assertEquals(1, shadowManager.locationUpdateListeners.size)
+        position.stop("req-a")
         assertTrue(shadowManager.locationUpdateListeners.isEmpty())
     }
 
@@ -122,7 +148,21 @@ class WatchPositionTest {
         store.receive("end|id-1|Sent|3")
         assertTrue(stopped.isEmpty())
 
-        val expectedStopCodes = listOf("Cancelled", "Expired", "Failed", "Unavailable", "Replaced by SOS")
+        val expectedStopCodes = listOf(
+            "Cancelled",
+            "Expired",
+            "Failed",
+            "Unavailable",
+            "Replaced by SOS",
+            "Confirm on phone",
+            "Too late",
+            "Practice complete",
+            "Review contacts",
+            "Finish setup",
+            "No active contacts",
+            "Already requested",
+            "Off",
+        )
         expectedStopCodes.forEachIndexed { i, code ->
             store.receive("end|stop-$i|$code|5")
         }

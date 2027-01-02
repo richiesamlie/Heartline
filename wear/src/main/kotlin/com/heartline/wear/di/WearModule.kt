@@ -97,7 +97,14 @@ val wearModule = module {
     single { WatchNotifier(androidContext()) { get<WatchSettingsStore>().settings.value } }
     single { com.heartline.wear.monitor.SleepEpochCollector() }
     single { com.heartline.wear.data.LauncherPrefs(androidContext()) }
-    single { com.heartline.wear.help.WatchPosition(androidContext()) }
+    single {
+        com.heartline.wear.help.WatchPosition(
+            context = androidContext(),
+            sendFix = { peer, payload ->
+                get<DataLayerTransport>().sendToPeerAsync(peer, Protocol.HELP_GPS, payload)
+            },
+        )
+    }
     single {
         com.heartline.wear.help.WatchHelpStore(
             context = androidContext(),

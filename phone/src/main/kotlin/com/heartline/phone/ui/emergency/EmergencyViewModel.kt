@@ -42,13 +42,21 @@ class EmergencyViewModel(
 
     fun setReviewing(reviewing: Boolean) = center.setOverlayReviewing(reviewing)
 
+    private suspend fun safeReadiness(p: Protection, setup: Boolean = false): EmergencyReadiness = try {
+        center.readiness(p, setup)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        EmergencyReadiness.REVIEW_SETTINGS
+    }
+
     fun refresh(setup: Boolean = false) {
         viewModelScope.launch {
             runCatching { center.config() }
                 .onSuccess { p ->
                     configState.value = p
                     loadFailedState.value = false
-                    readinessState.value = runCatching { center.readiness(p, setup) }.getOrDefault(EmergencyReadiness.REVIEW_SETTINGS)
+                    readinessState.value = safeReadiness(p, setup)
                 }
                 .onFailure {
                     if (it is kotlinx.coroutines.CancellationException) throw it
@@ -63,7 +71,7 @@ class EmergencyViewModel(
         center.config().also {
             configState.value = it
             loadFailedState.value = false
-            readinessState.value = runCatching { center.readiness(it) }.getOrDefault(EmergencyReadiness.REVIEW_SETTINGS)
+            readinessState.value = safeReadiness(it)
         }
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
@@ -79,7 +87,7 @@ class EmergencyViewModel(
     suspend fun save(next: Protection): Protection = center.save(next).also {
         configState.value = it
         loadFailedState.value = false
-        readinessState.value = runCatching { center.readiness(it) }.getOrDefault(EmergencyReadiness.REVIEW_SETTINGS)
+        readinessState.value = safeReadiness(it)
     }
 
     suspend fun verifyEpisodeCurrent(episode: EmergencyEpisode): Boolean =

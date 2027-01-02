@@ -34,7 +34,9 @@ ID and the same signing key**, so the phone and watch apps are always built and 
 | `/hl/v1/sleep/summary` | P→W | Message | `StagedSleepSummary{day, startMs, endMs, …}` | Watch updates sleep card/summary |
 | `/hl/v1/link/ping` | P→W | Message | 36-byte UUID token | `/hl/v1/link/pong` echo |
 | `/hl/v1/link/pong` | W→P | Message | Echoed 36-byte UUID token | Completes two-way link check |
-| `/hl/v1/help` | W↔P | Message | Pipe-delimited typed emergency command/status (`start`, `end`, `guide`, `status`, `cancel`, `now`, `sos`) | Status update rendered in each device's locale |
+| `/hl/v1/help` | W↔P | Message | Pipe-delimited typed emergency command/status (`start`, `end`, `guide`, `status`, `cancel`, `now`, `sos` with optional 4th `|gps` field, `gps`, `gps-stop`) | Status update rendered in each device's locale |
+| `/hl/v1/help/gps-request` | P→W | Message | Pipe-delimited `<id>\|<durationMs>` (capped at 256 B) requesting watch GPS fixes for an active help session (GitHub builds only) | Watch streams fixes on `/hl/v1/help/gps` |
+| `/hl/v1/help/gps` | W→P | Message | Pipe-delimited `<id>\|<wallMs>\|<lat>\|<lon>\|<accuracyMeters>` (capped at 256 B) | Phone accepts fresh matching-peer fixes in memory only |
 | `/hl/v1/measure/state` | W→P | Message | `MeasureState{sessionId, metric, stage, seq, progress, secondsLeft?, hint, live?, reason?, round?}` | — (best-effort progress update) |
 | `/hl/v1/measure/result` | W→P | Message | `MeasureResult{id, sessionId, metric, outcome, problem?, recordId?, summary?, startedAtMs, round?}` | `record/ack` |
 | `/hl/v1/measure/cancel` | P→W | Message | `MeasureCancel{sessionId}` | — |

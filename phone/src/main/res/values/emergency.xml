@@ -126,6 +126,7 @@
     <string name="emergency_action_safe">I\'m okay</string>
     <string name="emergency_action_send_now">Send help now</string>
     <string name="emergency_action_request_help">Request help</string>
+    <string name="emergency_hold_request_hint">Hold for 3 seconds to request help</string>
     <string name="emergency_action_send_draft">Prepare</string>
     <string name="emergency_action_send_direct">Send now</string>
     <string name="emergency_action_prepare_messages">Prepare messages</string>
@@ -270,7 +271,7 @@
     <string name="emergency_check_off">%1$s · Off</string>
 
     <!-- Expanded SMS copy, location refinement & navigation -->
-    <string name="emergency_sms_this_is_prefix">This is %1$s.&#160;</string>
+    <string name="emergency_sms_this_is_prefix">"This is %1$s. "</string>
     <string name="emergency_sms_alert_time">Alert time: %1$s</string>
     <string name="emergency_sms_reading_generic">Reading</string>
     <string name="emergency_sms_label_value">%1$s: %2$s</string>
@@ -281,7 +282,7 @@
     <string name="emergency_sms_source_watch">Watch</string>
     <string name="emergency_sms_loc_now">%1$s location, estimated accuracy %2$d m%3$s</string>
     <string name="emergency_sms_loc_ago">Last known %1$s location (%2$d min ago), estimated accuracy %3$d m%4$s</string>
-    <string name="emergency_sms_loc_low_suffix">&#160;(low accuracy)</string>
+    <string name="emergency_sms_loc_low_suffix">" (low accuracy)"</string>
     <string name="emergency_sms_footer_auto">Sent automatically by Heartline</string>
     <string name="emergency_sms_footer_manual">Sent manually via Heartline</string>
     <string name="emergency_origin_location_update">Location update</string>

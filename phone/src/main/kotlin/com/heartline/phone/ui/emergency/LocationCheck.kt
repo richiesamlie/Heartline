@@ -277,7 +277,9 @@ internal fun LocationCheck(
                 ),
             ),
         )
-        Text(stringResource(R.string.emergency_loc_watch_gps_tip))
+        if (BuildConfig.DIRECT_SMS) {
+            Text(stringResource(R.string.emergency_loc_watch_gps_tip))
+        }
         TonalPillButton(
             stringResource(R.string.emergency_loc_review_android),
             onClick = {

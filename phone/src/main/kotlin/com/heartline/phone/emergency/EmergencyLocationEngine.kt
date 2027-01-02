@@ -41,6 +41,8 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import androidx.annotation.VisibleForTesting
+import kotlin.math.abs
 import kotlin.math.ceil
 
 internal fun Point.current(context: Context): Boolean = runCatching {
@@ -94,9 +96,14 @@ internal class EmergencyLocationEngine(private val app: Context) {
             if (!candidate.usable(now, tick)) return
             // Don't trust a single implausible jump away from a recent accurate sample.
             val prior = last
-            if (prior != null && prior.accuracy <= 50f && prior.elapsedRealtimeNanos / 1_000_000L >= started) {
-                val dt = (loc.elapsedRealtimeNanos - prior.elapsedRealtimeNanos) / 1e9
-                if (dt in 0.0..10.0 && prior.distanceTo(loc) > prior.accuracy + loc.accuracy + 100.0 * dt) return
+            if (
+                prior != null &&
+                prior.accuracy <= 50f &&
+                prior.elapsedRealtimeNanos / 1_000_000L >= started &&
+                (prior.provider == LocationManager.GPS_PROVIDER || loc.provider != LocationManager.GPS_PROVIDER)
+            ) {
+                val dt = abs((loc.elapsedRealtimeNanos - prior.elapsedRealtimeNanos) / 1e9)
+                if (dt <= 10.0 && prior.distanceTo(loc) > prior.accuracy + loc.accuracy + 100.0 * dt) return
             }
             if (prior == null || loc.elapsedRealtimeNanos > prior.elapsedRealtimeNanos) last = loc
             window.removeAll { !it.usable(now, tick) || (speed > 5.0 && time - (it.elapsed ?: time) > 5_000L) }
@@ -149,10 +156,10 @@ internal class EmergencyLocationEngine(private val app: Context) {
     }.flowOn(Dispatchers.Main.immediate)
 
     suspend fun track(ms: Long, foreground: Boolean = false, onPoint: (Point) -> Unit) {
-        if (ms <= 0L || !app.allowed(ACCESS_COARSE_LOCATION)) return
+        val manager = app.getSystemService(LocationManager::class.java)
+        if (ms <= 0L || manager == null || !app.allowed(ACCESS_COARSE_LOCATION) || !LocationManagerCompat.isLocationEnabled(manager)) return
         val useForeground = foreground && BuildConfig.DIRECT_SMS
-        val service = Intent(app, LocationSessionService::class.java)
-        val started = useForeground && runCatching { app.startForegroundService(service) != null }.getOrDefault(false)
+        val started = useForeground && LocationSessionService.acquire(app)
         if (useForeground && !started) HLog.i("Heartline/Emergency", "Foreground location restricted by Android")
         try {
             withTimeoutOrNull(ms) {
@@ -165,7 +172,7 @@ internal class EmergencyLocationEngine(private val app: Context) {
         } catch (_: Exception) {
             HLog.w("Heartline/Emergency", "Location unavailable, keeping SMS active")
         } finally {
-            if (started) runCatching { app.stopService(service) }
+            if (started) LocationSessionService.release(app)
         }
     }
 
@@ -196,10 +203,15 @@ class LocationSessionService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!BuildConfig.DIRECT_SMS || (!allowed(ACCESS_COARSE_LOCATION) && !allowed(ACCESS_FINE_LOCATION))) {
+            synchronized(stateLock) {
+                inForeground = false
+                pendingStop = false
+                startRequested = false
+            }
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        runCatching {
+        val startedFg = runCatching {
             val manager = getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(
                 NotificationChannel(
@@ -224,12 +236,103 @@ class LocationSessionService : Service() {
             ServiceCompat.startForeground(this, LOCATION_SERVICE_NOTIFICATION_ID, notification, fgsType)
         }.onFailure {
             HLog.w("Heartline/Emergency", "Location foreground service unavailable: ${it.javaClass.simpleName}")
-            stopSelf(startId)
+        }.isSuccess
+        val shouldStop = synchronized(stateLock) {
+            if (startedFg) {
+                inForeground = true
+                val stop = activeSessions == 0 || pendingStop
+                if (stop) {
+                    pendingStop = false
+                    inForeground = false
+                    startRequested = false
+                }
+                stop
+            } else {
+                inForeground = false
+                pendingStop = false
+                startRequested = false
+                true
+            }
         }
+        if (shouldStop) stopSelf(startId)
         return START_NOT_STICKY
     }
 
-    private companion object {
-        const val LOCATION_SERVICE_NOTIFICATION_ID = 7209
+    override fun onDestroy() {
+        synchronized(stateLock) {
+            inForeground = false
+            pendingStop = false
+            startRequested = false
+        }
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val LOCATION_SERVICE_NOTIFICATION_ID = 7209
+        private val lifecycleLock = Any()
+        private val stateLock = Any()
+        private var activeSessions = 0
+        private var inForeground = false
+        private var pendingStop = false
+        private var startRequested = false
+
+        internal fun acquire(app: Context): Boolean = synchronized(lifecycleLock) {
+            val alreadyStarted = synchronized(stateLock) {
+                if (startRequested) {
+                    pendingStop = false
+                    activeSessions++
+                    true
+                } else {
+                    false
+                }
+            }
+            if (alreadyStarted) return@synchronized true
+            val started = runCatching {
+                app.startForegroundService(Intent(app, LocationSessionService::class.java)) != null
+            }.getOrDefault(false)
+            if (started) {
+                synchronized(stateLock) {
+                    startRequested = true
+                    pendingStop = false
+                    activeSessions++
+                }
+            }
+            started
+        }
+
+        internal fun release(app: Context) = synchronized(lifecycleLock) {
+            val shouldStopService = synchronized(stateLock) {
+                activeSessions = (activeSessions - 1).coerceAtLeast(0)
+                if (activeSessions > 0) {
+                    false
+                } else if (inForeground) {
+                    pendingStop = false
+                    startRequested = false
+                    inForeground = false
+                    true
+                } else if (startRequested) {
+                    pendingStop = true
+                    false
+                } else {
+                    pendingStop = false
+                    false
+                }
+            }
+            if (shouldStopService) {
+                runCatching { app.stopService(Intent(app, LocationSessionService::class.java)) }
+            }
+        }
+
+        @VisibleForTesting
+        internal fun resetForTest() {
+            synchronized(lifecycleLock) {
+                synchronized(stateLock) {
+                    activeSessions = 0
+                    inForeground = false
+                    pendingStop = false
+                    startRequested = false
+                }
+            }
+        }
     }
 }

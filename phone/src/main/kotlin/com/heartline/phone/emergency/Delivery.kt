@@ -246,7 +246,9 @@ internal fun Context.notifyHelp(
 
 class HelpReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val args = intent.data?.pathSegments ?: return
+        val data = intent.data ?: return
+        if (data.scheme != "hlhelp" || data.authority != "local") return
+        val args = data.pathSegments ?: return
         if (args.size != 3) return
         val code = resultCode
         // Keep the CPU awake only across the asynchronous handoff from the wakeup alarm.
@@ -272,20 +274,22 @@ class HelpReceiver : BroadcastReceiver() {
                         val format = intent.getStringExtra("format") ?: return@launch
                         val report = SmsMessage.createFromPdu(pdu, format) ?: return@launch
                         if (report.isStatusReportMessage) {
-                            HLog.i("Heartline/Emergency", "Delivery part=${args[2]} status=${report.status}")
+                            val part = args[2].toIntOrNull() ?: return@launch
+                            HLog.i("Heartline/Emergency", "Delivery part=$part status=${report.status}")
                             when {
-                                report.status == 0 -> center.receipt(args[0], args[1], args[2].toInt(), DeliveryState.DELIVERED)
+                                report.status == 0 -> center.receipt(args[0], args[1], part, DeliveryState.DELIVERED)
                                 format == "3gpp" && report.status in 64..127 ->
-                                    center.receipt(args[0], args[1], args[2].toInt(), DeliveryState.UNDELIVERABLE)
+                                    center.receipt(args[0], args[1], part, DeliveryState.UNDELIVERABLE)
                             }
                         }
                     }
                     "sent" -> {
-                        HLog.i("Heartline/Emergency", "Carrier response part=${args[2]} result=$code")
+                        val part = args[2].toIntOrNull() ?: return@launch
+                        HLog.i("Heartline/Emergency", "Carrier response part=$part result=$code")
                         center.receipt(
                             args[0],
                             args[1],
-                            args[2].toInt(),
+                            part,
                             if (code == Activity.RESULT_OK) DeliveryState.SENT else carrierFailureCode(code),
                         )
                     }

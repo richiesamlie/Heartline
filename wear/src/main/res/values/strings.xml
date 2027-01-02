@@ -542,6 +542,8 @@
     <string name="help_phase_failed">Failed</string>
     <string name="help_phase_partial">Some messages failed. Check contacts on your phone.</string>
     <string name="help_phase_unknown">Delivery unknown. Check your phone before retrying.</string>
+    <string name="help_phase_off">Off</string>
+    <string name="help_phase_waiting_settings">Unlock phone to continue</string>
     <string name="help_action_retry_cancel">Retry cancel</string>
     <string name="help_action_check_status">Check status</string>
     <string name="services_title">Watch services unavailable</string>

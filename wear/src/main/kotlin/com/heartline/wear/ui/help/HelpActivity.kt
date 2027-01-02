@@ -6,6 +6,7 @@ package com.heartline.wear.ui.help
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -35,11 +37,15 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.Text
 import com.heartline.datalayer.DataLayerTransport
+import com.heartline.wear.BuildConfig
 import com.heartline.wear.R
+import com.heartline.wear.di.APP_SCOPE
 import com.heartline.wear.help.WatchHelpStore
 import com.heartline.wear.help.WatchPosition
 import com.heartline.wear.ui.theme.HeartlineWearTheme
 import com.heartline.wear.ui.theme.WearColors
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
@@ -50,7 +56,11 @@ class HelpActivity : ComponentActivity() {
     private val transport: DataLayerTransport by inject()
     private val helpStore: WatchHelpStore by inject()
     private val watchPosition: WatchPosition by inject()
+    private val appScope: CoroutineScope by inject(APP_SCOPE)
     private val foregroundToken = Any()
+    private val gpsState = mutableStateOf(false)
+    private var activeForPause = false
+    private var gpsSentForPause = false
     private var currentRequest = ""
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -73,6 +83,23 @@ class HelpActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        val shouldNotifyStop = gpsState.value || gpsSentForPause
+        if (shouldNotifyStop) {
+            gpsState.value = false
+            val sendStop = (activeForPause || gpsSentForPause) && currentRequest.isNotEmpty()
+            gpsSentForPause = false
+            if (sendStop) {
+                val requestId = currentRequest
+                appScope.launch {
+                    try {
+                        transport.sendToOne(WatchHelpStore.HELP_PATH, "gps-stop|$requestId".encodeToByteArray())
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
         watchPosition.detach(foregroundToken, currentRequest)
         super.onPause()
     }
@@ -89,6 +116,7 @@ class HelpActivity : ComponentActivity() {
             ?: if (storeActive) storeId else UUID.randomUUID().toString()
         currentRequest = id
         val active = storeActive && id == storeId
+        activeForPause = active
         val initialDue = if (active) storeDue else 0L
         val practice = id.startsWith("practice-")
         setContent {
@@ -104,7 +132,7 @@ class HelpActivity : ComponentActivity() {
                 var unconfirmed by remember { mutableStateOf(false) }
                 var left by remember { mutableLongStateOf(initialDue - System.currentTimeMillis()) }
                 var matched by remember { mutableStateOf(helpStore.currentId() == id) }
-                var gps by remember { mutableStateOf(false) }
+                var gps by gpsState
                 val scope = rememberCoroutineScope()
                 val cancellingText = stringResource(R.string.help_status_cancelling)
                 val contactingText = stringResource(R.string.help_status_contacting)
@@ -125,13 +153,34 @@ class HelpActivity : ComponentActivity() {
                     }
                 }
 
+                DisposableEffect(gps, practice) {
+                    if (BuildConfig.WATCH_GPS && gps && !practice) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                    onDispose {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                }
+
                 LaunchedEffect(gps, active, practice, busy, id) {
-                    if (gps && !practice && !busy) watchPosition.prepare()
+                    if (!BuildConfig.WATCH_GPS) return@LaunchedEffect
+                    if (gps && !practice && !busy) watchPosition.prepare(id)
                     if (gps && active && !practice && !busy) {
-                        val sent = runCatching {
+                        gpsSentForPause = true
+                        val sent = try {
                             transport.sendHelp("gps|$id".encodeToByteArray()) { watchPosition.arm(id, it) }
-                        }.getOrDefault(false)
-                        if (!sent) watchPosition.stop(id)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            false
+                        }
+                        if (!sent) {
+                            gpsSentForPause = false
+                            watchPosition.stop(id)
+                            gps = false
+                        }
                     }
                 }
 
@@ -154,8 +203,9 @@ class HelpActivity : ComponentActivity() {
                     if (action == "sos" || action == "now") helpStore.markSubmitted(id)
                     status = if (action == "cancel") cancellingText else contactingText
                     scope.launch {
-                        val withGps = gps && action == "sos"
-                        val sent = runCatching {
+                        val withGps = BuildConfig.WATCH_GPS && gps && action == "sos"
+                        if (withGps) gpsSentForPause = true
+                        val sent = try {
                             if (withGps) {
                                 val payload = "$action|$id|${System.currentTimeMillis()}|gps"
                                 transport.sendHelp(payload.encodeToByteArray()) { watchPosition.arm(id, it) }
@@ -170,8 +220,16 @@ class HelpActivity : ComponentActivity() {
                                     payload.encodeToByteArray(),
                                 )
                             }
-                        }.getOrDefault(false)
-                        if (withGps && !sent) watchPosition.stop(id)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            false
+                        }
+                        if (withGps && !sent) {
+                            gpsSentForPause = false
+                            gps = false
+                            watchPosition.stop(id)
+                        }
                         delay(if (sent) 7_000L else 0L)
                         if (action == "status") checkingStatus = false
                         if (!helpStore.hasResult(id)) {
@@ -200,16 +258,23 @@ class HelpActivity : ComponentActivity() {
                                 status = helpStore.statusText(code)
                                 offerDialer = !practice && helpStore.shouldOfferDialer(code)
                                 busy = true
+                                if (helpStore.shouldStopGps(code)) {
+                                    gps = false
+                                    gpsSentForPause = false
+                                }
                                 if (helpStore.isTerminalStatus(code)) break
                             }
                         }
                         if (!practice && (busy || (active && left <= 0L)) && ++retries % 40 == 0 && retries <= 240) {
                             launch {
-                                runCatching {
+                                try {
                                     transport.sendToOne(
                                         WatchHelpStore.HELP_PATH,
                                         "status|$id".encodeToByteArray(),
                                     )
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
                                 }
                             }
                         }
@@ -302,19 +367,23 @@ class HelpActivity : ComponentActivity() {
                             if (status.isNotBlank() && !gps) {
                                 Text(status, textAlign = TextAlign.Center)
                             }
-                            if (!practice && !confirm && packageManager.hasSystemFeature(PackageManager.FEATURE_LOCATION_GPS)) {
+                            if (BuildConfig.WATCH_GPS && !practice && !confirm && packageManager.hasSystemFeature(PackageManager.FEATURE_LOCATION_GPS)) {
                                 Button(
                                     onClick = {
                                         if (gps) {
                                             gps = false
+                                            gpsSentForPause = false
                                             watchPosition.stop(id)
                                             if (active) {
                                                 scope.launch {
-                                                    runCatching {
+                                                    try {
                                                         transport.sendToOne(
                                                             WatchHelpStore.HELP_PATH,
                                                             "gps-stop|$id".encodeToByteArray(),
                                                         )
+                                                    } catch (cancelled: CancellationException) {
+                                                        throw cancelled
+                                                    } catch (_: Exception) {
                                                     }
                                                 }
                                             }
