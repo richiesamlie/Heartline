@@ -252,4 +252,94 @@ class EmergencyDispatchTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun watchGpsHandoffValidatesPeerAndStopsCleanly() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val db = HeartlineDatabase.inMemory(app)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val dsJob = Job()
+        val dsScope = CoroutineScope(dsJob + Dispatchers.IO)
+        val dir = File(app.cacheDir, "emergency-watch-gps-${System.nanoTime()}").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        try {
+            val settingsStore = PreferenceDataStoreFactory.create(scope = dsScope) { File(dir, "settings.preferences_pb") }
+            val settings = SettingsRepository(settingsStore)
+            settings.acceptTerms()
+            settings.setOnboarded()
+            shadowOf(app).grantPermissions(Manifest.permission.SEND_SMS, Manifest.permission.POST_NOTIFICATIONS)
+            shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_TELEPHONY_MESSAGING, true)
+            ShadowSubscriptionManager.setDefaultSmsSubscriptionId(3)
+            ShadowAlarmManager.setCanScheduleExactAlarms(true)
+            Settings.Global.putInt(app.contentResolver, Settings.Global.BOOT_COUNT, 2)
+
+            val person = Contact(id = "c1", number = "+12025550101")
+            val config = Protection(
+                enabled = true,
+                contacts = listOf(person),
+                defaults = Fields(location = true, link = true, followUp = true),
+                triggers = setOf(Trigger.HIGH),
+                direct = true,
+                sim = 3,
+            )
+            val phoneTransport = InMemoryTransport.pair().first
+            val records = RecordRepository(db.records(), WaveStore(File(dir, "waves")))
+            val profiles = ProfileRepository(app, PhoneSyncSender(phoneTransport, records))
+            val emergencyRepo = EmergencyRepository(db)
+            val gpsRequests = mutableListOf<Pair<String, String>>()
+            val center = EmergencyCenter(
+                app = app,
+                repository = emergencyRepo,
+                profiles = profiles,
+                settings = settings,
+                transport = phoneTransport,
+                scope = scope,
+                readProtection = { config },
+                sendWatchGpsRequest = { peer, payload -> gpsRequests += peer to payload.decodeToString() },
+            )
+
+            val id = java.util.UUID.randomUUID().toString()
+            val now = System.currentTimeMillis()
+            val sosJob = launch {
+                center.command("sos|$id|$now|gps", peer = "watch-1")
+            }
+            val waitUntil = System.currentTimeMillis() + 5_000L
+            while (gpsRequests.isEmpty() && System.currentTimeMillis() < waitUntil) delay(20L)
+            assertEquals(1, gpsRequests.size)
+            assertEquals("watch-1", gpsRequests.first().first)
+            assertTrue(gpsRequests.first().second.startsWith("$id|"))
+
+            // Set an active status so acceptWatchPoint updates locationStatus.
+            center.locationStatus.value = EmergencyLocationStatus.SearchingPhone
+            val sentAt = System.currentTimeMillis() - 1_000L
+            // Wrong peer and invalid coordinates are ignored.
+            center.acceptWatchPoint("watch-other", "$id|$sentAt|-6.2|106.8|12")
+            center.acceptWatchPoint("watch-1", "$id|$sentAt|NaN|106.8|12")
+            assertEquals(EmergencyLocationStatus.SearchingPhone, center.locationStatus.value)
+            // Valid fix from matching peer is accepted and unblocks manual().
+            center.acceptWatchPoint("watch-1", "$id|$sentAt|-6.2|106.8|12")
+            assertEquals(EmergencyLocationStatus.WatchFix(12), center.locationStatus.value)
+            sosJob.join()
+
+            // Wrong peer cannot stop the active refinement session; matching peer stops it and marks WatchOff.
+            center.command("gps-stop|$id", peer = "watch-other")
+            assertEquals(EmergencyLocationStatus.WatchFix(12), center.locationStatus.value)
+            center.command("gps-stop|$id", peer = "watch-1")
+            assertEquals(EmergencyLocationStatus.WatchOff, center.locationStatus.value)
+
+            // After permanent failure of all opted-in recipients, refine must not crash or send an update.
+            val parts = db.emergency().parts(id)
+            assertTrue(parts.isNotEmpty())
+            for (part in parts) center.receipt(part.event, part.person, part.part, DeliveryState.FAILED)
+            delay(150L)
+            assertNull(db.emergency().event("location-$id"))
+        } finally {
+            scope.cancel()
+            dsJob.cancelAndJoin()
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
 }

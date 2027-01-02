@@ -17,6 +17,7 @@
     <!-- The update download keeps going after leaving the app (WorkManager's foreground job). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
 
     <!-- Optional on-device Android Health Connect sync (off by default). -->
     <uses-permission android:name="android.permission.health.WRITE_HEART_RATE" />
@@ -69,6 +70,10 @@
         <receiver
             android:name=".emergency.HelpReceiver"
             android:exported="false" />
+        <service
+            android:name=".emergency.LocationSessionService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
         <receiver
             android:name=".emergency.EmergencyBootReceiver"
             android:exported="false">

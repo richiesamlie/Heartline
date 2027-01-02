@@ -16,11 +16,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.res.Resources
-import android.location.Location
-import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
-import android.os.CancellationSignal
 import android.os.SystemClock
 import android.provider.Settings
 import android.service.quicksettings.TileService
@@ -28,23 +25,14 @@ import android.telephony.SmsManager
 import android.telephony.SmsMessage
 import android.telephony.SubscriptionManager
 import androidx.core.app.NotificationCompat
-import androidx.core.location.LocationManagerCompat
 import com.heartline.logging.HLog
 import com.heartline.phone.BuildConfig
 import com.heartline.phone.R
 import com.heartline.phone.di.APP_SCOPE
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.mp.KoinPlatform
 import java.util.Locale
-import kotlin.coroutines.resume
-import kotlin.math.ceil
 
 internal const val EMERGENCY_CHANNEL = "trusted_contacts"
 internal const val EMERGENCY_NOTICE_ID = 7198
@@ -137,12 +125,13 @@ internal fun Context.resolveSmsCopy(smsLanguage: String): EmergencySmsCopy {
     return EmergencySmsCopy(
         testOnly = res.getString(R.string.emergency_sms_test_only),
         safeNow = res.getString(R.string.emergency_sms_safe_now),
+        needHelpSos = res.getString(R.string.emergency_sms_need_help_sos),
         needHelp = res.getString(R.string.emergency_sms_need_help),
-        thisIsName = { name -> res.getString(R.string.emergency_sms_this_is, name) },
+        thisIsNamePrefix = { name -> res.getString(R.string.emergency_sms_this_is_prefix, name) },
         age = { years -> res.getString(R.string.emergency_sms_age, years) },
         alertTime = { time -> res.getString(R.string.emergency_sms_alert_time, time) },
-        alertType = { label -> res.getString(R.string.emergency_sms_alert_type, label) },
-        readingValue = { value -> res.getString(R.string.emergency_sms_reading, value) },
+        readingGeneric = res.getString(R.string.emergency_sms_reading_generic),
+        labelValuePair = { label, value -> res.getString(R.string.emergency_sms_label_value, label, value) },
         triggerLabel = { kind ->
             res.getString(
                 when (kind) {
@@ -160,16 +149,18 @@ internal fun Context.resolveSmsCopy(smsLanguage: String): EmergencySmsCopy {
         assessmentPressure = res.getString(R.string.emergency_sms_assess_pressure),
         assessmentOxygen = res.getString(R.string.emergency_sms_assess_oxygen),
         assessmentHeartRate = res.getString(R.string.emergency_sms_assess_hr),
+        detailedEmergencyServices = res.getString(R.string.emergency_sms_detailed_services),
         locationUpdateHeader = res.getString(R.string.emergency_sms_location_update),
-        locationExact = res.getString(R.string.emergency_sms_loc_exact),
-        locationEstimated = res.getString(R.string.emergency_sms_loc_estimated),
-        locationApproximate = res.getString(R.string.emergency_sms_loc_approximate),
-        locationLowAccuracy = res.getString(R.string.emergency_sms_loc_low),
-        locationVeryRough = res.getString(R.string.emergency_sms_loc_rough),
-        locationPrecisionMeters = { label, meters -> res.getString(R.string.emergency_sms_loc_meters, label, meters) },
-        locationPrecisionMetersAgo = { label, meters, minutes ->
-            res.getString(R.string.emergency_sms_loc_meters_ago, label, meters, minutes)
+        locationUnavailable = res.getString(R.string.emergency_sms_location_unavailable),
+        sourcePhone = res.getString(R.string.emergency_sms_source_phone),
+        sourceWatch = res.getString(R.string.emergency_sms_source_watch),
+        locationCurrent = { source, meters, suffix ->
+            res.getString(R.string.emergency_sms_loc_now, source, meters, suffix)
         },
+        locationLastKnownAgo = { source, minutes, meters, suffix ->
+            res.getString(R.string.emergency_sms_loc_ago, source, minutes, meters, suffix)
+        },
+        locationLowAccuracySuffix = res.getString(R.string.emergency_sms_loc_low_suffix),
         footerAutomatic = res.getString(R.string.emergency_sms_footer_auto),
         footerManual = res.getString(R.string.emergency_sms_footer_manual),
     )
@@ -251,60 +242,6 @@ internal fun Context.notifyHelp(
             .addAction(0, getString(R.string.emergency_action_review), open)
     }
     getSystemService(NotificationManager::class.java).notify(EMERGENCY_NOTICE_ID, builder.build())
-}
-
-@SuppressLint("MissingPermission")
-internal suspend fun Context.position(): Point? = coroutineScope {
-    if (!allowed(Manifest.permission.ACCESS_COARSE_LOCATION)) return@coroutineScope null
-    val manager = getSystemService(LocationManager::class.java)
-    val enabled = runCatching { manager.getProviders(true) }.getOrDefault(emptyList())
-    val sources = listOf(LocationManager.GPS_PROVIDER, "fused", LocationManager.NETWORK_PROVIDER)
-        .filter { it in enabled }
-    val cached = enabled.mapNotNull { runCatching { manager.getLastKnownLocation(it) }.getOrNull() }
-    val fresh = sources.map { provider ->
-        async {
-            try {
-                withTimeoutOrNull(4_500L) {
-                    suspendCancellableCoroutine<Location?> { cont ->
-                        val cancel = CancellationSignal()
-                        cont.invokeOnCancellation { cancel.cancel() }
-                        LocationManagerCompat.getCurrentLocation(
-                            manager,
-                            provider,
-                            cancel,
-                            { r -> r.run() },
-                        ) { loc ->
-                            if (cont.isActive) cont.resume(loc)
-                        }
-                    }
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
-            }
-        }
-    }.awaitAll().filterNotNull()
-    val elapsed = SystemClock.elapsedRealtimeNanos()
-    val now = System.currentTimeMillis()
-    if (!allowed(Manifest.permission.ACCESS_COARSE_LOCATION)) return@coroutineScope null
-    val minElapsed = (elapsed - 300_000_000_000L).coerceAtLeast(1L)
-    (cached + fresh).mapNotNull { loc ->
-        if (
-            loc.latitude !in -90.0..90.0 ||
-            loc.longitude !in -180.0..180.0 ||
-            !loc.hasAccuracy() ||
-            !(loc.accuracy > 0f && loc.accuracy <= 3_000f) ||
-            loc.elapsedRealtimeNanos !in minElapsed..elapsed
-        ) {
-            return@mapNotNull null
-        }
-        Point(
-            coordinates = "${loc.latitude},${loc.longitude}",
-            at = now - (elapsed - loc.elapsedRealtimeNanos) / 1_000_000L,
-            accuracy = ceil(loc.accuracy).toInt(),
-        )
-    }.bestFix(now)
 }
 
 class HelpReceiver : BroadcastReceiver() {

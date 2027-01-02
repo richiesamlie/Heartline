@@ -176,7 +176,7 @@ class EmergencyTest {
         val enCopy = context.resolveSmsCopy(SMS_LANG_EN)
         val visibleEn = formatEmergencyMessage(enCopy, Contact(smsLanguage = SMS_LANG_EN), fields, signals, 0L, "Alex", 34, point)
         assertTrue("I may need help. Please call me now." in visibleEn)
-        assertTrue("This is Alex." in visibleEn)
+        assertTrue("This is Alex.\u00a0I may need help." in visibleEn)
         assertTrue("Age 34" in visibleEn)
         assertTrue("Reading: 88%" in visibleEn)
         assertTrue("maps.google.com" in visibleEn)
@@ -258,6 +258,102 @@ class EmergencyTest {
     }
 
     @Test
+    fun staleMovingAndUnreliablePositionsNeverWin() {
+        val now = 200_000L
+        val tick = 50_000L
+        val freshSlow = Point("1,2", at = now - 2_000L, accuracy = 18, elapsed = tick - 2_000L, speed = 1.0)
+        val stale = Point("3,4", at = now - 10_000L, accuracy = 5, elapsed = tick - 120_001L, speed = 0.0)
+        val moving = Point("5,6", at = now - 10_000L, accuracy = 5, elapsed = tick - 10_000L, speed = 20.0)
+        val invalidSpeed = Point("7,8", at = now - 1_000L, accuracy = 4, elapsed = tick - 1_000L, speed = Double.NaN)
+        val excessiveSpeed = Point("9,10", at = now - 1_000L, accuracy = 4, elapsed = tick - 1_000L, speed = 121.0)
+        val unreliable = Point("11,12", at = now - 1_000L, accuracy = 501, elapsed = tick - 1_000L, speed = 0.0)
+        val future = Point("13,14", at = now, accuracy = 4, elapsed = tick + 1L, speed = 0.0)
+        assertEquals(
+            freshSlow,
+            listOf(stale, moving, invalidSpeed, excessiveSpeed, unreliable, future, freshSlow).bestFix(now, tick),
+        )
+        assertNull(listOf(stale, moving, invalidSpeed, excessiveSpeed, unreliable, future).bestFix(now, tick))
+        // Age <= 5s tolerates moving fix, but age > 5s rejects if displacement exceeds 150m.
+        assertTrue(moving.copy(elapsed = tick - 4_000L).usable(now, tick))
+        assertFalse(moving.usable(now, tick))
+        // Monotonic elapsed ordering governs improves() when both points carry elapsed.
+        val prev = Point("1,2", at = now, accuracy = 60, elapsed = 10_000L)
+        assertFalse(Point("1,2", at = now + 5_000L, accuracy = 10, elapsed = 9_999L).improves(prev))
+        assertTrue(Point("1,2", at = now - 5_000L, accuracy = 10, elapsed = 10_001L).improves(prev))
+        assertTrue(Point("1,2", at = now, accuracy = 45, elapsed = 10_001L, source = Point.SOURCE_WATCH).improves(prev))
+    }
+
+    @Test
+    fun locationUpdatesRequirePositiveConfirmationOfEveryPart() {
+        assertFalse(emptyList<EmergencyReceipt>().confirmedForUpdate())
+        val sent0 = EmergencyReceipt("e", "p", 0, DeliveryState.SENT)
+        val delivered1 = EmergencyReceipt("e", "p", 1, DeliveryState.DELIVERED)
+        assertTrue(listOf(sent0, delivered1).confirmedForUpdate())
+        assertFalse(listOf(sent0, delivered1.copy(status = DeliveryState.SUBMITTED)).confirmedForUpdate())
+        assertFalse(listOf(sent0, delivered1.copy(status = DeliveryState.UNKNOWN)).confirmedForUpdate())
+        assertFalse(listOf(sent0, delivered1.copy(status = DeliveryState.FAILED)).confirmedForUpdate())
+        assertFalse(listOf(sent0.copy(part = -1), delivered1).confirmedForUpdate())
+    }
+
+    @Test
+    fun watchFixMustMatchFreshRequestAndValidCoordinates() {
+        val now = 1_000_000L
+        val tick = 500_000L
+        val valid = parseWatchPoint("req-1|${now - 2_000L}|-6.2088|106.8456|14", "req-1", now, tick)
+        assertEquals(Point.SOURCE_WATCH, valid?.source)
+        assertEquals("-6.2088,106.8456", valid?.coordinates)
+        assertEquals(14, valid?.accuracy)
+        assertEquals(tick - 2_000L, valid?.elapsed)
+
+        assertNull(parseWatchPoint("req-2|${now - 2_000L}|-6.2|106.8|14", "req-1", now, tick))
+        assertNull(parseWatchPoint("req-1|${now - 15_001L}|-6.2|106.8|14", "req-1", now, tick))
+        assertNull(parseWatchPoint("req-1|${now + 2_001L}|-6.2|106.8|14", "req-1", now, tick))
+        assertNull(parseWatchPoint("req-1|${now - 1_000L}|91.0|106.8|14", "req-1", now, tick))
+        assertNull(parseWatchPoint("req-1|${now - 1_000L}|-6.2|181.0|14", "req-1", now, tick))
+        assertNull(parseWatchPoint("req-1|${now - 1_000L}|NaN|106.8|14", "req-1", now, tick))
+        assertNull(parseWatchPoint("req-1|${now - 1_000L}|-6.2|106.8|0", "req-1", now, tick))
+        assertNull(parseWatchPoint("req-1|${now - 1_000L}|-6.2|106.8|501", "req-1", now, tick))
+        assertNull(parseWatchPoint("req-1|${now - 1_000L}|-6.2|106.8", "req-1", now, tick))
+    }
+
+    @Test
+    fun allMessageStylesRespectRecipientChoicesAndTestPrivacy() {
+        val enCopy = context.resolveSmsCopy(SMS_LANG_EN)
+        val zhCopy = context.resolveSmsCopy(SMS_LANG_ZH_CN)
+        val point = Point("1.23,4.56", at = 1_000L, accuracy = 15, source = Point.SOURCE_WATCH)
+        val signals = listOf(Signal(Trigger.HIGH, "148 bpm"))
+
+        for (style in SmsStyle.entries) {
+            val fields = Fields(name = true, age = true, time = true, type = true, value = true, location = true, link = true, assessment = true, note = "TopSecretNote", style = style)
+            val enMsg = formatEmergencyMessage(enCopy, Contact(smsLanguage = SMS_LANG_EN), fields, signals, 1_000L, "Alex", 31, point, now = 1_500L)
+            val zhMsg = formatEmergencyMessage(zhCopy, Contact(smsLanguage = SMS_LANG_ZH_CN), fields, signals, 1_000L, "Alex", 31, point, now = 1_500L)
+
+            assertTrue("Watch" in enMsg && "1.23,4.56" in enMsg && "maps.google.com" in enMsg)
+            assertTrue("手表" in zhMsg && "1.23,4.56" in zhMsg && "maps.google.com" in zhMsg)
+
+            if (style == SmsStyle.Essential) {
+                assertFalse("148 bpm" in enMsg || "TopSecretNote" in enMsg || "Age 31" in enMsg)
+                assertFalse("148 bpm" in zhMsg || "TopSecretNote" in zhMsg || "31 岁" in zhMsg)
+            } else {
+                assertTrue("148 bpm" in enMsg && "TopSecretNote" in enMsg && "Age 31" in enMsg)
+                assertTrue("148 bpm" in zhMsg && "TopSecretNote" in zhMsg && "31 岁" in zhMsg)
+            }
+            if (style == SmsStyle.Detailed) {
+                assertTrue("emergency services" in enMsg)
+                assertTrue("当地急救服务" in zhMsg)
+            } else {
+                assertFalse("emergency services" in enMsg)
+                assertFalse("当地急救服务" in zhMsg)
+            }
+
+            val testEn = formatEmergencyMessage(enCopy, Contact(smsLanguage = SMS_LANG_EN), fields, listOf(Signal(Trigger.TEST)), 1_000L, "Alex", 31, point)
+            val testZh = formatEmergencyMessage(zhCopy, Contact(smsLanguage = SMS_LANG_ZH_CN), fields, listOf(Signal(Trigger.TEST)), 1_000L, "Alex", 31, point)
+            assertFalse("Alex" in testEn || "TopSecretNote" in testEn || "maps.google.com" in testEn)
+            assertFalse("Alex" in testZh || "TopSecretNote" in testZh || "maps.google.com" in testZh)
+        }
+    }
+
+    @Test
     fun sosHasOneTimeAndPrivateLocationUpdate() {
         val f = Fields(link = true, type = true, note = "private")
         val pt = Point("1,2", 0L, 400)
@@ -267,7 +363,7 @@ class EmergencyTest {
         assertEquals(1, Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}").findAll(enBody).count())
         assertFalse("Request for help" in enBody)
         assertTrue(enBody.endsWith("Sent manually via Heartline"))
-        assertTrue("Low accuracy" in enBody && "2 min ago" in enBody)
+        assertTrue("\u00a0(low accuracy)" in enBody && "2 min ago" in enBody)
         val enUpdate = formatEmergencyMessage(enCopy, Contact(smsLanguage = SMS_LANG_EN), f, emptyList(), 0L, "Alex", 21, pt, automatic = true, update = true)
         assertFalse("private" in enUpdate || "Alex" in enUpdate)
         assertTrue(enUpdate.endsWith("Sent automatically by Heartline"))

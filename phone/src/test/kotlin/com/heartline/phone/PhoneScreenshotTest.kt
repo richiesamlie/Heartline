@@ -518,6 +518,22 @@ class PhoneScreenshotTest(private val theme: String) {
         }
     }
 
+    @Test fun emergencyLocation() = shot("emergency_location") {
+        com.heartline.phone.ui.onboarding.Story(
+            com.heartline.phone.ui.onboarding.Scene.SHIELD,
+            "Location and accuracy",
+            "Test GPS without sending a message.",
+            "Test location accuracy",
+            {},
+        ) {
+            com.heartline.phone.ui.emergency.LocationRadar(
+                com.heartline.phone.emergency.Point("0,0", 0L, 12, "gps"),
+                false,
+                2_000L,
+            )
+        }
+    }
+
     @Test fun setupOverview() = shot("setup_overview") {
         com.heartline.phone.ui.onboarding.Story(
             com.heartline.phone.ui.onboarding.Scene.COMPLETE,

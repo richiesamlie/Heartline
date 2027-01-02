@@ -65,7 +65,7 @@
     <string name="emergency_detail_type">Alert type</string>
     <string name="emergency_detail_value">Measurement value</string>
     <string name="emergency_detail_assessment">Heartline assessment</string>
-    <string name="emergency_location_note">Location is requested only for help. If unavailable, the message goes without it.</string>
+    <string name="emergency_location_note">If no reliable position is available, help can still be requested without a map pin.</string>
     <string name="emergency_detail_coordinates">Coordinates</string>
     <string name="emergency_detail_map_link">Map link</string>
     <string name="emergency_detail_note">Personal note (optional)</string>
@@ -133,7 +133,7 @@
     <string name="emergency_action_review">Review</string>
     <string name="emergency_action_send_safe">Send I\'m okay</string>
     <string name="emergency_action_cancel">Cancel</string>
-    <string name="emergency_confirm_real_sms">Real SMS · Carrier charges may apply\n%1$s</string>
+    <string name="emergency_confirm_real_sms">Separate SMS messages · Carrier charges may apply\n%1$s</string>
     <string name="emergency_manual_draft_title">Prepare individual messages</string>
     <string name="emergency_manual_draft_body">Choose each contact to open a draft in your SMS app. You confirm sending.</string>
     <string name="emergency_open_sms_app">Open SMS for %1$s</string>
@@ -173,7 +173,7 @@
     <string name="emergency_error_resolve_pending">Resolve the current alert first</string>
     <string name="emergency_error_submit">Could not confirm submission. Check activity before trying again.</string>
     <string name="emergency_notify_manual_body">Open to prepare individual messages</string>
-    <string name="emergency_notify_countdown_body">Sending a request for help in one minute</string>
+    <string name="emergency_notify_countdown_body">SMS in 60 seconds. Open to cancel or send now.</string>
     <string name="emergency_notify_confirm_body">Open to send individual messages</string>
     <string name="emergency_notify_submitted_body">%1$d of %2$d submitted. Check individual results.</string>
 
@@ -187,13 +187,14 @@
 
     <!-- Outgoing SMS text (resolved in each contact's chosen language or current app language) -->
     <string name="emergency_sms_test_only">TEST ONLY. No help needed.</string>
-    <string name="emergency_sms_safe_now">I\'m okay now. Thank you for checking in.</string>
+    <string name="emergency_sms_safe_now">I\'m safe now. Thank you for checking on me.</string>
+    <string name="emergency_sms_need_help_sos">I need help. Please call me now.</string>
     <string name="emergency_sms_need_help">I may need help. Please call me now.</string>
     <string name="emergency_sms_age">Age %1$d</string>
     <string name="emergency_sms_estimated">Estimated %1$s</string>
-    <string name="emergency_sms_assess_pressure">Confirm with an arm cuff.</string>
-    <string name="emergency_sms_assess_oxygen">Low after repeat checks.</string>
-    <string name="emergency_sms_assess_hr">Outside the heart rate limit.</string>
+    <string name="emergency_sms_assess_pressure">Confirm with an upper-arm cuff.</string>
+    <string name="emergency_sms_assess_oxygen">Oxygen remained low on repeat checks.</string>
+    <string name="emergency_sms_assess_hr">Heart rate stayed outside the set limits.</string>
 
     <!-- Floating countdown island & overlay -->
     <string name="emergency_island_practice">Practice</string>
@@ -269,22 +270,22 @@
     <string name="emergency_check_off">%1$s · Off</string>
 
     <!-- Expanded SMS copy, location refinement & navigation -->
-    <string name="emergency_sms_this_is">This is %1$s.</string>
+    <string name="emergency_sms_this_is_prefix">This is %1$s.&#160;</string>
     <string name="emergency_sms_alert_time">Alert time: %1$s</string>
-    <string name="emergency_sms_alert_type">Alert: %1$s</string>
-    <string name="emergency_sms_reading">Reading: %1$s</string>
-    <string name="emergency_sms_location_update">More precise location for my previous alert</string>
-    <string name="emergency_sms_loc_exact">Location</string>
-    <string name="emergency_sms_loc_estimated">Estimated location</string>
-    <string name="emergency_sms_loc_approximate">Approximate location</string>
-    <string name="emergency_sms_loc_low">Low accuracy</string>
-    <string name="emergency_sms_loc_rough">Very rough location</string>
-    <string name="emergency_sms_loc_meters">%1$s ±%2$d m</string>
-    <string name="emergency_sms_loc_meters_ago">%1$s ±%2$d m (%3$d min ago)</string>
+    <string name="emergency_sms_reading_generic">Reading</string>
+    <string name="emergency_sms_label_value">%1$s: %2$s</string>
+    <string name="emergency_sms_detailed_services">If I don\'t answer or have severe symptoms, contact local emergency services.</string>
+    <string name="emergency_sms_location_update">Location update for my previous alert</string>
+    <string name="emergency_sms_location_unavailable">Location unavailable.</string>
+    <string name="emergency_sms_source_phone">Phone</string>
+    <string name="emergency_sms_source_watch">Watch</string>
+    <string name="emergency_sms_loc_now">%1$s location, estimated accuracy %2$d m%3$s</string>
+    <string name="emergency_sms_loc_ago">Last known %1$s location (%2$d min ago), estimated accuracy %3$d m%4$s</string>
+    <string name="emergency_sms_loc_low_suffix">&#160;(low accuracy)</string>
     <string name="emergency_sms_footer_auto">Sent automatically by Heartline</string>
     <string name="emergency_sms_footer_manual">Sent manually via Heartline</string>
     <string name="emergency_origin_location_update">Location update</string>
-    <string name="emergency_detail_follow_up">Send one more SMS if accuracy improves within 60 seconds (direct SMS only)</string>
+    <string name="emergency_detail_follow_up">Send one location update within 60 seconds if a missing or more accurate fix becomes available. Extra SMS charges may apply.</string>
     <string name="emergency_allow_precise_location">Allow precise location</string>
     <string name="emergency_precise_location_hint">Precise location helps trusted contacts find you. Messages can still go without it.</string>
     <string name="emergency_state_precise">Precise</string>
@@ -293,6 +294,71 @@
     <string name="emergency_discard_title">Discard unsaved changes?</string>
     <string name="emergency_discard_confirm">Discard</string>
     <string name="emergency_discard_keep">Keep editing</string>
+
+    <!-- Location accuracy check, SMS styles, preview & delivery labels -->
+    <string name="emergency_page_location">Location and accuracy</string>
+    <string name="emergency_location_test_subtitle">Test GPS without sending a message</string>
+    <string name="emergency_location_service_title">Finding emergency location</string>
+    <string name="emergency_loc_quality_excellent">Excellent</string>
+    <string name="emergency_loc_quality_very_good">Very good</string>
+    <string name="emergency_loc_quality_good">Good</string>
+    <string name="emergency_loc_quality_approximate">Approximate</string>
+    <string name="emergency_loc_quality_low">Low accuracy</string>
+    <string name="emergency_loc_quality_very_low">Very low accuracy</string>
+    <string name="emergency_loc_quality_unreliable">Unreliable</string>
+    <string name="emergency_loc_accuracy_meters">±%1$d m</string>
+    <string name="emergency_loc_finding">Finding location…</string>
+    <string name="emergency_loc_test_heading">Test your location</string>
+    <string name="emergency_loc_source_age">Phone · %1$s · %2$ds ago</string>
+    <string name="emergency_loc_hint_intro">A 30-second test. No messages are sent and no route is saved.</string>
+    <string name="emergency_loc_hint_no_fix">No usable fix. Check location access or try outdoors with a clear view of the sky.</string>
+    <string name="emergency_loc_hint_result">Accuracy is estimated. Buildings and movement can affect the result.</string>
+    <string name="emergency_loc_hint_no_app">No app available for this action.</string>
+    <string name="emergency_loc_hint_stopped">Test stopped.</string>
+    <string name="emergency_loc_hint_checking">Checking GPS and network signals…</string>
+    <string name="emergency_loc_btn_turn_on">Turn on location</string>
+    <string name="emergency_loc_btn_allow">Allow location</string>
+    <string name="emergency_loc_btn_stop">Stop test</string>
+    <string name="emergency_loc_btn_start">Test location accuracy</string>
+    <string name="emergency_loc_open_maps">Open location in Maps</string>
+    <string name="emergency_loc_services_row">Location services · %1$s</string>
+    <string name="emergency_loc_access_row">Access · %1$s</string>
+    <string name="emergency_loc_review_precise">Review precise access</string>
+    <string name="emergency_loc_bg_hint">For automatic alerts, allow location all the time and enable it under Delivery and permissions.</string>
+    <string name="emergency_loc_bg_row">Background access · %1$s</string>
+    <string name="emergency_loc_gms_row">Google Play services · %1$s</string>
+    <string name="emergency_loc_gms_fallback">Using Android providers</string>
+    <string name="emergency_loc_battery_row">Battery · %1$s</string>
+    <string name="emergency_loc_battery_restricted">Background use restricted</string>
+    <string name="emergency_loc_battery_saver">Power saving</string>
+    <string name="emergency_loc_battery_normal">Normal</string>
+    <string name="emergency_loc_watch_gps_tip">Watch GPS · Choose Use watch GPS on the SOS screen of a supported watch.</string>
+    <string name="emergency_loc_review_android">Review Android settings</string>
+    <string name="emergency_loc_status_unavailable">Phone location unavailable</string>
+    <string name="emergency_loc_status_searching">Finding phone location…</string>
+    <string name="emergency_loc_status_phone_fix">Phone · ±%1$d m · %2$s</string>
+    <string name="emergency_loc_status_watch_fix">Watch · ±%1$d m</string>
+    <string name="emergency_loc_status_watch_off">Watch location off</string>
+    <string name="emergency_confirm_phone_loc">Phone location · ±%1$d m</string>
+    <string name="emergency_confirm_no_fix">No fix yet. Send now to request help without waiting for GPS.</string>
+    <string name="emergency_style_heading">Message format</string>
+    <string name="emergency_style_essential">Essential</string>
+    <string name="emergency_style_standard">Standard</string>
+    <string name="emergency_style_detailed">Detailed</string>
+    <string name="emergency_style_essential_desc">Name, call request and location only, if selected. Other choices are saved.</string>
+    <string name="emergency_style_standard_desc">Include selected details and your personal note.</string>
+    <string name="emergency_style_detailed_desc">Also explain when to contact local emergency services.</string>
+    <string name="emergency_preview_heading">Preview · %1$s</string>
+    <string name="emergency_preview_for">For %1$s</string>
+    <string name="emergency_preview_improved_location">Improved location</string>
+    <string name="emergency_preview_disclaimer">Sample name, measurements and location. No SMS will be sent.</string>
+    <string name="emergency_delivery_label_submitted">Submitted to carrier · awaiting confirmation</string>
+    <string name="emergency_delivery_label_submitting">Preparing messages</string>
+    <string name="emergency_delivery_label_manual_only">Confirm each message on your phone</string>
+    <string name="emergency_delivery_label_partial">Partially sent · review recipients</string>
+    <string name="emergency_delivery_label_unknown">Delivery unknown · check before retrying</string>
+    <string name="emergency_delivery_label_failed">Failed · call for help if needed</string>
+    <string name="emergency_delivery_label_sent">Sent · delivery not confirmed</string>
 
     <!-- Permissions and access review -->
     <string name="access_review">Permissions and access</string>

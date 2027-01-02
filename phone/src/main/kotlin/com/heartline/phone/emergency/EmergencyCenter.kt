@@ -48,14 +48,25 @@ class EmergencyCenter(
     private val scope: CoroutineScope,
     private val overlay: CountdownOverlay = CountdownOverlay.NOOP,
     private val readProtection: suspend (ByteArray?) -> Protection = Vault::open,
+    private val sendWatchGpsRequest: (peer: String, payload: ByteArray) -> Unit = { peer, payload ->
+        runCatching {
+            com.google.android.gms.wearable.Wearable.getMessageClient(app)
+                .sendMessage(peer, WATCH_GPS_REQUEST_PATH, payload)
+        }
+    },
 ) {
     data class Practice(val id: String, val due: Long)
+
+    private data class WatchSession(val id: String, val peer: String, val until: Long, val point: Point? = null)
 
     private val lock = Mutex()
     private val alarms get() = app.getSystemService(AlarmManager::class.java)
     private var sampling: Job? = null
     private var refinement: Job? = null
     private var fix: Pair<String, Point>? = null
+    @Volatile private var watchSession: WatchSession? = null
+    internal val locationStatus = MutableStateFlow<EmergencyLocationStatus?>(null)
+    internal val gps = EmergencyLocationEngine(app)
     private val currentPractice = MutableStateFlow<Practice?>(null)
 
     val history: Flow<List<EmergencyEpisode>> = repository.history()
@@ -123,6 +134,7 @@ class EmergencyCenter(
                 check(readProtection(stored) == p)
             }
             refinement?.cancel()
+            clearWatchSession()
             watch(if (p.ready) "guide|setup|on" else "guide|setup|off")
             HLog.i("Heartline/Emergency", "Contacts verified after save: active=${p.active.size}")
             p
@@ -169,7 +181,9 @@ class EmergencyCenter(
         runCatching { app.getSystemService(NotificationManager::class.java).cancel(EMERGENCY_NOTICE_ID) }
         sampling?.cancel()
         sampling = null
+        if (status != EmergencyPhase.SUBMITTING) clearWatchSession()
         fix = null
+        locationStatus.value = null
         HLog.i("Heartline/Emergency", "Countdown ended: $status")
         if (status != EmergencyPhase.SUBMITTING) publish(e.copy(phase = status))
     }
@@ -213,6 +227,7 @@ class EmergencyCenter(
 
     suspend fun erase(reset: Boolean) = lock.withLock {
         refinement?.cancel()
+        clearWatchSession()
         finishPractice()
         repository.pending()?.let { stop(it, EmergencyPhase.CANCELLED) }
         runCatching { app.getSystemService(NotificationManager::class.java).cancel(EMERGENCY_NOTICE_ID) }
@@ -458,6 +473,8 @@ class EmergencyCenter(
         }
         if (current != null) stop(current, EmergencyPhase.EXPIRED)
         finishPractice()
+        clearWatchSession()
+        refinement?.cancel()
         val e = item.copy(phase = EmergencyPhase.CHECKING)
         repository.update(e)
         if (!app.automatic(p)) {
@@ -509,29 +526,77 @@ class EmergencyCenter(
         p.backgroundLocation &&
             (Build.VERSION.SDK_INT < 29 || app.allowed(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
 
-    internal suspend fun locate(): Point? = try {
-        app.position()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        HLog.w("Heartline/Emergency", "Location unavailable")
-        null
+    internal suspend fun locate(): Point? = gps.acquire()
+
+    private fun watchPoint(id: String): Point? {
+        val now = SystemClock.elapsedRealtime()
+        val session = watchSession ?: return null
+        if (session.id != id || now > session.until) return null
+        return session.point?.takeIf { it.usable(System.currentTimeMillis(), now) }
+    }
+
+    private fun requestWatch(id: String, peer: String, duration: Long) {
+        if (duration <= 0L) return
+        synchronized(this) {
+            watchSession = WatchSession(id, peer, SystemClock.elapsedRealtime() + duration)
+        }
+        sendWatchGpsRequest(peer, "$id|$duration".encodeToByteArray())
+    }
+
+    private fun requestWatchIfIdle(id: String, peer: String, duration: Long) {
+        if (duration <= 0L) return
+        val started = synchronized(this) {
+            if (watchSession != null) return@synchronized false
+            watchSession = WatchSession(id, peer, SystemClock.elapsedRealtime() + duration)
+            true
+        }
+        if (started) sendWatchGpsRequest(peer, "$id|$duration".encodeToByteArray())
+    }
+
+    @Synchronized
+    private fun clearWatchSession(id: String? = null, peer: String? = null): Boolean {
+        val current = watchSession ?: return false
+        if (id != null && current.id != id) return false
+        if (peer != null && current.peer != peer) return false
+        watchSession = null
+        return true
+    }
+
+    @Synchronized
+    internal fun acceptWatchPoint(peer: String, body: String) {
+        val session = watchSession ?: return
+        val elapsed = SystemClock.elapsedRealtime()
+        if (session.peer != peer || elapsed > session.until) return
+        val point = parseWatchPoint(body, session.id, System.currentTimeMillis(), elapsed) ?: return
+        if (session.point?.elapsed?.let { it >= (point.elapsed ?: 0L) } == true) return
+        if (watchSession === session) {
+            watchSession = session.copy(point = point)
+            if (locationStatus.value != null) {
+                locationStatus.value = EmergencyLocationStatus.WatchFix(point.accuracy)
+            }
+        }
     }
 
     private fun sampleCountdown(e: EmergencyEpisode, p: Protection) {
         sampling?.cancel()
+        locationStatus.value = when {
+            !p.locationSelected() -> null
+            !backgroundAccess(p) || !app.allowed(Manifest.permission.ACCESS_COARSE_LOCATION) ->
+                EmergencyLocationStatus.Unavailable
+            else -> EmergencyLocationStatus.SearchingPhone
+        }
         if (!backgroundAccess(p) || !p.locationSelected()) return
         sampling = scope.launch(Dispatchers.IO) {
-            while (SystemClock.elapsedRealtime() < e.due && backgroundAccess(p)) {
-                val point = locate()
-                if (point != null) {
-                    lock.withLock {
-                        if (repository.pending()?.id != e.id) return@launch
-                        val now = System.currentTimeMillis()
-                        fix = e.id to (listOfNotNull(fix?.second, point).bestFix(now) ?: point)
+            gps.track(e.due - SystemClock.elapsedRealtime(), foreground = true) { point ->
+                if (backgroundAccess(p)) {
+                    fix = e.id to point
+                    if (watchPoint(e.id) == null) {
+                        locationStatus.value = EmergencyLocationStatus.PhoneFix(
+                            point.accuracy,
+                            locationQuality(point.accuracy),
+                        )
                     }
                 }
-                delay(5_000L)
             }
         }
     }
@@ -551,12 +616,8 @@ class EmergencyCenter(
             manualFallback(e, "deadline or permissions")
             return
         }
-        val point = fix?.takeIf {
-            it.first == id &&
-                System.currentTimeMillis() - it.second.at in 0L..300_000L &&
-                app.allowed(Manifest.permission.ACCESS_COARSE_LOCATION) &&
-                (Build.VERSION.SDK_INT < 29 || app.allowed(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
-        }?.second
+        val point = watchPoint(id)
+            ?: fix?.takeIf { it.first == id && backgroundAccess(p) }?.second?.takeIf { it.current(app) }
         stop(e, EmergencyPhase.SUBMITTING)
         deliver(e, p, p.active, point, automatic = !early)
     }
@@ -568,6 +629,11 @@ class EmergencyCenter(
         point: Point?,
         automatic: Boolean = false,
     ): String {
+        val now = System.currentTimeMillis()
+        val tick = SystemClock.elapsedRealtime()
+        val current = point?.takeIf {
+            if (it.source == Point.SOURCE_WATCH) it.usable(now, tick) else it.current(app)
+        }?.let { it.copy(at = now - it.age(now, tick)) }
         if (e.origin == EmergencyOrigin.LOCATION_UPDATE) {
             return formatEmergencyMessage(
                 copy = app.resolveSmsCopy(contact.smsLanguage),
@@ -575,9 +641,10 @@ class EmergencyCenter(
                 defaults = p.defaults,
                 signals = emptyList(),
                 at = e.at,
-                point = point,
+                point = current,
                 automatic = true,
                 update = true,
+                now = now,
             )
         }
         val profile = if (e.isTest()) null else profiles.profile.first()
@@ -589,8 +656,9 @@ class EmergencyCenter(
             at = e.at,
             name = profile?.preferredName.orEmpty(),
             age = profile?.age(),
-            point = point,
+            point = current,
             automatic = automatic,
+            now = now,
         )
     }
 
@@ -601,6 +669,8 @@ class EmergencyCenter(
         point: Point?,
         id: String = UUID.randomUUID().toString(),
         from: String = EmergencyOrigin.PHONE,
+        watchPeer: String? = null,
+        immediate: Boolean = false,
     ): String = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
         lock.withLock {
             if (!p.ready || config().revision != p.revision || !settings.termsAccepted.first()) {
@@ -631,7 +701,10 @@ class EmergencyCenter(
             if (!repository.insertManualAndReplacePending(e, pending)) {
                 return@withLock EmergencyPhase.ALREADY_REQUESTED
             }
-            if (signal == Trigger.SAFE || signal == Trigger.SOS) refinement?.cancel()
+            if (signal == Trigger.SAFE || signal == Trigger.SOS) {
+                refinement?.cancel()
+                clearWatchSession()
+            }
             if (direct && signal == Trigger.SOS) {
                 finishPractice()
                 pending?.let { stop(it, EmergencyPhase.REPLACED_BY_SOS) }
@@ -651,8 +724,18 @@ class EmergencyCenter(
                 p.backgroundLocation &&
                     (Build.VERSION.SDK_INT < 29 || app.allowed(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
                 )
-            val location = if (signal == Trigger.SOS && canLocate && people.any { (it.fields ?: p.defaults).needsLocation }) {
-                point ?: locate()
+            val wantsPosition = signal == Trigger.SOS && people.any { (it.fields ?: p.defaults).needsLocation }
+            val wantsUpdate = people.any { (it.fields ?: p.defaults).run { needsLocation && followUp } }
+            if (wantsPosition && watchPeer != null) {
+                requestWatch(id, watchPeer, if (wantsUpdate) WATCH_REFINE_MS else WATCH_INITIAL_MS)
+            }
+            val location = if (wantsPosition) {
+                val end = SystemClock.elapsedRealtime() + WATCH_INITIAL_MS
+                val local = if (canLocate) gps.acquire(point, if (immediate) 0L else WATCH_INITIAL_MS) else null
+                while (watchPeer != null && watchPoint(id) == null && SystemClock.elapsedRealtime() < end) {
+                    delay(80L)
+                }
+                watchPoint(id) ?: local
             } else {
                 null
             }
@@ -701,7 +784,7 @@ class EmergencyCenter(
                 }
                 if (
                     e.origin == EmergencyOrigin.LOCATION_UPDATE &&
-                    (!canRefine(p) || SystemClock.elapsedRealtime() >= e.due)
+                    ((point?.source != Point.SOURCE_WATCH && !canRefine(p)) || SystemClock.elapsedRealtime() >= e.due)
                 ) {
                     return@runCatching
                 }
@@ -729,7 +812,12 @@ class EmergencyCenter(
                 )
             }
         }
-        if (point != null && count > 0 && e.canPrepare() && !e.isTest()) refine(e, p, people, point)
+        HLog.i(
+            "Heartline/Emergency",
+            "Location quality: ${point?.let { locationQuality(it.accuracy).logName } ?: "unavailable"}",
+        )
+        if (count > 0 && e.canPrepare() && !e.isTest()) refine(e, p, people, point)
+        if (refinement?.isActive != true) clearWatchSession(id = e.id)
         return result
     }
 
@@ -742,57 +830,72 @@ class EmergencyCenter(
         return state.importance == android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
     }
 
-    private fun refine(parent: EmergencyEpisode, p: Protection, people: List<Contact>, original: Point) {
+    private fun refine(parent: EmergencyEpisode, p: Protection, people: List<Contact>, original: Point?) {
         refinement?.cancel()
         val opted = people.filter { (it.fields ?: p.defaults).run { needsLocation && followUp } }
-        if (opted.isEmpty() || original.accuracy <= 2) return
+        if (opted.isEmpty() || (original != null && original.accuracy <= 2)) return
         val deadline = SystemClock.elapsedRealtime() + 60_000L
         refinement = scope.launch(Dispatchers.IO) {
             try {
-                while (SystemClock.elapsedRealtime() < deadline && canRefine(p)) {
-                    delay(3_000L)
-                    if (!canRefine(p) || SystemClock.elapsedRealtime() >= deadline) break
-                    // Stop polling GPS early when every opted-in recipient already failed permanently.
-                    val statuses = repository.parts(parent.id).groupBy { it.person }
-                    if (opted.all { combinedStatus(statuses[it.id].orEmpty()) == DeliveryState.FAILED }) break
-                    val next = locate()?.takeIf { it.improves(original) } ?: continue
-                    lock.withLock {
-                        val currentConfig = try {
-                            config()
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            null
-                        }
-                        if (
-                            !canRefine(p) ||
-                            !app.direct(p) ||
-                            !authorized() ||
-                            parent.boot < 0 ||
-                            parent.boot != app.boot() ||
-                            currentConfig?.let { it.ready && it.revision == p.revision } != true ||
-                            repository.event(parent.id)?.signals != parent.signals ||
-                            repository.pending() != null
-                        ) {
+                val local = MutableStateFlow<Point?>(null)
+                val sampler = if (canRefine(p) && original?.source != Point.SOURCE_WATCH) {
+                    launch {
+                        gps.track(60_000L, foreground = backgroundAccess(p)) { local.value = it }
+                    }
+                } else {
+                    null
+                }
+                try {
+                    while (SystemClock.elapsedRealtime() < deadline) {
+                        delay(1_000L)
+                        if (!canRefine(p)) sampler?.cancel()
+                        if (sampler?.isActive != true && watchSession?.id != parent.id && local.value == null) return@launch
+                        // Stop polling GPS early when every opted-in recipient already failed permanently.
+                        val statuses = repository.parts(parent.id).groupBy { it.person }
+                        if (opted.all { combinedStatus(statuses[it.id].orEmpty()) == DeliveryState.FAILED }) break
+                        val next = (watchPoint(parent.id) ?: local.value?.takeIf { canRefine(p) && it.current(app) })
+                            ?.takeIf { it.improves(original) } ?: continue
+                        lock.withLock {
+                            val currentConfig = try {
+                                config()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                null
+                            }
+                            if (
+                                (next.source != Point.SOURCE_WATCH && !canRefine(p)) ||
+                                !app.direct(p) ||
+                                !authorized() ||
+                                parent.boot < 0 ||
+                                parent.boot != app.boot() ||
+                                currentConfig?.let { it.ready && it.revision == p.revision } != true ||
+                                repository.event(parent.id)?.signals != parent.signals ||
+                                repository.pending() != null
+                            ) {
+                                return@launch
+                            }
+                            val receipts = repository.parts(parent.id).groupBy { it.person }
+                            val receivers = opted.filter { person ->
+                                receipts[person.id].orEmpty().confirmedForUpdate()
+                            }
+                            if (receivers.isEmpty()) return@withLock
+                            if (SystemClock.elapsedRealtime() >= deadline) return@launch
+                            val update = parent.copy(
+                                id = "location-${parent.id}",
+                                at = System.currentTimeMillis(),
+                                origin = EmergencyOrigin.LOCATION_UPDATE,
+                                signals = emptyList(),
+                                phase = EmergencyPhase.SUBMITTING,
+                                due = deadline,
+                            )
+                            if (repository.insert(update) != -1L) deliver(update, p, receivers, next, automatic = true)
                             return@launch
                         }
-                        val receipts = repository.parts(parent.id).groupBy { it.person }
-                        val receivers = opted.filter { person ->
-                            combinedStatus(receipts[person.id].orEmpty()) in setOf(DeliveryState.SENT, DeliveryState.DELIVERED)
-                        }
-                        if (receivers.isEmpty()) return@withLock
-                        if (SystemClock.elapsedRealtime() >= deadline) return@launch
-                        val update = parent.copy(
-                            id = "location-${parent.id}",
-                            at = System.currentTimeMillis(),
-                            origin = EmergencyOrigin.LOCATION_UPDATE,
-                            signals = emptyList(),
-                            phase = EmergencyPhase.SUBMITTING,
-                            due = deadline,
-                        )
-                        if (repository.insert(update) != -1L) deliver(update, p, receivers, next, automatic = true)
-                        return@launch
                     }
+                } finally {
+                    sampler?.cancel()
+                    clearWatchSession(id = parent.id)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -803,13 +906,15 @@ class EmergencyCenter(
     }
 
     private fun deliveryPhaseTitleRes(phase: String): Int = when (phase) {
-        EmergencyPhase.SUBMITTED -> R.string.emergency_phase_submitted
-        EmergencyPhase.SENT -> R.string.emergency_phase_sent
+        EmergencyPhase.SUBMITTED -> R.string.emergency_delivery_label_submitted
+        EmergencyPhase.SENT -> R.string.emergency_delivery_label_sent
         EmergencyPhase.DELIVERED -> R.string.emergency_phase_delivered
-        EmergencyPhase.FAILED -> R.string.emergency_phase_failed
-        EmergencyPhase.PARTIAL -> R.string.emergency_phase_partial
-        EmergencyPhase.UNKNOWN -> R.string.emergency_phase_unknown
-        else -> R.string.emergency_phase_check_delivery
+        EmergencyPhase.FAILED -> R.string.emergency_delivery_label_failed
+        EmergencyPhase.PARTIAL -> R.string.emergency_delivery_label_partial
+        EmergencyPhase.UNKNOWN -> R.string.emergency_delivery_label_unknown
+        EmergencyPhase.MANUAL_ONLY -> R.string.emergency_delivery_label_manual_only
+        EmergencyPhase.SUBMITTING -> R.string.emergency_delivery_label_submitting
+        else -> R.string.emergency_delivery_label_unknown
     }
 
     suspend fun receipt(id: String, person: String, index: Int, state: String) = lock.withLock {
@@ -830,9 +935,9 @@ class EmergencyCenter(
         }
     }
 
-    suspend fun command(command: String) {
+    suspend fun command(command: String, peer: String? = null) {
         try {
-            processCommand(command)
+            processCommand(command, peer)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -842,7 +947,7 @@ class EmergencyCenter(
         }
     }
 
-    private suspend fun processCommand(command: String) {
+    private suspend fun processCommand(command: String, peer: String?) {
         val args = command.split('|')
         val id = args.getOrNull(1) ?: return
         if (id.startsWith("practice-")) {
@@ -861,6 +966,18 @@ class EmergencyCenter(
                     else -> publish(it)
                 }
             } ?: watch("end|$id|${EmergencyPhase.UNAVAILABLE}|0")
+            "gps-stop" -> lock.withLock {
+                if (clearWatchSession(id = id, peer = peer)) {
+                    locationStatus.value = EmergencyLocationStatus.WatchOff
+                }
+            }
+            "gps" -> lock.withLock {
+                val e = repository.pending()?.takeIf { it.id == id } ?: return@withLock
+                val p = config()
+                if (peer != null && p.locationSelected() && e.eligible(p, app.boot())) {
+                    requestWatchIfIdle(id, peer, e.due - SystemClock.elapsedRealtime())
+                }
+            }
             "cancel" -> cancel(id)
             "now" -> {
                 expire(id, true)
@@ -879,7 +996,15 @@ class EmergencyCenter(
                     return
                 }
                 val p = config()
-                val status = manual(p, Trigger.SOS, p.active.map { it.id }.toSet(), null, id, EmergencyOrigin.WATCH)
+                val status = manual(
+                    p = p,
+                    signal = Trigger.SOS,
+                    recipients = p.active.map { it.id }.toSet(),
+                    point = null,
+                    id = id,
+                    from = EmergencyOrigin.WATCH,
+                    watchPeer = peer?.takeIf { args.getOrNull(3) == "gps" },
+                )
                 repository.event(id)?.let(::publish) ?: watch("end|$id|$status")
             }
         }
@@ -887,6 +1012,10 @@ class EmergencyCenter(
 
     companion object {
         const val HELP_PATH = "/hl/v1/help"
+        const val WATCH_GPS_PATH = "/hl/v1/help/gps"
+        const val WATCH_GPS_REQUEST_PATH = "/hl/v1/help/gps-request"
+        private const val WATCH_INITIAL_MS = 4_500L
+        private const val WATCH_REFINE_MS = 64_500L
         private const val COUNTDOWN_MS = 60_000L
         private const val LATE_GRACE_MS = 30_000L
         private const val CLOCK_SKEW_MS = 10_000L
