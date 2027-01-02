@@ -230,6 +230,7 @@ class WatchSyncService : WearableListenerService() {
     private val settings: WatchSettingsStore by inject()
     private val output: WatchMonitorOutput by inject()
     private val help: com.heartline.wear.help.WatchHelpStore by inject()
+    private val watchPosition: com.heartline.wear.help.WatchPosition by inject()
 
     override fun onMessageReceived(event: MessageEvent) {
         if (event.path == Protocol.LINK_PING) {
@@ -244,6 +245,11 @@ class WatchSyncService : WearableListenerService() {
                         }
                 }
             }
+            return
+        }
+        if (event.path == com.heartline.wear.help.WatchPosition.GPS_REQUEST_PATH) {
+            transport.noteInbound()
+            watchPosition.request(event.sourceNodeId, event.data.decodeToString())
             return
         }
         if (event.path == com.heartline.wear.help.WatchHelpStore.HELP_PATH) {

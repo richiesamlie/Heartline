@@ -97,7 +97,20 @@ val wearModule = module {
     single { WatchNotifier(androidContext()) { get<WatchSettingsStore>().settings.value } }
     single { com.heartline.wear.monitor.SleepEpochCollector() }
     single { com.heartline.wear.data.LauncherPrefs(androidContext()) }
-    single { com.heartline.wear.help.WatchHelpStore(androidContext(), com.heartline.wear.ui.help.HelpActivity::class.java) }
+    single { com.heartline.wear.help.WatchPosition(androidContext()) }
+    single {
+        com.heartline.wear.help.WatchHelpStore(
+            context = androidContext(),
+            helpActivityClass = com.heartline.wear.ui.help.HelpActivity::class.java,
+            onStopGps = { id ->
+                if (id.isEmpty()) {
+                    get<com.heartline.wear.help.WatchPosition>().stopAll()
+                } else {
+                    get<com.heartline.wear.help.WatchPosition>().stop(id)
+                }
+            },
+        )
+    }
     single {
         com.heartline.wear.data.WatchErasure(
             context = androidContext(),

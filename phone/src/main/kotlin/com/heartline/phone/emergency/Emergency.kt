@@ -117,6 +117,13 @@ enum class EmergencyReadiness {
 }
 
 @Serializable
+enum class SmsStyle {
+    Essential,
+    Standard,
+    Detailed,
+}
+
+@Serializable
 data class Fields(
     val name: Boolean = true,
     val age: Boolean = false,
@@ -128,6 +135,7 @@ data class Fields(
     val link: Boolean = false,
     val note: String = "",
     val followUp: Boolean = false,
+    val style: SmsStyle = SmsStyle.Standard,
 ) {
     val needsLocation
         get() = location || link
@@ -237,40 +245,116 @@ fun HealthAlert.signal(now: Long): Signal? {
     }
 }
 
-data class Point(val coordinates: String, val at: Long, val accuracy: Int)
+enum class LocationQuality(val logName: String) {
+    EXCELLENT("Excellent"),
+    VERY_GOOD("Very good"),
+    GOOD("Good"),
+    APPROXIMATE("Approximate"),
+    LOW("Low accuracy"),
+    VERY_LOW("Very low accuracy"),
+    UNRELIABLE("Unreliable"),
+}
+
+internal fun locationQuality(meters: Int): LocationQuality = when {
+    meters <= 10 -> LocationQuality.EXCELLENT
+    meters <= 25 -> LocationQuality.VERY_GOOD
+    meters <= 50 -> LocationQuality.GOOD
+    meters <= 100 -> LocationQuality.APPROXIMATE
+    meters <= 250 -> LocationQuality.LOW
+    meters <= 500 -> LocationQuality.VERY_LOW
+    else -> LocationQuality.UNRELIABLE
+}
+
+sealed interface EmergencyLocationStatus {
+    data object Unavailable : EmergencyLocationStatus
+    data object SearchingPhone : EmergencyLocationStatus
+    data class PhoneFix(val accuracy: Int, val quality: LocationQuality) : EmergencyLocationStatus
+    data class WatchFix(val accuracy: Int) : EmergencyLocationStatus
+    data object WatchOff : EmergencyLocationStatus
+}
+
+data class Point(
+    val coordinates: String,
+    val at: Long,
+    val accuracy: Int,
+    val source: String = SOURCE_PHONE,
+    val elapsed: Long? = null,
+    val speed: Double = 0.0,
+    val precise: Boolean = false,
+) {
+    fun age(now: Long, tick: Long): Long = elapsed?.let { tick - it } ?: (now - at)
+
+    fun usable(now: Long, tick: Long): Boolean {
+        val age = age(now, tick)
+        return age in 0L..120_000L &&
+            accuracy in 1..500 &&
+            speed.isFinite() &&
+            speed in 0.0..120.0 &&
+            (age <= 5_000L || speed * age / 1_000.0 <= 150.0)
+    }
+
+    companion object {
+        const val SOURCE_PHONE = "Phone"
+        const val SOURCE_WATCH = "Watch"
+    }
+}
 
 // Allow for movement since capture. Discard old fixes even when GPS reported low uncertainty.
-internal fun List<Point>.bestFix(now: Long): Point? =
-    filter { now - it.at in 0L..300_000L && it.accuracy in 1..3_000 }
-        .minByOrNull { it.accuracy + (now - it.at) / 500.0 }
+internal fun List<Point>.bestFix(now: Long, tick: Long = 0L): Point? =
+    filter { it.usable(now, tick) }.minByOrNull {
+        val age = it.age(now, tick)
+        it.accuracy + age * maxOf(1.5, it.speed) / 1_000.0 + if (age > 60_000L) 500.0 else 0.0
+    }
 
-internal fun Point.improves(previous: Point): Boolean =
-    at > previous.at && accuracy in 1..50 && accuracy * 2 < previous.accuracy
+internal fun Point.improves(previous: Point?): Boolean =
+    accuracy in 1..50 && (
+        previous == null ||
+            (if (elapsed != null && previous.elapsed != null) elapsed > previous.elapsed else at > previous.at) &&
+            (accuracy * 2 <= previous.accuracy || (source == Point.SOURCE_WATCH && previous.source != Point.SOURCE_WATCH))
+        )
+
+internal fun parseWatchPoint(body: String, id: String, now: Long, tick: Long): Point? {
+    val fields = body.split('|')
+    if (fields.size != 5 || fields[0] != id) return null
+    val age = now - (fields[1].toLongOrNull() ?: return null)
+    val lat = fields[2].toDoubleOrNull() ?: return null
+    val lon = fields[3].toDoubleOrNull() ?: return null
+    val accuracy = fields[4].toIntOrNull() ?: return null
+    if (age !in -2_000L..15_000L || lat !in -90.0..90.0 || lon !in -180.0..180.0 || accuracy !in 1..500) return null
+    return Point(
+        coordinates = "$lat,$lon",
+        at = now - age,
+        accuracy = accuracy,
+        source = Point.SOURCE_WATCH,
+        elapsed = tick - age.coerceAtLeast(0L),
+    )
+}
 
 /** Localized SMS text templates resolved from XML resources for the target language. */
 data class EmergencySmsCopy(
     val brand: String = "Heartline",
     val testOnly: String,
     val safeNow: String,
+    val needHelpSos: String,
     val needHelp: String,
-    val thisIsName: (String) -> String,
+    val thisIsNamePrefix: (String) -> String,
     val age: (Int) -> String,
     val alertTime: (String) -> String,
-    val alertType: (String) -> String,
-    val readingValue: (String) -> String,
+    val readingGeneric: String,
+    val labelValuePair: (String, String) -> String,
     val triggerLabel: (Trigger) -> String,
     val estimatedValue: (String) -> String,
     val assessmentPressure: String,
     val assessmentOxygen: String,
     val assessmentHeartRate: String,
+    val detailedEmergencyServices: String,
     val locationUpdateHeader: String,
-    val locationExact: String,
-    val locationEstimated: String,
-    val locationApproximate: String,
-    val locationLowAccuracy: String,
-    val locationVeryRough: String,
-    val locationPrecisionMeters: (String, Int) -> String,
-    val locationPrecisionMetersAgo: (String, Int, Long) -> String,
+    val locationUnavailable: String,
+    val sourcePhone: String,
+    val sourceWatch: String,
+    val locationCurrent: (String, Int, String) -> String,
+    val locationLastKnownAgo: (String, Long, Int, String) -> String,
+    val locationLowAccuracySuffix: String,
     val footerAutomatic: String,
     val footerManual: String,
 )
@@ -294,68 +378,67 @@ fun formatEmergencyMessage(
             .withZone(ZoneId.systemDefault())
             .format(Instant.ofEpochMilli(ms))
     val kind = if (update) Trigger.SOS else signals.first().kind
+    val short = f.style == SmsStyle.Essential
+    val detailed = f.style == SmsStyle.Detailed
+    val footer = if (automatic) copy.footerAutomatic else copy.footerManual
+    if (kind == Trigger.TEST) return "${copy.testOnly}\n$footer"
+    val who = if (f.name && name.isNotBlank()) copy.thisIsNamePrefix(name) else ""
+    if (kind == Trigger.SAFE) return "$who${copy.safeNow}\n$footer"
     return buildList {
-        val footer = if (automatic) copy.footerAutomatic else copy.footerManual
-        if (!update) {
-            if (kind == Trigger.TEST) {
-                add(copy.testOnly)
-                add(footer)
-                return@buildList
-            }
-            if (f.name && name.isNotBlank()) add(copy.thisIsName(name))
-            if (kind == Trigger.SAFE) {
-                add(copy.safeNow)
-                add(footer)
-                return@buildList
-            }
-            add(copy.needHelp)
-            if (f.age && age != null) add(copy.age(age))
-            if (f.time) add(copy.alertTime(date(at)))
-            for (s in signals) {
-                if (s.kind == Trigger.SOS) continue
-                if (f.type) add(copy.alertType(copy.triggerLabel(s.kind)))
-                if (f.value && s.value.isNotBlank()) {
-                    add(
-                        if (s.kind == Trigger.PRESSURE) {
-                            copy.estimatedValue(s.value)
-                        } else {
-                            copy.readingValue(s.value)
-                        },
-                    )
-                }
-                if (f.assessment && s.kind != Trigger.SOS) {
-                    add(
-                        when (s.kind) {
-                            Trigger.PRESSURE -> copy.assessmentPressure
-                            Trigger.OXYGEN -> copy.assessmentOxygen
-                            else -> copy.assessmentHeartRate
-                        },
-                    )
-                }
-            }
-        } else {
+        if (update) {
             add(copy.locationUpdateHeader)
-        }
-        if (point != null && f.needsLocation) {
-            val minutes = ((now - point.at) / 60_000L).coerceAtLeast(0L)
-            val label = when {
-                point.accuracy <= 20 -> copy.locationExact
-                point.accuracy <= 50 -> copy.locationEstimated
-                point.accuracy <= 150 -> copy.locationApproximate
-                point.accuracy <= 500 -> copy.locationLowAccuracy
-                else -> copy.locationVeryRough
+        } else {
+            add(who + if (kind == Trigger.SOS) copy.needHelpSos else copy.needHelp)
+            if (!short) {
+                for (s in signals) {
+                    if (s.kind == Trigger.SOS) continue
+                    val value = if (f.value && s.value.isNotBlank()) {
+                        if (s.kind == Trigger.PRESSURE) copy.estimatedValue(s.value) else s.value
+                    } else {
+                        ""
+                    }
+                    val label = when {
+                        f.type -> copy.triggerLabel(s.kind)
+                        value.isNotEmpty() -> copy.readingGeneric
+                        else -> ""
+                    }
+                    if (label.isNotEmpty()) {
+                        add(if (value.isNotEmpty()) copy.labelValuePair(label, value) else label)
+                    }
+                    if (f.assessment) {
+                        add(
+                            when (s.kind) {
+                                Trigger.PRESSURE -> copy.assessmentPressure
+                                Trigger.OXYGEN -> copy.assessmentOxygen
+                                else -> copy.assessmentHeartRate
+                            },
+                        )
+                    }
+                }
+                if (f.age && age != null) add(copy.age(age))
+                if (f.time) add(copy.alertTime(date(at)))
             }
-            add(
-                if (minutes > 0L) {
-                    copy.locationPrecisionMetersAgo(label, point.accuracy, minutes)
-                } else {
-                    copy.locationPrecisionMeters(label, point.accuracy)
-                },
-            )
-            if (f.location) add(point.coordinates)
-            if (f.link) add("https://maps.google.com/?q=${point.coordinates}")
+            if (detailed) add(copy.detailedEmergencyServices)
         }
-        if (!update && f.note.isNotBlank()) add(f.note)
+        if (f.needsLocation) {
+            if (point == null || point.accuracy !in 1..500) {
+                add(copy.locationUnavailable)
+            } else {
+                val minutes = (now - point.at).coerceAtLeast(0L) / 60_000L
+                val source = if (point.source == Point.SOURCE_WATCH) copy.sourceWatch else copy.sourcePhone
+                val warning = if (point.accuracy > 100) copy.locationLowAccuracySuffix else ""
+                add(
+                    if (minutes > 0L) {
+                        copy.locationLastKnownAgo(source, minutes, point.accuracy, warning)
+                    } else {
+                        copy.locationCurrent(source, point.accuracy, warning)
+                    },
+                )
+                if (f.location) add(point.coordinates)
+                if (f.link) add("https://maps.google.com/?q=${point.coordinates}")
+            }
+        }
+        if (!update && !short && f.note.isNotBlank()) add(f.note)
         add(footer)
     }.joinToString("\n")
 }
@@ -388,6 +471,9 @@ internal fun combinedStatus(parts: List<EmergencyReceipt>): String = when {
     parts.any { it.status == DeliveryState.SUBMITTED } -> DeliveryState.SUBMITTED
     else -> DeliveryState.SENT
 }
+
+internal fun List<EmergencyReceipt>.confirmedForUpdate(): Boolean =
+    isNotEmpty() && all { it.part >= 0 && it.status in setOf(DeliveryState.SENT, DeliveryState.DELIVERED) }
 
 internal fun deliveryState(parts: List<EmergencyReceipt>): String = when {
     parts.isEmpty() -> EmergencyPhase.UNKNOWN

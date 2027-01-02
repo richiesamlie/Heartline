@@ -32,9 +32,17 @@ class PhoneSyncService : WearableListenerService() {
     private val scope: CoroutineScope by inject(APP_SCOPE)
 
     override fun onMessageReceived(event: MessageEvent) {
+        if (event.path == com.heartline.phone.emergency.EmergencyCenter.WATCH_GPS_PATH) {
+            transport.noteInbound()
+            if (event.data.size <= 256) {
+                emergency.acceptWatchPoint(event.sourceNodeId, event.data.decodeToString())
+            }
+            return
+        }
         if (event.path == com.heartline.phone.emergency.EmergencyCenter.HELP_PATH) {
             transport.noteInbound()
             val command = event.data.decodeToString()
+            val peer = event.sourceNodeId
             val wake = runCatching {
                 getSystemService(android.os.PowerManager::class.java)
                     ?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Heartline:WatchHelp")
@@ -42,7 +50,7 @@ class PhoneSyncService : WearableListenerService() {
             }.getOrNull()
             scope.launch {
                 try {
-                    runCatching { emergency.command(command) }
+                    runCatching { emergency.command(command, peer) }
                         .onFailure { e ->
                             if (e is CancellationException) throw e
                             HLog.w("Heartline/Help", "watch help command failed", e)

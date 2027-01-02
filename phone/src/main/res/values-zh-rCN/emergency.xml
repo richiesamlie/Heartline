@@ -65,7 +65,7 @@
     <string name="emergency_detail_type">提醒类型</string>
     <string name="emergency_detail_value">测量数值</string>
     <string name="emergency_detail_assessment">Heartline 评估</string>
-    <string name="emergency_location_note">仅在求助时请求位置；如无法获取，则发送不含位置的短信。</string>
+    <string name="emergency_location_note">如果无法获取可靠位置，仍可在不含地图定位的情况下请求帮助。</string>
     <string name="emergency_detail_coordinates">坐标</string>
     <string name="emergency_detail_map_link">地图链接</string>
     <string name="emergency_detail_note">个人备注（可选）</string>
@@ -133,7 +133,7 @@
     <string name="emergency_action_review">查看</string>
     <string name="emergency_action_send_safe">发送“我没事”</string>
     <string name="emergency_action_cancel">取消</string>
-    <string name="emergency_confirm_real_sms">真实短信 · 可能产生运营商费用\n%1$s</string>
+    <string name="emergency_confirm_real_sms">分别发送短信 · 可能产生运营商费用\n%1$s</string>
     <string name="emergency_manual_draft_title">逐条准备短信</string>
     <string name="emergency_manual_draft_body">选择每位联系人以在短信应用中打开草稿，并由你确认发送。</string>
     <string name="emergency_open_sms_app">为 %1$s 打开短信应用</string>
@@ -173,7 +173,7 @@
     <string name="emergency_error_resolve_pending">请先处理当前提醒</string>
     <string name="emergency_error_submit">无法确认是否提交，请先查看近期记录后再重试。</string>
     <string name="emergency_notify_manual_body">打开以逐条准备短信</string>
-    <string name="emergency_notify_countdown_body">将在一分钟后发送求助请求</string>
+    <string name="emergency_notify_countdown_body">将在 60 秒后发送短信。打开以取消或立即发送。</string>
     <string name="emergency_notify_confirm_body">打开以逐条发送短信</string>
     <string name="emergency_notify_submitted_body">已提交 %1$d/%2$d 条，请查看各自状态。</string>
 
@@ -187,13 +187,14 @@
 
     <!-- Outgoing SMS text (resolved in each contact's chosen language or current app language) -->
     <string name="emergency_sms_test_only">仅为测试短信，无需帮助。</string>
-    <string name="emergency_sms_safe_now">我现在没事了，谢谢关心。</string>
+    <string name="emergency_sms_safe_now">我现在安全了，谢谢关心。</string>
+    <string name="emergency_sms_need_help_sos">我需要帮助，请立即联系我。</string>
     <string name="emergency_sms_need_help">我可能需要帮助，请立即联系我。</string>
     <string name="emergency_sms_age">%1$d 岁</string>
     <string name="emergency_sms_estimated">估算值 %1$s</string>
     <string name="emergency_sms_assess_pressure">请使用上臂式血压计确认。</string>
-    <string name="emergency_sms_assess_oxygen">重复检测后仍偏低。</string>
-    <string name="emergency_sms_assess_hr">超出心率提示范围。</string>
+    <string name="emergency_sms_assess_oxygen">重复检测后血氧仍偏低。</string>
+    <string name="emergency_sms_assess_hr">心率持续超出设定范围。</string>
 
     <!-- Floating countdown island & overlay -->
     <string name="emergency_island_practice">演练</string>
@@ -269,22 +270,22 @@
     <string name="emergency_check_off">%1$s · 已关闭</string>
 
     <!-- Expanded SMS copy, location refinement & navigation -->
-    <string name="emergency_sms_this_is">我是%1$s。</string>
+    <string name="emergency_sms_this_is_prefix">我是%1$s。</string>
     <string name="emergency_sms_alert_time">提醒时间：%1$s</string>
-    <string name="emergency_sms_alert_type">提醒：%1$s</string>
-    <string name="emergency_sms_reading">测量值：%1$s</string>
-    <string name="emergency_sms_location_update">上一条提醒的更精确位置</string>
-    <string name="emergency_sms_loc_exact">位置</string>
-    <string name="emergency_sms_loc_estimated">估算位置</string>
-    <string name="emergency_sms_loc_approximate">大致位置</string>
-    <string name="emergency_sms_loc_low">精度较低</string>
-    <string name="emergency_sms_loc_rough">非常粗略的位置</string>
-    <string name="emergency_sms_loc_meters">%1$s ±%2$d 米</string>
-    <string name="emergency_sms_loc_meters_ago">%1$s ±%2$d 米（%3$d 分钟前）</string>
+    <string name="emergency_sms_reading_generic">测量值</string>
+    <string name="emergency_sms_label_value">%1$s：%2$s</string>
+    <string name="emergency_sms_detailed_services">如我未接听或出现严重症状，请联系当地急救服务。</string>
+    <string name="emergency_sms_location_update">上一条提醒的位置更新</string>
+    <string name="emergency_sms_location_unavailable">当前位置不可用。</string>
+    <string name="emergency_sms_source_phone">手机</string>
+    <string name="emergency_sms_source_watch">手表</string>
+    <string name="emergency_sms_loc_now">%1$s位置，估算精度 %2$d 米%3$s</string>
+    <string name="emergency_sms_loc_ago">最后已知%1$s位置（%2$d 分钟前），估算精度 %3$d 米%4$s</string>
+    <string name="emergency_sms_loc_low_suffix">（精度较低）</string>
     <string name="emergency_sms_footer_auto">由 Heartline 自动发送</string>
     <string name="emergency_sms_footer_manual">通过 Heartline 手动发送</string>
     <string name="emergency_origin_location_update">位置更新</string>
-    <string name="emergency_detail_follow_up">若 60 秒内定位精度提升，补充发送一条短信（仅限直接发送）</string>
+    <string name="emergency_detail_follow_up">若 60 秒内获取到缺失位置或更精确的定位，补充发送一条位置更新。可能产生额外短信费用。</string>
     <string name="emergency_allow_precise_location">允许精确位置</string>
     <string name="emergency_precise_location_hint">精确位置有助于信任联系人找到你；未授权时仍可发送短信。</string>
     <string name="emergency_state_precise">精确</string>
@@ -293,6 +294,71 @@
     <string name="emergency_discard_title">放弃未保存的更改？</string>
     <string name="emergency_discard_confirm">放弃</string>
     <string name="emergency_discard_keep">继续编辑</string>
+
+    <!-- Location accuracy check, SMS styles, preview & delivery labels -->
+    <string name="emergency_page_location">位置与精度</string>
+    <string name="emergency_location_test_subtitle">在不发送短信的情况下测试 GPS</string>
+    <string name="emergency_location_service_title">正在获取紧急位置</string>
+    <string name="emergency_loc_quality_excellent">极佳</string>
+    <string name="emergency_loc_quality_very_good">很好</string>
+    <string name="emergency_loc_quality_good">良好</string>
+    <string name="emergency_loc_quality_approximate">大致</string>
+    <string name="emergency_loc_quality_low">精度较低</string>
+    <string name="emergency_loc_quality_very_low">精度很低</string>
+    <string name="emergency_loc_quality_unreliable">不可靠</string>
+    <string name="emergency_loc_accuracy_meters">±%1$d 米</string>
+    <string name="emergency_loc_finding">正在获取位置…</string>
+    <string name="emergency_loc_test_heading">测试你的定位</string>
+    <string name="emergency_loc_source_age">手机 · %1$s · %2$d 秒前</string>
+    <string name="emergency_loc_hint_intro">一项 30 秒的测试。不会发送任何短信，也不会保存轨迹。</string>
+    <string name="emergency_loc_hint_no_fix">未获得可用定位。请检查位置权限，或在室外开阔处重试。</string>
+    <string name="emergency_loc_hint_result">精度为估算值，建筑物和移动可能影响结果。</string>
+    <string name="emergency_loc_hint_no_app">没有可用于此操作的应用。</string>
+    <string name="emergency_loc_hint_stopped">测试已停止。</string>
+    <string name="emergency_loc_hint_checking">正在检查 GPS 与网络信号…</string>
+    <string name="emergency_loc_btn_turn_on">开启位置服务</string>
+    <string name="emergency_loc_btn_allow">允许位置权限</string>
+    <string name="emergency_loc_btn_stop">停止测试</string>
+    <string name="emergency_loc_btn_start">测试定位精度</string>
+    <string name="emergency_loc_open_maps">在地图中打开位置</string>
+    <string name="emergency_loc_services_row">位置服务 · %1$s</string>
+    <string name="emergency_loc_access_row">访问权限 · %1$s</string>
+    <string name="emergency_loc_review_precise">检查精确位置权限</string>
+    <string name="emergency_loc_bg_hint">如需自动提醒附带位置，请允许始终访问位置，并在“发送方式与权限”中开启。</string>
+    <string name="emergency_loc_bg_row">后台位置权限 · %1$s</string>
+    <string name="emergency_loc_gms_row">Google Play 服务 · %1$s</string>
+    <string name="emergency_loc_gms_fallback">使用 Android 定位服务</string>
+    <string name="emergency_loc_battery_row">电池 · %1$s</string>
+    <string name="emergency_loc_battery_restricted">后台使用受限</string>
+    <string name="emergency_loc_battery_saver">省电模式</string>
+    <string name="emergency_loc_battery_normal">正常</string>
+    <string name="emergency_loc_watch_gps_tip">手表 GPS · 可在支持的手表 SOS 界面选择“使用手表 GPS”。</string>
+    <string name="emergency_loc_review_android">查看 Android 设置</string>
+    <string name="emergency_loc_status_unavailable">手机位置不可用</string>
+    <string name="emergency_loc_status_searching">正在获取手机位置…</string>
+    <string name="emergency_loc_status_phone_fix">手机 · ±%1$d 米 · %2$s</string>
+    <string name="emergency_loc_status_watch_fix">手表 · ±%1$d 米</string>
+    <string name="emergency_loc_status_watch_off">手表定位已关闭</string>
+    <string name="emergency_confirm_phone_loc">手机位置 · ±%1$d 米</string>
+    <string name="emergency_confirm_no_fix">暂未获取到定位。现在发送将不等待 GPS 直接请求帮助。</string>
+    <string name="emergency_style_heading">短信格式</string>
+    <string name="emergency_style_essential">精简</string>
+    <string name="emergency_style_standard">标准</string>
+    <string name="emergency_style_detailed">详细</string>
+    <string name="emergency_style_essential_desc">仅包含称呼、求助请求及所选位置，其余选项仍会保留。</string>
+    <string name="emergency_style_standard_desc">包含已选详情和你的个人备注。</string>
+    <string name="emergency_style_detailed_desc">同时说明何时联系当地急救服务。</string>
+    <string name="emergency_preview_heading">预览 · %1$s</string>
+    <string name="emergency_preview_for">发送给 %1$s</string>
+    <string name="emergency_preview_improved_location">位置更新</string>
+    <string name="emergency_preview_disclaimer">示例姓名、测量值与位置，不会发送短信。</string>
+    <string name="emergency_delivery_label_submitted">已提交给运营商 · 等待确认</string>
+    <string name="emergency_delivery_label_submitting">正在准备短信</string>
+    <string name="emergency_delivery_label_manual_only">请在手机上逐条确认短信</string>
+    <string name="emergency_delivery_label_partial">部分发送成功 · 请检查联系人</string>
+    <string name="emergency_delivery_label_unknown">送达状态未知 · 重试前请先确认</string>
+    <string name="emergency_delivery_label_failed">发送失败 · 如有需要请直接求助</string>
+    <string name="emergency_delivery_label_sent">已发送 · 送达未确认</string>
 
     <!-- Permissions and access review -->
     <string name="access_review">权限与访问</string>

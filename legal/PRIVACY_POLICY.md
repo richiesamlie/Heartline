@@ -24,10 +24,16 @@ Heartline's control.
 
 With your permission, the GitHub edition can send separate SMS messages from your default SIM on
 request or after a 60-second cancellation period. The Play edition opens a draft for you to send.
-SMS may incur charges and is not end-to-end encrypted. Optional location is requested for help
-messages only. The GitHub edition can include location while the app is closed if you allow
-background access. A map link discloses coordinates to the map provider when opened. You can turn
-sharing off at any time.
+SMS may incur charges and is not end-to-end encrypted. Location is optional. Heartline requests it
+during help requests or when you start a 30-second accuracy test. The phone uses Android location
+providers and, where available, Google Play services. On supported watches, you can choose watch GPS
+for a request while the SOS screen stays open. The watch sends a short-lived location fix to the
+requesting paired phone. Heartline keeps fixes in memory and does not add coordinates to diagnostic
+logs or health history. The location and any personal notes you choose to send remain in the SMS.
+With separate opt-in, direct SMS can send one additional location message per eligible contact
+within a minute if the first position was missing or a better fix arrives. The GitHub edition can
+include location while the app is closed if you allow background access. A map link discloses
+coordinates to the map provider when opened. You can turn sharing off at any time.
 
 ## 1. Data Heartline processes
 | Data | Why | Where it is stored |
@@ -107,11 +113,11 @@ removed before anything is written.
 | Background health data (`BODY_SENSORS_BACKGROUND`, `READ_HEALTH_DATA_IN_BACKGROUND`) | Health monitoring notices (heart rate, rhythm, blood oxygen, temperature, stress) while you're not using the app |
 | Physical activity (`ACTIVITY_RECOGNITION`) | Checking movement during measurements, automatic sleep and activity state tracking, and 20 Hz accelerometer sleep epoch collection |
 | High sampling rate sensors (`HIGH_SAMPLING_RATE_SENSORS`) | Reading fast watch IMU/motion sensors during precise and quick blood pressure measurements |
-| Foreground services (`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_HEALTH`, `FOREGROUND_SERVICE_DATA_SYNC`) | Keeping active background rhythm checks on the watch (`health`) and in-app update downloads on the phone (`dataSync`, GitHub builds only) running reliably |
+| Foreground services (`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_HEALTH`, `FOREGROUND_SERVICE_DATA_SYNC`, `FOREGROUND_SERVICE_LOCATION`) | Keeping active background rhythm checks on the watch (`health`), in-app update downloads on the phone (`dataSync`, GitHub builds only), and opted-in emergency countdown/refinement location (`location`, GitHub builds only) running reliably |
 | Notifications (`POST_NOTIFICATIONS`) | Alerts, reminders and update notices |
 | SMS and exact alarms (`SEND_SMS`, `SCHEDULE_EXACT_ALARM`, GitHub builds only) | Send requested messages from the default SIM and time the 60-second cancellation window |
 | Display over other apps (`SYSTEM_ALERT_WINDOW`, GitHub builds only, optional) | Show the floating 60-second cancel countdown over other apps during automatic trusted-contact alerts if opted in |
-| Approximate or precise location, optional background location (`ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`; background on GitHub builds only) | Include location in selected help messages only |
+| Approximate or precise location, optional background location (`ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`; background on GitHub builds only) | Test location and include phone or watch location in selected help messages only |
 | Vibration, wake locks, and boot completed (`VIBRATE`, `WAKE_LOCK`, `RECEIVE_BOOT_COMPLETED`) | Measurement feedback, completing sensor capture windows, and restoring monitoring schedules after watch reboot |
 | Internet, install apps (`INTERNET`, `REQUEST_INSTALL_PACKAGES`, GitHub version only) | Checking for, downloading and installing updates |
 

@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.heartline.phone.emergency.EmergencyCenter
 import com.heartline.phone.emergency.EmergencyEpisode
+import com.heartline.phone.emergency.EmergencyLocationStatus
 import com.heartline.phone.emergency.EmergencyReadiness
 import com.heartline.phone.emergency.EmergencyReceipt
 import com.heartline.phone.emergency.Point
@@ -28,6 +29,7 @@ class EmergencyViewModel(
     val receipts: Flow<List<EmergencyReceipt>> = center.receipts
     val shortcut: StateFlow<Boolean> = center.shortcut.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
     val practice: StateFlow<EmergencyCenter.Practice?> = center.practice
+    val locationStatus: StateFlow<EmergencyLocationStatus?> = center.locationStatus
 
     private val readinessState = MutableStateFlow(EmergencyReadiness.NOT_SET_UP)
     val readiness: StateFlow<EmergencyReadiness> = readinessState.asStateFlow()
@@ -97,13 +99,19 @@ class EmergencyViewModel(
 
     suspend fun event(id: String): EmergencyEpisode? = center.event(id)
 
+    suspend fun acquireLocation(): Point? = center.locate()
+
+    suspend fun trackLocation(durationMs: Long, onPoint: (Point) -> Unit) =
+        center.gps.track(durationMs, foreground = false, onPoint = onPoint)
+
     suspend fun manual(
         p: Protection,
         signal: Trigger,
         recipients: Set<String>,
         point: Point?,
         id: String = java.util.UUID.randomUUID().toString(),
-    ): String = center.manual(p, signal, recipients, point, id = id)
+        immediate: Boolean = false,
+    ): String = center.manual(p, signal, recipients, point, id = id, immediate = immediate)
 
     suspend fun previewText(
         episode: EmergencyEpisode,

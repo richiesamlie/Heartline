@@ -339,9 +339,18 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
 
     override suspend fun sendToOne(path: String, data: ByteArray): Boolean = sendMessage(path, data, routine = false, single = true)
 
+    suspend fun sendHelp(data: ByteArray, selectedPeer: (String) -> Unit): Boolean =
+        sendMessage(HELP_PATH, data, routine = false, single = true, onSelected = selectedPeer)
+
     override suspend fun sendImmediate(path: String, data: ByteArray): Boolean = sendMessage(path, data, routine = false, single = false)
 
-    private suspend fun sendMessage(path: String, data: ByteArray, routine: Boolean, single: Boolean): Boolean {
+    private suspend fun sendMessage(
+        path: String,
+        data: ByteArray,
+        routine: Boolean,
+        single: Boolean,
+        onSelected: ((String) -> Unit)? = null,
+    ): Boolean {
         val targets = lookup(routine = routine, recordFound = false) ?: return false
         if (targets.isEmpty()) {
             failed.incrementAndGet()
@@ -353,6 +362,7 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
         } else {
             targets
         }
+        if (single) onSelected?.invoke(selected.single().id)
         val ok = selected.map { node ->
             runCatching {
                 withTimeoutOrNull(SERVICE_TIMEOUT_MS) {

@@ -3,9 +3,13 @@
 
 package com.heartline.wear.ui.help
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +37,7 @@ import androidx.wear.compose.material3.Text
 import com.heartline.datalayer.DataLayerTransport
 import com.heartline.wear.R
 import com.heartline.wear.help.WatchHelpStore
+import com.heartline.wear.help.WatchPosition
 import com.heartline.wear.ui.theme.HeartlineWearTheme
 import com.heartline.wear.ui.theme.WearColors
 import kotlinx.coroutines.delay
@@ -44,6 +49,8 @@ import java.util.UUID
 class HelpActivity : ComponentActivity() {
     private val transport: DataLayerTransport by inject()
     private val helpStore: WatchHelpStore by inject()
+    private val watchPosition: WatchPosition by inject()
+    private val foregroundToken = Any()
     private var currentRequest = ""
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -58,6 +65,16 @@ class HelpActivity : ComponentActivity() {
             setIntent(intent)
             recreate()
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        watchPosition.attach(foregroundToken)
+    }
+
+    override fun onPause() {
+        watchPosition.detach(foregroundToken, currentRequest)
+        super.onPause()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -87,6 +104,7 @@ class HelpActivity : ComponentActivity() {
                 var unconfirmed by remember { mutableStateOf(false) }
                 var left by remember { mutableLongStateOf(initialDue - System.currentTimeMillis()) }
                 var matched by remember { mutableStateOf(helpStore.currentId() == id) }
+                var gps by remember { mutableStateOf(false) }
                 val scope = rememberCoroutineScope()
                 val cancellingText = stringResource(R.string.help_status_cancelling)
                 val contactingText = stringResource(R.string.help_status_contacting)
@@ -94,6 +112,28 @@ class HelpActivity : ComponentActivity() {
                 val dialerUnavailableText = stringResource(R.string.help_status_dialer_unavailable)
                 val countdownEndedText = stringResource(R.string.help_status_countdown_ended)
                 val countdownInactiveText = stringResource(R.string.help_status_countdown_inactive)
+                val gpsDeniedText = stringResource(R.string.help_watch_gps_denied)
+
+                val grantGps = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestMultiplePermissions(),
+                ) { result ->
+                    gps = result[Manifest.permission.ACCESS_FINE_LOCATION] == true
+                    if (gps) {
+                        if (status == gpsDeniedText) status = ""
+                    } else {
+                        status = gpsDeniedText
+                    }
+                }
+
+                LaunchedEffect(gps, active, practice, busy, id) {
+                    if (gps && !practice && !busy) watchPosition.prepare()
+                    if (gps && active && !practice && !busy) {
+                        val sent = runCatching {
+                            transport.sendHelp("gps|$id".encodeToByteArray()) { watchPosition.arm(id, it) }
+                        }.getOrDefault(false)
+                        if (!sent) watchPosition.stop(id)
+                    }
+                }
 
                 fun send(action: String) {
                     if (busy && action != "status") return
@@ -114,17 +154,24 @@ class HelpActivity : ComponentActivity() {
                     if (action == "sos" || action == "now") helpStore.markSubmitted(id)
                     status = if (action == "cancel") cancellingText else contactingText
                     scope.launch {
-                        val payload = if (action == "status") {
-                            "status|$id"
-                        } else {
-                            "$action|$id|${System.currentTimeMillis()}"
-                        }
+                        val withGps = gps && action == "sos"
                         val sent = runCatching {
-                            transport.sendToOne(
-                                WatchHelpStore.HELP_PATH,
-                                payload.encodeToByteArray(),
-                            )
+                            if (withGps) {
+                                val payload = "$action|$id|${System.currentTimeMillis()}|gps"
+                                transport.sendHelp(payload.encodeToByteArray()) { watchPosition.arm(id, it) }
+                            } else {
+                                val payload = if (action == "status") {
+                                    "status|$id"
+                                } else {
+                                    "$action|$id|${System.currentTimeMillis()}"
+                                }
+                                transport.sendToOne(
+                                    WatchHelpStore.HELP_PATH,
+                                    payload.encodeToByteArray(),
+                                )
+                            }
                         }.getOrDefault(false)
+                        if (withGps && !sent) watchPosition.stop(id)
                         delay(if (sent) 7_000L else 0L)
                         if (action == "status") checkingStatus = false
                         if (!helpStore.hasResult(id)) {
@@ -251,6 +298,37 @@ class HelpActivity : ComponentActivity() {
                                         ),
                                     )
                                 }
+                            }
+                            if (status.isNotBlank() && !gps) {
+                                Text(status, textAlign = TextAlign.Center)
+                            }
+                            if (!practice && !confirm && packageManager.hasSystemFeature(PackageManager.FEATURE_LOCATION_GPS)) {
+                                Button(
+                                    onClick = {
+                                        if (gps) {
+                                            gps = false
+                                            watchPosition.stop(id)
+                                            if (active) {
+                                                scope.launch {
+                                                    runCatching {
+                                                        transport.sendToOne(
+                                                            WatchHelpStore.HELP_PATH,
+                                                            "gps-stop|$id".encodeToByteArray(),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            grantGps.launch(
+                                                arrayOf(
+                                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                                ),
+                                            )
+                                        }
+                                    },
+                                ) { Text(stringResource(if (gps) R.string.help_watch_gps_on else R.string.help_watch_gps_use)) }
+                                Text(stringResource(R.string.help_watch_gps_hint), textAlign = TextAlign.Center)
                             }
                             if (!active) {
                                 Button(onClick = ::finish) { Text(stringResource(R.string.help_action_cancel)) }

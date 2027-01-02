@@ -23,6 +23,7 @@ import com.heartline.wear.R
 class WatchHelpStore(
     private val context: Context,
     private val helpActivityClass: Class<out Activity>,
+    private val onStopGps: (String) -> Unit = {},
 ) {
     private val prefs get() = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val notifications get() = context.getSystemService(NotificationManager::class.java)
@@ -75,6 +76,7 @@ class WatchHelpStore(
             "end" -> {
                 val id = parts[1]
                 val code = parts[2]
+                if (code in STOP_GPS_CODES) onStopGps(id)
                 val rank = parts.getOrNull(3)?.toIntOrNull() ?: if (code == "Submitting") 1 else 2
                 if (rank < prefs.getInt("$PREFIX_RANK$id", -1)) return
                 val now = System.currentTimeMillis()
@@ -208,6 +210,7 @@ class WatchHelpStore(
 
     /** Clears emergency event history and active countdowns while keeping guide onboarding flags. */
     fun clearHistory() {
+        onStopGps("")
         notifications.cancel(NOTICE_ID)
         val edit = prefs.edit()
             .remove(KEY_ID)
@@ -224,6 +227,7 @@ class WatchHelpStore(
     }
 
     fun clear() {
+        onStopGps("")
         notifications.cancel(NOTICE_ID)
         prefs.edit().clear().apply()
     }
@@ -247,6 +251,13 @@ class WatchHelpStore(
         private const val STALE_RESULT_MS = 86_400_000L
         private const val CHANNEL_ID = "help"
         private const val PRACTICE_PREFIX = "practice-"
+        private val STOP_GPS_CODES = setOf(
+            "Cancelled",
+            "Expired",
+            "Failed",
+            "Unavailable",
+            "Replaced by SOS",
+        )
         private val DIALER_CODES = setOf(
             "Review contacts",
             "Finish setup",
