@@ -318,4 +318,121 @@ class DataLayerTransportTest {
         mono += 300_001L
         assertEquals(com.heartline.shared.sync.PeerProbe.SERVICES_UNAVAILABLE, transport.probePeer().first)
     }
+
+    @Test
+    fun urgentLookupDoesNotBlockBehindStalledRoutineLookup() = runBlocking {
+        val routineEntered = CompletableDeferred<Unit>()
+        val releaseRoutine = CompletableDeferred<Unit>()
+        val calls = java.util.concurrent.atomic.AtomicInteger(0)
+        val transport = DataLayerTransport(context, "heartline_phone").apply {
+            findOverride = {
+                val n = calls.incrementAndGet()
+                if (n == 1) {
+                    routineEntered.complete(Unit)
+                    releaseRoutine.await()
+                }
+                setOf(fakeNode("node-$n"))
+            }
+            sendOverride = { _, _, _ -> }
+        }
+
+        val routineJob = launch {
+            transport.send("/hl/v1/hr/batch", byteArrayOf(1))
+        }
+        routineEntered.await()
+
+        val urgentOk = kotlinx.coroutines.withTimeout(1_000L) {
+            transport.sendHelp("sos|req-1|123".encodeToByteArray()) {}
+        }
+        assertTrue(urgentOk)
+
+        releaseRoutine.complete(Unit)
+        routineJob.join()
+    }
+
+    @Test
+    fun idleTimeoutOutputStreamCloseSkipsFlushAfterWriteError() {
+        var flushed = false
+        var closed = false
+        val raw = object : java.io.OutputStream() {
+            override fun write(b: Int) {
+                throw java.io.IOException("broken pipe")
+            }
+
+            override fun flush() {
+                flushed = true
+            }
+
+            override fun close() {
+                closed = true
+            }
+        }
+        val out = DataLayerTransport.IdleTimeoutOutputStream(raw, idleMs = 5_000L)
+        assertTrue(runCatching { out.write(1) }.exceptionOrNull() is java.io.IOException)
+        out.close()
+        assertFalse("flush must be skipped after write error", flushed)
+        assertTrue(closed)
+    }
+
+    @Test
+    fun stalledRoutineLookupDoesNotOverwriteNewerUrgentLookup() = runBlocking {
+        var now = 1_000L
+        val backoff = PeerBackoff(clockMs = { now }, firstMs = 30_000L, maxMs = 300_000L)
+        val routineEntered = CompletableDeferred<Unit>()
+        val releaseRoutine = CompletableDeferred<Unit>()
+        var throwInRoutine = false
+        val calls = java.util.concurrent.atomic.AtomicInteger(0)
+        val urgentNode = object : Node {
+            override fun getId() = "urgent-1"
+            override fun getDisplayName() = "UrgentPhone"
+            override fun isNearby() = true
+        }
+        val transport = DataLayerTransport(context, "heartline_phone", backoff).apply {
+            findOverride = {
+                val n = calls.incrementAndGet()
+                if (n == 1 || n == 3) {
+                    routineEntered.complete(Unit)
+                    releaseRoutine.await()
+                    if (throwInRoutine) throw java.io.IOException("SERVICE_INVALID")
+                    emptySet()
+                } else {
+                    setOf(urgentNode)
+                }
+            }
+            sendOverride = { _, _, _ -> }
+        }
+
+        // Case 1: stalled routine returns emptySet() after newer urgent lookup succeeded.
+        val routineEmpty = launch { transport.send("/hl/v1/hr/batch", byteArrayOf(1)) }
+        routineEntered.await()
+        assertEquals(setOf(urgentNode), transport.peers())
+        assertEquals("UrgentPhone", transport.peerName)
+        releaseRoutine.complete(Unit)
+        routineEmpty.join()
+        assertEquals("UrgentPhone", transport.peerName)
+        assertTrue(backoff.shouldTry())
+
+        // Case 2: stalled routine throws after newer urgent lookup succeeded.
+        throwInRoutine = true
+        val routineFailEntered = CompletableDeferred<Unit>()
+        val releaseRoutineFail = CompletableDeferred<Unit>()
+        transport.findOverride = {
+            val n = calls.incrementAndGet()
+            if (n == 3) {
+                routineFailEntered.complete(Unit)
+                releaseRoutineFail.await()
+                throw java.io.IOException("SERVICE_INVALID")
+            } else {
+                setOf(urgentNode)
+            }
+        }
+        val routineFail = launch { transport.send("/hl/v1/hr/batch", byteArrayOf(2)) }
+        routineFailEntered.await()
+        assertEquals(setOf(urgentNode), transport.peers())
+        releaseRoutineFail.complete(Unit)
+        routineFail.join()
+        assertEquals("UrgentPhone", transport.peerName)
+        assertEquals(null, transport.diagnosticsSnapshot().wearableApiReason)
+        assertTrue(backoff.shouldTry())
+    }
 }

@@ -38,6 +38,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.heartline.logging.HLog
+import com.heartline.phone.BuildConfig
 import com.heartline.phone.R
 import com.heartline.phone.emergency.CountdownOverlay
 import com.heartline.phone.emergency.EmergencyIntents
@@ -120,6 +121,7 @@ internal class AlertOverlay(private val app: Context, private val scope: Corouti
     }
 
     override fun show(id: String, due: Long, practice: Boolean, cancel: () -> Unit) {
+        if (!BuildConfig.DIRECT_SMS) return
         scope.launch(Dispatchers.Main.immediate) {
             job?.cancel()
             active = id
@@ -136,6 +138,7 @@ internal class AlertOverlay(private val app: Context, private val scope: Corouti
     }
 
     private suspend fun display(due: Long, practice: Boolean, cancel: () -> Unit) {
+        if (!BuildConfig.DIRECT_SMS) return
         if (!app.overlayPrefs().getBoolean(OVERLAY_KEY_ENABLED, false) || !Settings.canDrawOverlays(app)) return
         val type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         val context = if (Build.VERSION.SDK_INT >= 30) {

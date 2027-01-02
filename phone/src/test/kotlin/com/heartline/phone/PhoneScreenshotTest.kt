@@ -518,6 +518,26 @@ class PhoneScreenshotTest(private val theme: String) {
         }
     }
 
+    @Test fun emergencyRequest() = shot("emergency_request") {
+        androidx.compose.foundation.layout.Column(
+            androidx.compose.ui.Modifier.fillMaxSize().background(HeartlineTheme.colors.background).padding(20.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp),
+        ) {
+            com.heartline.phone.ui.emergency.RequestButton(enabled = true) {}
+            com.heartline.phone.ui.emergency.RequestButton(enabled = false) {}
+        }
+    }
+
+    @Test fun emergencyRequestLargeFont() = shot("emergency_request_large_font", fontScale = 2f) {
+        androidx.compose.foundation.layout.Column(
+            androidx.compose.ui.Modifier.fillMaxSize().background(HeartlineTheme.colors.background).padding(20.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp),
+        ) {
+            com.heartline.phone.ui.emergency.RequestButton(enabled = true) {}
+            com.heartline.phone.ui.emergency.RequestButton(enabled = false) {}
+        }
+    }
+
     @Test fun emergencyLocation() = shot("emergency_location") {
         com.heartline.phone.ui.onboarding.Story(
             com.heartline.phone.ui.onboarding.Scene.SHIELD,

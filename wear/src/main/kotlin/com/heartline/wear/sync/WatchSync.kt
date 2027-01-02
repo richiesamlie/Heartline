@@ -249,13 +249,17 @@ class WatchSyncService : WearableListenerService() {
         }
         if (event.path == com.heartline.wear.help.WatchPosition.GPS_REQUEST_PATH) {
             transport.noteInbound()
-            watchPosition.request(event.sourceNodeId, event.data.decodeToString())
+            if (com.heartline.wear.BuildConfig.WATCH_GPS && event.data.size <= 256) {
+                watchPosition.request(event.sourceNodeId, event.data.decodeToString())
+            }
             return
         }
         if (event.path == com.heartline.wear.help.WatchHelpStore.HELP_PATH) {
             transport.noteInbound()
+            if (event.data.size > 512) return
+            val payload = event.data.decodeToString()
             scope.launch {
-                runCatching { help.receive(event.data.decodeToString()) }
+                runCatching { help.receive(payload) }
                     .onFailure { e ->
                         if (e is CancellationException) throw e
                         HLog.w("Heartline/Sync", "help message failed", e)

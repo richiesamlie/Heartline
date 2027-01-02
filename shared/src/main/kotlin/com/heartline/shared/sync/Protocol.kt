@@ -49,6 +49,15 @@ object Protocol {
     /** Phone → watch and echo reply for two-way link diagnostics. */
     const val LINK_PING = "$ROOT/link/ping"
     const val LINK_PONG = "$ROOT/link/pong"
+
+    /** Watch ↔ phone: typed emergency command and status messages. */
+    const val HELP = "$ROOT/help"
+
+    /** Watch → phone: short-lived watch GPS fix for an active help request. */
+    const val HELP_GPS = "$ROOT/help/gps"
+
+    /** Phone → watch: request watch GPS fixes for an active help request. */
+    const val HELP_GPS_REQUEST = "$ROOT/help/gps-request"
     const val LOGS_REQUEST = "$ROOT/logs/request"
     const val LOGS_PREFIX = "$ROOT/logs/data/"
 

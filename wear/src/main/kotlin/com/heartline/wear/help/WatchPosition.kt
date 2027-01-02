@@ -15,6 +15,8 @@ import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationListenerCompat
 import com.google.android.gms.wearable.Wearable
+import com.heartline.shared.sync.Protocol
+import com.heartline.wear.BuildConfig
 import kotlin.math.ceil
 
 /**
@@ -30,6 +32,7 @@ class WatchPosition(
     },
     private val clockElapsedMs: () -> Long = SystemClock::elapsedRealtime,
     private val clockWallMs: () -> Long = System::currentTimeMillis,
+    private val enabled: Boolean = BuildConfig.WATCH_GPS,
 ) {
     private val appContext = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
@@ -39,13 +42,14 @@ class WatchPosition(
     private var ticket: Pair<String, String>? = null
     private var warm: Location? = null
     private var warming: (() -> Unit)? = null
+    private var warmingId: String? = null
     private var remove: (() -> Unit)? = null
 
     private fun hasFineLocation(): Boolean =
         ContextCompat.checkSelfPermission(appContext, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     private fun gpsManager(): LocationManager? {
-        if (!hasFineLocation()) return null
+        if (!enabled || !hasFineLocation()) return null
         val manager = appContext.getSystemService(LocationManager::class.java) ?: return null
         val enabled = runCatching { manager.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
         return if (enabled) manager else null
@@ -64,6 +68,7 @@ class WatchPosition(
             activeToken = null
             warming?.let(cleanups::add)
             warming = null
+            warmingId = null
             warm = null
             if (requestId.isBlank() || ticket?.first == requestId) {
                 ticket = null
@@ -75,7 +80,8 @@ class WatchPosition(
     }
 
     @SuppressLint("MissingPermission")
-    fun prepare() {
+    fun prepare(id: String? = null) {
+        if (!enabled) return
         main.post {
             val manager = gpsManager() ?: return@post
             val oldWarming: (() -> Unit)?
@@ -83,6 +89,7 @@ class WatchPosition(
                 if (activeToken == null) return@post
                 oldWarming = warming
                 warming = null
+                warmingId = null
                 warm = null
             }
             oldWarming?.invoke()
@@ -102,6 +109,7 @@ class WatchPosition(
             val keep = synchronized(lock) {
                 if (activeToken != null && warming == null) {
                     warming = cleanup
+                    warmingId = id
                     true
                 } else {
                     false
@@ -115,6 +123,7 @@ class WatchPosition(
                 val stopWarming = synchronized(lock) {
                     if (warming === cleanup) {
                         warming = null
+                        warmingId = null
                         warm = null
                         cleanup
                     } else {
@@ -127,12 +136,14 @@ class WatchPosition(
     }
 
     fun arm(id: String, peer: String) {
+        if (!enabled) return
         val current: Pair<String, String>
         val oldRemove: (() -> Unit)?
         synchronized(lock) {
             if (activeToken == null) return
             oldRemove = remove
             remove = null
+            warmingId = null
             current = id to peer
             ticket = current
         }
@@ -146,10 +157,11 @@ class WatchPosition(
     fun stop(id: String) {
         val cleanups = mutableListOf<() -> Unit>()
         synchronized(lock) {
+            if (id.isNotEmpty() && (ticket?.first ?: warmingId) != id) return@synchronized
             warming?.let(cleanups::add)
             warming = null
+            warmingId = null
             warm = null
-            if (id.isNotEmpty() && ticket?.first != id) return@synchronized
             ticket = null
             remove?.let(cleanups::add)
             remove = null
@@ -161,9 +173,12 @@ class WatchPosition(
 
     @SuppressLint("MissingPermission")
     fun request(peer: String, message: String) {
-        val id = message.substringBefore('|')
-        val duration = message.substringAfter('|').toLongOrNull()?.takeIf { it in 1L..MAX_DURATION_MS } ?: return
-        if (id.isBlank()) return
+        if (!enabled) return
+        val parts = message.split('|')
+        if (parts.size != 2) return
+        val id = parts[0]
+        if (!Protocol.isSafeId(id)) return
+        val duration = parts[1].toLongOrNull()?.takeIf { it in 1L..MAX_DURATION_MS } ?: return
         main.post {
             val expected = id to peer
             val shouldStart = synchronized(lock) {
@@ -241,8 +256,8 @@ class WatchPosition(
     }
 
     companion object {
-        const val GPS_REQUEST_PATH = "/hl/v1/help/gps-request"
-        const val GPS_PATH = "/hl/v1/help/gps"
+        const val GPS_REQUEST_PATH = Protocol.HELP_GPS_REQUEST
+        const val GPS_PATH = Protocol.HELP_GPS
         private const val WARM_INTERVAL_MS = 1_000L
         private const val FIX_INTERVAL_MS = 1_500L
         private const val WARM_TIMEOUT_MS = 30_000L

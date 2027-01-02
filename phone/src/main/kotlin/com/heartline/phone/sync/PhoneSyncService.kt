@@ -41,6 +41,7 @@ class PhoneSyncService : WearableListenerService() {
         }
         if (event.path == com.heartline.phone.emergency.EmergencyCenter.HELP_PATH) {
             transport.noteInbound()
+            if (event.data.size > 512) return
             val command = event.data.decodeToString()
             val peer = event.sourceNodeId
             val wake = runCatching {

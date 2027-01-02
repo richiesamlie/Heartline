@@ -542,6 +542,8 @@
     <string name="help_phase_failed">失败</string>
     <string name="help_phase_partial">部分短信失败，请在手机上检查联系人。</string>
     <string name="help_phase_unknown">送达状态未知，重试前请先查看手机。</string>
+    <string name="help_phase_off">已关闭</string>
+    <string name="help_phase_waiting_settings">请解锁手机继续</string>
     <string name="help_action_retry_cancel">重试取消</string>
     <string name="help_action_check_status">检查状态</string>
     <string name="services_title">手表服务不可用</string>

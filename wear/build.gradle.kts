@@ -15,6 +15,8 @@ android {
     defaultConfig {
         // The in-app GitHub updater; off in the "play" build type.
         buildConfigField("boolean", "UPDATER", "true")
+        // Optional foreground watch GPS during SOS requests; off in the "play" build type.
+        buildConfigField("boolean", "WATCH_GPS", "true")
         // Same applicationId as :phone — required by the Wearable Data Layer.
         applicationId = "io.github.selin2005.heartline"
         minSdk = 30
@@ -32,6 +34,7 @@ android {
             initWith(getByName("release"))
             matchingFallbacks += "release"
             buildConfigField("boolean", "UPDATER", "false")
+            buildConfigField("boolean", "WATCH_GPS", "false")
         }
     }
 }

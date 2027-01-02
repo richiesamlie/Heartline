@@ -119,7 +119,14 @@ val phoneModule = module {
             settings = get(),
             transport = get(),
             scope = get(APP_SCOPE),
-            overlay = com.heartline.phone.ui.emergency.AlertOverlay(androidContext(), get(APP_SCOPE)),
+            overlay = if (BuildConfig.DIRECT_SMS) {
+                com.heartline.phone.ui.emergency.AlertOverlay(androidContext(), get(APP_SCOPE))
+            } else {
+                com.heartline.phone.emergency.CountdownOverlay.NOOP
+            },
+            sendWatchGpsRequest = { peer, payload, onFailure ->
+                get<DataLayerTransport>().sendToPeerAsync(peer, Protocol.HELP_GPS_REQUEST, payload, onFailure)
+            },
         )
     }
     single {
@@ -296,9 +303,14 @@ val phoneModule = module {
             linkReport = {
                 val center = get<com.heartline.phone.emergency.EmergencyCenter>()
                 val state = runCatching { center.readiness(center.config()).name }.getOrDefault("UNAVAILABLE")
-                val smsGranted = androidContext().checkSelfPermission(android.Manifest.permission.SEND_SMS) ==
-                    android.content.pm.PackageManager.PERMISSION_GRANTED
-                get<DataLayerTransport>().diagnosticsForLog() + " · Emergency: $state · SEND_SMS granted=$smsGranted"
+                val smsStatus = if (BuildConfig.DIRECT_SMS) {
+                    val smsGranted = androidContext().checkSelfPermission(android.Manifest.permission.SEND_SMS) ==
+                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                    "SEND_SMS granted=$smsGranted"
+                } else {
+                    "directSms=disabled"
+                }
+                get<DataLayerTransport>().diagnosticsForLog() + " · Emergency: $state · $smsStatus"
             },
         )
     }

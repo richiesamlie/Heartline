@@ -139,4 +139,41 @@ class HelpStatusTest {
         store.receive("end|m1|Failed|5")
         assertEquals("Delivered", store.resultCode("m1"))
     }
+
+    @Test
+    fun rankZeroUnavailablePreservesActiveCountdownAndStartClearsStaleRankZero() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val store = WatchHelpStore(ctx, Activity::class.java)
+        store.clear()
+        val due = System.currentTimeMillis() + 45_000L
+        store.receive("start|active-1|$due|HIGH")
+        val savedDue = store.activeDueMs()
+
+        store.receive("end|active-1|Unavailable|0")
+        assertEquals(savedDue, store.activeDueMs())
+        assertFalse(store.hasResult("active-1"))
+
+        store.receive("end|late-1|Unavailable|0")
+        assertTrue(store.hasResult("late-1"))
+        assertEquals("Unavailable", store.resultCode("late-1"))
+
+        store.receive("start|late-1|$due|SOS")
+        assertFalse(store.hasResult("late-1"))
+        assertEquals("late-1", store.currentId())
+    }
+
+    @Test
+    fun offAndWaitingForSettingsResolveLocalizedStrings() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val store = WatchHelpStore(ctx, Activity::class.java)
+        assertEquals("Off", store.statusText("Off"))
+        assertEquals("Unlock phone to continue", store.statusText("Waiting for settings"))
+        assertTrue(store.isTerminalStatus("Off"))
+        assertFalse(store.canCheckStatus("Off"))
+        assertTrue(store.shouldOfferDialer("Off"))
+        assertTrue(store.shouldOfferDialer("Waiting for settings"))
+        assertFalse(store.shouldStopGps("Delivered"))
+        assertTrue(store.shouldStopGps("Confirm on phone"))
+        assertTrue(store.shouldStopGps("Off"))
+    }
 }

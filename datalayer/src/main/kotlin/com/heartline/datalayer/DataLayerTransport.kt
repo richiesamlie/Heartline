@@ -93,7 +93,10 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
     PeerDirectory {
     private val appContext = context.applicationContext
     private val retry = ServiceRetry(SystemClock::elapsedRealtime)
-    private val lookupLock = Mutex()
+    private val lookupStateLock = Any()
+    private val routineLookupLock = Mutex()
+    private var nextLookupSeq = 0L
+    private var committedLookupSeq = 0L
     val restored = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     @Volatile private var observedFailure = false
     @Volatile private var lastFailure: String? = null
@@ -120,6 +123,7 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
 
     internal var findOverride: (suspend () -> Set<Node>)? = null
     internal var sendOverride: (suspend (nodeId: String, path: String, data: ByteArray) -> Unit)? = null
+    internal var sendAsyncOverride: ((nodeId: String, path: String, data: ByteArray, onFailure: (() -> Unit)?) -> Unit)? = null
     internal var openChannelWriteOverride: (suspend (nodeId: String, path: String, write: suspend (OutputStream) -> Unit) -> Unit)? = null
     internal var playServicesStatusOverride: (() -> Int)? = null
     internal var connectedNodesOverride: (suspend () -> List<Node>)? = null
@@ -184,7 +188,7 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
         }
     }
 
-    private fun unavailable(error: Throwable) {
+    private fun unavailable(error: Throwable, seq: Long? = null) {
         if (error is CancellationException) throw error
         val code = (error as? ApiException)?.statusCode
         val reason = when {
@@ -192,9 +196,14 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
             error.message?.contains("SERVICE_VERSION_UPDATE_REQUIRED") == true -> "SERVICE_VERSION_UPDATE_REQUIRED"
             else -> "Wearable API error"
         }
-        lastFailure = "$reason ($code)"
-        observedFailure = true
-        if (retry.failed(reason)) HLog.w(TAG, "Lookup failed: $reason ($code)")
+        val shouldLog = synchronized(lookupStateLock) {
+            if (seq != null && seq < committedLookupSeq) return
+            if (seq != null) committedLookupSeq = seq
+            lastFailure = "$reason ($code)"
+            observedFailure = true
+            retry.failed(reason)
+        }
+        if (shouldLog) HLog.w(TAG, "Lookup failed: $reason ($code)")
         recovering.trySend(Unit)
     }
 
@@ -242,12 +251,25 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
     suspend fun peers(): Set<Node> = lookup(routine = false, recordFound = true).orEmpty()
 
     /** null: a [routine] lookup while the [backoff] or [retry] waits (nothing asked, nothing logged). */
-    private suspend fun lookup(routine: Boolean, recordFound: Boolean): Set<Node>? = lookupLock.withLock {
-        if (routine && (retry.remaining() > 0L || backoff?.shouldTry() == false)) return@withLock null
-        try {
+    private suspend fun lookup(routine: Boolean, recordFound: Boolean): Set<Node>? =
+        if (routine) {
+            routineLookupLock.withLock { doLookup(routine = true, recordFound = recordFound) }
+        } else {
+            doLookup(routine = false, recordFound = recordFound)
+        }
+
+    private suspend fun doLookup(routine: Boolean, recordFound: Boolean): Set<Node>? {
+        val skip = synchronized(lookupStateLock) {
+            routine && (retry.remaining() > 0L || backoff?.shouldTry() == false)
+        }
+        if (skip) return null
+        val seq = synchronized(lookupStateLock) { ++nextLookupSeq }
+        return try {
             if (playServicesStatusOverride != null || findOverride == null) {
                 val api = GoogleApiAvailabilityLight.getInstance()
-                val checkNeeded = lastPeers == null || retry.reason != null || !routine || playServicesStatusOverride != null
+                val checkNeeded = synchronized(lookupStateLock) {
+                    lastPeers == null || retry.reason != null || !routine || playServicesStatusOverride != null
+                }
                 val code = if (checkNeeded) {
                     playServicesStatusOverride?.invoke() ?: api.isGooglePlayServicesAvailable(appContext)
                 } else {
@@ -255,36 +277,54 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
                 }
                 if (code != 0) {
                     val reason = api.getErrorString(code)
-                    observedFailure = true
-                    lastFailure = "$reason ($code)"
-                    if (retry.failed(reason)) HLog.w(TAG, "Google Play services unavailable: $reason ($code)")
+                    val shouldLog = synchronized(lookupStateLock) {
+                        if (seq < committedLookupSeq) return emptySet()
+                        committedLookupSeq = seq
+                        observedFailure = true
+                        lastFailure = "$reason ($code)"
+                        retry.failed(reason)
+                    }
+                    if (shouldLog) HLog.w(TAG, "Google Play services unavailable: $reason ($code)")
                     recovering.trySend(Unit)
-                    return@withLock emptySet()
+                    return emptySet()
                 }
             }
             val found = withTimeoutOrNull(SERVICE_TIMEOUT_MS) {
                 findOverride?.invoke() ?: capabilities.getCapability(peerCapability, CapabilityClient.FILTER_REACHABLE).await().nodes
             } ?: throw TimeoutException()
-            if (found.isNotEmpty() && observedFailure) {
-                observedFailure = false
-                restored.tryEmit(Unit)
-                HLog.i(TAG, "Watch service reachable again")
-            }
-            retry.recovered()
-            if (found.isEmpty()) {
-                backoff?.onLookup(false)
-            } else if (recordFound) {
-                backoff?.onLookup(true)
-            }
-            peerName = found.firstOrNull()?.displayName
             val text = "reachable=${found.size}"
-            if (text != lastPeers) HLog.i(TAG, text)
-            lastPeers = text
+            val commit = synchronized(lookupStateLock) {
+                if (seq < committedLookupSeq) {
+                    null
+                } else {
+                    committedLookupSeq = seq
+                    val restoredNow = found.isNotEmpty() && observedFailure
+                    if (restoredNow) observedFailure = false
+                    retry.recovered()
+                    if (found.isEmpty()) {
+                        backoff?.onLookup(false)
+                    } else if (recordFound) {
+                        backoff?.onLookup(true)
+                    }
+                    peerName = found.firstOrNull()?.displayName
+                    val peerChanged = text != lastPeers
+                    lastPeers = text
+                    restoredNow to peerChanged
+                }
+            }
+            if (commit != null) {
+                val (wasRestored, changed) = commit
+                if (wasRestored) {
+                    restored.tryEmit(Unit)
+                    HLog.i(TAG, "Watch service reachable again")
+                }
+                if (changed) HLog.i(TAG, text)
+            }
             found
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            unavailable(error)
+            unavailable(error, seq)
             emptySet()
         }
     }
@@ -324,7 +364,7 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
     suspend fun peerNodeId(): String? = peers().firstOrNull()?.id
 
     override suspend fun send(path: String, data: ByteArray): Boolean {
-        val ok = sendMessage(path, data, routine = path != HELP_PATH, single = false)
+        val ok = sendMessage(path, data, routine = path != Protocol.HELP, single = false)
         if (path == Protocol.RECORD_ACK) {
             val key = UUID.nameUUIDFromBytes(data).toString()
             if (ok) {
@@ -340,7 +380,33 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
     override suspend fun sendToOne(path: String, data: ByteArray): Boolean = sendMessage(path, data, routine = false, single = true)
 
     suspend fun sendHelp(data: ByteArray, selectedPeer: (String) -> Unit): Boolean =
-        sendMessage(HELP_PATH, data, routine = false, single = true, onSelected = selectedPeer)
+        sendMessage(Protocol.HELP, data, routine = false, single = true, onSelected = selectedPeer)
+
+    /** Sends a small payload directly to a known peer without blocking on capability lookup. */
+    fun sendToPeerAsync(nodeId: String, path: String, data: ByteArray, onFailure: (() -> Unit)? = null) {
+        val override = sendAsyncOverride
+        if (override != null) {
+            override(nodeId, path, data, onFailure)
+            return
+        }
+        runCatching {
+            messages.sendMessage(nodeId, path, data)
+                .addOnSuccessListener {
+                    sent.incrementAndGet()
+                    lastOutput = System.currentTimeMillis()
+                    HLog.i(TAG, "sent $path (${data.size} B)")
+                }
+                .addOnFailureListener { error ->
+                    failed.incrementAndGet()
+                    HLog.w(TAG, "Async send failed: $path (${error.javaClass.simpleName})")
+                    onFailure?.invoke()
+                }
+        }.onFailure { error ->
+            failed.incrementAndGet()
+            HLog.w(TAG, "Async send failed: $path (${error.javaClass.simpleName})")
+            onFailure?.invoke()
+        }
+    }
 
     override suspend fun sendImmediate(path: String, data: ByteArray): Boolean = sendMessage(path, data, routine = false, single = false)
 
@@ -424,14 +490,14 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
                     override(node.id, path) { writeChunked(it, data) }
                 } else {
                     val channel = withTimeout(CHANNEL_OP_TIMEOUT_MS) { channels.openChannel(node.id, path).await() }
-                    var rawOut: OutputStream? = null
+                    val rawOut = AtomicReference<OutputStream?>(null)
                     val cancelHandle = coroutineContext[Job]?.invokeOnCompletion {
-                        if (it != null) runCatching { rawOut?.close() }
+                        if (it != null) runCatching { rawOut.get()?.close() }
                     }
                     try {
                         withContext(Dispatchers.IO) {
                             val openedOut = withTimeout(CHANNEL_OP_TIMEOUT_MS) { channels.getOutputStream(channel).await() }
-                            rawOut = openedOut
+                            rawOut.set(openedOut)
                             if (coroutineContext[Job]?.isCancelled == true) {
                                 runCatching { openedOut.close() }
                                 coroutineContext.ensureActive()
@@ -471,14 +537,14 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
                 onError = { HLog.w(TAG, "stream $path to ${node.id} failed after $sent B", it) },
             ) {
                 val channel = withTimeout(CHANNEL_OP_TIMEOUT_MS) { channels.openChannel(node.id, path).await() }
-                var rawOut: OutputStream? = null
+                val rawOut = AtomicReference<OutputStream?>(null)
                 val cancelHandle = coroutineContext[Job]?.invokeOnCompletion {
-                    if (it != null) runCatching { rawOut?.close() }
+                    if (it != null) runCatching { rawOut.get()?.close() }
                 }
                 try {
                     withContext(Dispatchers.IO) {
                         val openedOut = withTimeout(CHANNEL_OP_TIMEOUT_MS) { channels.getOutputStream(channel).await() }
-                        rawOut = openedOut
+                        rawOut.set(openedOut)
                         if (coroutineContext[Job]?.isCancelled == true) {
                             runCatching { openedOut.close() }
                             coroutineContext.ensureActive()
@@ -536,14 +602,14 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
         read: suspend (InputStream) -> Unit,
     ) {
         if (retry.reason == null) backoff?.reset()
-        var raw: InputStream? = null
+        val raw = AtomicReference<InputStream?>(null)
         val cancelHandle = coroutineContext[Job]?.invokeOnCompletion {
-            if (it != null) runCatching { raw?.close() }
+            if (it != null) runCatching { raw.get()?.close() }
         }
         try {
             withContext(Dispatchers.IO) {
                 val opened = withTimeout(CHANNEL_OP_TIMEOUT_MS) { channels.getInputStream(channel).await() }
-                raw = opened
+                raw.set(opened)
                 if (coroutineContext[Job]?.isCancelled == true) {
                     runCatching { opened.close() }
                     coroutineContext.ensureActive()
@@ -561,14 +627,14 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
     /** Reads a whole inbound channel (called from WearableListenerService.onChannelOpened). */
     suspend fun readChannel(channel: ChannelClient.Channel): ByteArray {
         if (retry.reason == null) backoff?.reset()
-        var raw: InputStream? = null
+        val raw = AtomicReference<InputStream?>(null)
         val cancelHandle = coroutineContext[Job]?.invokeOnCompletion {
-            if (it != null) runCatching { raw?.close() }
+            if (it != null) runCatching { raw.get()?.close() }
         }
         try {
             return withContext(Dispatchers.IO) {
                 val opened = withTimeout(CHANNEL_OP_TIMEOUT_MS) { channels.getInputStream(channel).await() }
-                raw = opened
+                raw.set(opened)
                 if (coroutineContext[Job]?.isCancelled == true) {
                     runCatching { opened.close() }
                     coroutineContext.ensureActive()
@@ -629,11 +695,16 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
 
         @Volatile private var writing = false
 
+        @Volatile private var failed = false
+
         @Volatile var timedOut = false
             private set
 
-        private val check: ScheduledFuture<*> = WRITE_WATCHDOG.scheduleWithFixedDelay(::checkIdle, CHECK_MS, CHECK_MS, TimeUnit.MILLISECONDS)
-        private val activeCheck = AtomicReference<ScheduledFuture<*>?>(check)
+        private val activeCheck = AtomicReference<ScheduledFuture<*>?>(null)
+
+        init {
+            activeCheck.set(WRITE_WATCHDOG.scheduleWithFixedDelay(::checkIdle, CHECK_MS, CHECK_MS, TimeUnit.MILLISECONDS))
+        }
 
         internal fun checkIdle() {
             if (timedOut || !writing || clockMs() - writeStartMs < idleMs) return
@@ -649,7 +720,11 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
             return try {
                 block()
             } catch (e: IOException) {
+                failed = true
                 throw if (timedOut) IOException("write stalled for $idleMs ms", e) else e
+            } catch (t: Throwable) {
+                failed = true
+                throw t
             } finally {
                 writing = false
             }
@@ -662,19 +737,22 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
         override fun flush() = guarded { out.flush() }
 
         override fun close() {
-            activeCheck.getAndSet(null)?.cancel(false)
             var thrown: Throwable? = null
-            if (!timedOut) {
-                try {
-                    out.flush()
-                } catch (t: Throwable) {
-                    thrown = t
-                }
-            }
             try {
-                out.close()
-            } catch (t: Throwable) {
-                if (thrown == null) thrown = t else thrown.addSuppressed(t)
+                if (!timedOut && !failed) {
+                    try {
+                        guarded { out.flush() }
+                    } catch (t: Throwable) {
+                        thrown = t
+                    }
+                }
+            } finally {
+                activeCheck.getAndSet(null)?.cancel(false)
+                try {
+                    out.close()
+                } catch (t: Throwable) {
+                    if (thrown == null) thrown = t else thrown.addSuppressed(t)
+                }
             }
             if (thrown != null) throw thrown
         }
@@ -689,7 +767,6 @@ class DataLayerTransport(context: Context, private val peerCapability: String, p
 
     companion object {
         const val TAG = "Heartline/Sync"
-        private const val HELP_PATH = "/hl/v1/help"
         private const val SERVICE_TIMEOUT_MS = 8_000L
         private const val RECENT_INPUT_MS = 300_000L
         private const val API_UNAVAILABLE_CODE = 17

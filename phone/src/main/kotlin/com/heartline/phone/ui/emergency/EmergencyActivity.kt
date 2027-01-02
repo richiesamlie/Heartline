@@ -22,15 +22,11 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,7 +40,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -55,13 +50,11 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -411,7 +404,7 @@ private fun FieldsEditor(
         }
         var selection by rememberSaveable { mutableIntStateOf(0) }
         val choices = Trigger.entries.map { stringResource(it.labelRes()) } +
-            stringResource(R.string.emergency_preview_improved_location)
+            if (BuildConfig.DIRECT_SMS) listOf(stringResource(R.string.emergency_preview_improved_location)) else emptyList()
         var menu by remember { mutableStateOf(false) }
         Box {
             TonalPillButton(choices[selection.coerceIn(choices.indices)], { menu = true })
@@ -446,8 +439,8 @@ private fun FieldsEditor(
                 name = sampleName,
                 age = 32,
                 point = Point("0.0,0.0", System.currentTimeMillis(), 12),
-                automatic = kind == null || kind in Trigger.entries.take(4),
-                update = kind == null,
+                automatic = BuildConfig.DIRECT_SMS && (kind == null || kind in Trigger.entries.take(4)),
+                update = BuildConfig.DIRECT_SMS && kind == null,
             )
         }
         Text(stringResource(R.string.emergency_preview_disclaimer))
@@ -457,14 +450,16 @@ private fun FieldsEditor(
     }
 }
 
+private val emergencyUiJson = Json { ignoreUnknownKeys = true }
+
 private val contactSaver = Saver<Contact, String>(
-    save = { Json.encodeToString(it) },
-    restore = { Json.decodeFromString<Contact>(it) },
+    save = { emergencyUiJson.encodeToString(it) },
+    restore = { emergencyUiJson.decodeFromString<Contact>(it) },
 )
 
 private val fieldsSaver = Saver<Fields, String>(
-    save = { Json.encodeToString(it) },
-    restore = { Json.decodeFromString<Fields>(it) },
+    save = { emergencyUiJson.encodeToString(it) },
+    restore = { emergencyUiJson.decodeFromString<Fields>(it) },
 )
 
 @Composable
@@ -710,11 +705,13 @@ internal fun EmergencyMenu(
             val ctx = LocalContext.current
             val direct = ctx.direct(p)
             val confirmEach = stringResource(R.string.emergency_check_confirm_each)
-            val checks = listOf(
-                Triple(stringResource(if (direct) R.string.emergency_check_direct_sms else R.string.emergency_check_confirm_each), direct, !direct),
-                Triple(stringResource(R.string.emergency_check_notifications), ctx.alertable(), false),
-                Triple(stringResource(R.string.emergency_check_auto_countdown), p.triggers.isNotEmpty() && ctx.automatic(p), false),
-            )
+            val checks = buildList {
+                add(Triple(stringResource(if (direct) R.string.emergency_check_direct_sms else R.string.emergency_check_confirm_each), direct, !direct))
+                add(Triple(stringResource(R.string.emergency_check_notifications), ctx.alertable(), false))
+                if (BuildConfig.DIRECT_SMS) {
+                    add(Triple(stringResource(R.string.emergency_check_auto_countdown), p.triggers.isNotEmpty() && ctx.automatic(p), false))
+                }
+            }
             checks.forEach { (label, ok, neutral) ->
                 Text(
                     when {
@@ -877,7 +874,15 @@ private fun EmergencyScreen(
             val loaded = vm.loadConfig()
             config = loaded
             if (page != EmergencyPage.CONTENTS) defaults = loaded.defaults
-            readiness = runCatching { vm.computeReadiness(loaded) }.getOrDefault(EmergencyReadiness.REVIEW_SETTINGS)
+            readiness = try {
+                vm.computeReadiness(loaded)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                EmergencyReadiness.REVIEW_SETTINGS
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (failure: Exception) {
             loadFailure = contactFailureRes(failure)
             config = null
@@ -903,7 +908,14 @@ private fun EmergencyScreen(
                     config = it
                     defaults = it.defaults
                     dirty = false
-                    readiness = runCatching { vm.computeReadiness(it) }.getOrDefault(EmergencyReadiness.REVIEW_SETTINGS)
+                    readiness = try {
+                        vm.computeReadiness(it)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        EmergencyReadiness.REVIEW_SETTINGS
+                    }
+                    if (savedFromContact) editor = Contact()
                     page = when (page) {
                         EmergencyPage.CONTACT -> EmergencyPage.CONTACTS
                         EmergencyPage.CONTENTS -> EmergencyPage.HUB
@@ -940,6 +952,7 @@ private fun EmergencyScreen(
             initialDelivery && page == EmergencyPage.DELIVERY -> finish()
             (initialHistory || focused != null) && page == EmergencyPage.ACTIVITY -> finish()
             page != EmergencyPage.HUB -> {
+                if (page == EmergencyPage.CONTACT) editor = Contact()
                 status = ""
                 page = page.parent
             }
@@ -1153,7 +1166,14 @@ private fun EmergencyScreen(
                                     },
                                 )
                                 if (p.ready) {
-                                    RequestButton {
+                                    RequestButton(
+                                        enabled = canRequestHelp(
+                                            busy = busy,
+                                            pending = pending != null,
+                                            confirm = confirm != null,
+                                            manual = manual != null,
+                                        ),
+                                    ) {
                                         confirmingId = null
                                         confirm = Trigger.SOS
                                     }
@@ -1463,10 +1483,17 @@ private fun EmergencyScreen(
         confirm = null
         confirmingId = null
     }
+    LaunchedEffect(manual != null, config?.ready, confirmingId) {
+        if (shouldDismissConfirmDialog(manual != null, confirmingId, config?.ready == true)) {
+            confirm = null
+            confirmingId = null
+        }
+    }
     confirm?.let { t ->
         val requestId = confirmingId
         var preview by remember(t) { mutableStateOf<Point?>(null) }
         val p = config ?: return@let
+        if (shouldDismissConfirmDialog(manual != null, requestId, p.ready)) return@let
         val preparing = t == Trigger.SOS && requestId == null && ctx.direct(p) && p.locationSelected()
         LaunchedEffect(preparing, p.revision) {
             if (preparing) vm.trackLocation(30_000L) { preview = it }
@@ -1577,35 +1604,30 @@ internal fun ContactReminder() {
     }
 }
 
+internal fun canRequestHelp(
+    busy: Boolean,
+    pending: Boolean,
+    confirm: Boolean,
+    manual: Boolean,
+): Boolean = !busy && !pending && !confirm && !manual
+
+internal fun shouldDismissConfirmDialog(
+    manualActive: Boolean,
+    confirmingId: String?,
+    ready: Boolean,
+): Boolean = manualActive || (confirmingId == null && !ready)
+
 @Composable
-private fun RequestButton(confirm: () -> Unit) {
-    val source = remember { MutableInteractionSource() }
-    val held by source.collectIsPressedAsState()
-    val progress = remember { Animatable(0f) }
-    var completed by remember { mutableStateOf(false) }
-    LaunchedEffect(held) {
-        if (held) {
-            completed = false
-            progress.animateTo(1f, tween(3_000, easing = LinearEasing))
-            completed = true
-            confirm()
-        } else {
-            progress.snapTo(0f)
-        }
-    }
+internal fun RequestButton(
+    enabled: Boolean = true,
+    confirm: () -> Unit,
+) {
     Button(
-        onClick = { if (completed) completed = false else confirm() },
+        onClick = confirm,
+        enabled = enabled,
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-        interactionSource = source,
         colors = ButtonDefaults.buttonColors(containerColor = HeartlineTheme.colors.statusAlert),
     ) {
-        if (held) {
-            CircularProgressIndicator(
-                progress = { progress.value },
-                modifier = Modifier.size(22.dp),
-                color = LocalContentColor.current,
-            )
-        }
         Text(stringResource(R.string.emergency_action_request_help))
     }
 }

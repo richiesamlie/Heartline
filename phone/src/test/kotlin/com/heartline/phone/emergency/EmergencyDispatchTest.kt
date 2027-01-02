@@ -31,6 +31,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -297,7 +298,7 @@ class EmergencyDispatchTest {
                 transport = phoneTransport,
                 scope = scope,
                 readProtection = { config },
-                sendWatchGpsRequest = { peer, payload -> gpsRequests += peer to payload.decodeToString() },
+                sendWatchGpsRequest = { peer, payload, _ -> gpsRequests += peer to payload.decodeToString() },
             )
 
             val id = java.util.UUID.randomUUID().toString()
@@ -335,6 +336,605 @@ class EmergencyDispatchTest {
             for (part in parts) center.receipt(part.event, part.person, part.part, DeliveryState.FAILED)
             delay(150L)
             assertNull(db.emergency().event("location-$id"))
+        } finally {
+            scope.cancel()
+            dsJob.cancelAndJoin()
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun watchGpsFixSurvivesSessionDeadlineOnNormalExpireAndManual() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val db = HeartlineDatabase.inMemory(app)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val dsJob = Job()
+        val dsScope = CoroutineScope(dsJob + Dispatchers.IO)
+        val dir = File(app.cacheDir, "emergency-ar1-${System.nanoTime()}").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        try {
+            val settingsStore = PreferenceDataStoreFactory.create(scope = dsScope) { File(dir, "settings.preferences_pb") }
+            val settings = SettingsRepository(settingsStore)
+            settings.acceptTerms()
+            settings.setOnboarded()
+            shadowOf(app).grantPermissions(Manifest.permission.SEND_SMS, Manifest.permission.POST_NOTIFICATIONS)
+            shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_TELEPHONY_MESSAGING, true)
+            ShadowSubscriptionManager.setDefaultSmsSubscriptionId(3)
+            ShadowAlarmManager.setCanScheduleExactAlarms(true)
+            Settings.Global.putInt(app.contentResolver, Settings.Global.BOOT_COUNT, 2)
+
+            val person = Contact(id = "c1", number = "+12025550101")
+            val config = Protection(
+                enabled = true,
+                contacts = listOf(person),
+                defaults = Fields(location = true, link = true),
+                triggers = setOf(Trigger.HIGH),
+                direct = true,
+                sim = 3,
+            )
+            val phoneTransport = InMemoryTransport.pair().first
+            val records = RecordRepository(db.records(), WaveStore(File(dir, "waves")))
+            val profiles = ProfileRepository(app, PhoneSyncSender(phoneTransport, records))
+            val emergencyRepo = EmergencyRepository(db)
+            val center = EmergencyCenter(
+                app = app,
+                repository = emergencyRepo,
+                profiles = profiles,
+                settings = settings,
+                transport = phoneTransport,
+                scope = scope,
+                readProtection = { config },
+                sendWatchGpsRequest = { _, _, _ -> },
+            )
+            val dao = db.emergency()
+            val alertRepo = HeartRepository(db.heart(), persistAlert = center::store)
+            alertRepo.storeAlert(HealthAlert("ar1-expire", AlertKind.HIGH_HEART_RATE, System.currentTimeMillis(), 145, threshold = 120))
+            val pending = requireNotNull(dao.pending())
+            dao.update(pending.copy(due = SystemClock.elapsedRealtime() + 120L))
+            center.command("gps|ar1-expire", peer = "watch-1")
+            val fixAt = System.currentTimeMillis() - 500L
+            center.acceptWatchPoint("watch-1", "ar1-expire|$fixAt|-6.2|106.8|11")
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(200))
+            center.expire("ar1-expire", early = false)
+            assertEquals(EmergencyPhase.SUBMITTED, dao.event("ar1-expire")?.phase)
+            val smsManager = app.sms(config.sim)
+            val lastMultipart = shadowOf(smsManager).lastSentMultipartTextMessageParams
+            val body = lastMultipart?.parts?.joinToString("").orEmpty()
+            assertTrue("expected watch coordinates in SMS body: $body", "-6.2,106.8" in body)
+
+            // Default manual() with followUp = false also retains the accepted watch fix after 4.5s.
+            val manualId = java.util.UUID.randomUUID().toString()
+            val manualJob = launch {
+                center.manual(config, Trigger.SOS, setOf(person.id), null, id = manualId, from = EmergencyOrigin.WATCH, watchPeer = "watch-1")
+            }
+            delay(100L)
+            val manualFixAt = System.currentTimeMillis() - 500L
+            center.acceptWatchPoint("watch-1", "$manualId|$manualFixAt|37.4|-122.1|9")
+            manualJob.join()
+            assertEquals(EmergencyPhase.SUBMITTED, dao.event(manualId)?.phase)
+            val manualBody = shadowOf(smsManager).lastSentMultipartTextMessageParams?.parts?.joinToString("").orEmpty()
+            assertTrue("expected watch fix in manual SMS body: $manualBody", "37.4,-122.1" in manualBody)
+        } finally {
+            scope.cancel()
+            dsJob.cancelAndJoin()
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun transientCommandFailuresNeverEmitUnavailableAndUnsafeIdsAreRejected() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val db = HeartlineDatabase.inMemory(app)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val dsJob = Job()
+        val dsScope = CoroutineScope(dsJob + Dispatchers.IO)
+        val dir = File(app.cacheDir, "emergency-sk2-${System.nanoTime()}").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        try {
+            val settingsStore = PreferenceDataStoreFactory.create(scope = dsScope) { File(dir, "settings.preferences_pb") }
+            val settings = SettingsRepository(settingsStore)
+            settings.acceptTerms()
+            settings.setOnboarded()
+            shadowOf(app).grantPermissions(Manifest.permission.SEND_SMS, Manifest.permission.POST_NOTIFICATIONS)
+            shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_TELEPHONY_MESSAGING, true)
+            ShadowSubscriptionManager.setDefaultSmsSubscriptionId(3)
+            ShadowAlarmManager.setCanScheduleExactAlarms(true)
+            Settings.Global.putInt(app.contentResolver, Settings.Global.BOOT_COUNT, 2)
+
+            val person = Contact(id = "c1", number = "+12025550101")
+            val config = Protection(true, listOf(person), triggers = setOf(Trigger.HIGH), direct = true, sim = 3)
+            var failConfig = false
+            val (phoneTransport, watchTransport) = InMemoryTransport.pair()
+            val records = RecordRepository(db.records(), WaveStore(File(dir, "waves")))
+            val profiles = ProfileRepository(app, PhoneSyncSender(phoneTransport, records))
+            val emergencyRepo = EmergencyRepository(db)
+            val center = EmergencyCenter(
+                app = app,
+                repository = emergencyRepo,
+                profiles = profiles,
+                settings = settings,
+                transport = phoneTransport,
+                scope = scope,
+                readProtection = {
+                    if (failConfig) throw java.security.ProviderException("locked")
+                    config
+                },
+                sendWatchGpsRequest = { _, _, _ -> },
+            )
+            val emitted = mutableListOf<String>()
+            val collector = launch {
+                watchTransport.incoming.collect { env ->
+                    if (env.path == EmergencyCenter.HELP_PATH) emitted += env.data.decodeToString()
+                }
+            }
+            try {
+                // SK-14: blank and unsafe IDs are rejected without emitting any reply.
+                center.command("status|", peer = "watch-1")
+                center.command("status|../bad", peer = "watch-1")
+                center.command("gps|bad id", peer = "watch-1")
+                center.command("gps-stop|bad/id", peer = "watch-1")
+                delay(100L)
+                assertTrue("unsafe IDs must not emit replies: $emitted", emitted.isEmpty())
+
+                // SK-2: transient exception during "gps" while countdown is pending must not emit Unavailable.
+                val alertRepo = HeartRepository(db.heart(), persistAlert = center::store)
+                alertRepo.storeAlert(HealthAlert("pending-1", AlertKind.HIGH_HEART_RATE, System.currentTimeMillis(), 145, threshold = 120))
+                assertEquals("pending-1", db.emergency().pending()?.id)
+                failConfig = true
+                center.command("gps|pending-1", peer = "watch-1")
+                delay(100L)
+                assertTrue(
+                    "gps failure must not emit Unavailable: $emitted",
+                    emitted.none { it.startsWith("end|pending-1|${EmergencyPhase.UNAVAILABLE}") },
+                )
+
+                // Drop the table so repository calls throw SQLiteException (without cancelling Room's scope).
+                db.openHelper.writableDatabase.execSQL("DROP TABLE emergency_events")
+                center.command("cancel|pending-1", peer = "watch-1")
+                center.command("status|pending-1", peer = "watch-1")
+                center.command("gps-stop|pending-1", peer = "watch-1")
+                center.command("now|pending-1", peer = "watch-1")
+                delay(100L)
+                assertTrue(
+                    "cancel/status/gps-stop/now failures must not emit Unavailable: $emitted",
+                    emitted.none { it.startsWith("end|pending-1|${EmergencyPhase.UNAVAILABLE}") },
+                )
+            } finally {
+                collector.cancel()
+            }
+        } finally {
+            scope.cancel()
+            dsJob.cancelAndJoin()
+            if (db.isOpen) db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun expireAndCancelCompleteWhenCallerCancels() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val db = HeartlineDatabase.inMemory(app)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val dsJob = Job()
+        val dsScope = CoroutineScope(dsJob + Dispatchers.IO)
+        val dir = File(app.cacheDir, "emergency-noncancel-${System.nanoTime()}").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        try {
+            val settingsStore = PreferenceDataStoreFactory.create(scope = dsScope) { File(dir, "settings.preferences_pb") }
+            val settings = SettingsRepository(settingsStore)
+            settings.acceptTerms()
+            settings.setOnboarded()
+            shadowOf(app).grantPermissions(Manifest.permission.SEND_SMS, Manifest.permission.POST_NOTIFICATIONS)
+            shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_TELEPHONY_MESSAGING, true)
+            ShadowSubscriptionManager.setDefaultSmsSubscriptionId(3)
+            ShadowAlarmManager.setCanScheduleExactAlarms(true)
+            Settings.Global.putInt(app.contentResolver, Settings.Global.BOOT_COUNT, 2)
+
+            val p1 = Contact(id = "c1", number = "+12025550101")
+            val p2 = Contact(id = "c2", number = "+12025550102")
+            val config = Protection(true, listOf(p1, p2), triggers = setOf(Trigger.HIGH, Trigger.LOW), direct = true, sim = 3)
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            var blockConfig = false
+            val phoneTransport = InMemoryTransport.pair().first
+            val records = RecordRepository(db.records(), WaveStore(File(dir, "waves")))
+            val profiles = ProfileRepository(app, PhoneSyncSender(phoneTransport, records))
+            val emergencyRepo = EmergencyRepository(db)
+            val center = EmergencyCenter(
+                app = app,
+                repository = emergencyRepo,
+                profiles = profiles,
+                settings = settings,
+                transport = phoneTransport,
+                scope = scope,
+                readProtection = {
+                    if (blockConfig) gate.await()
+                    config
+                },
+            )
+            val alertRepo = HeartRepository(db.heart(), persistAlert = center::store)
+            alertRepo.storeAlert(HealthAlert("exp-1", AlertKind.HIGH_HEART_RATE, System.currentTimeMillis(), 145, threshold = 120))
+            blockConfig = true
+            val caller = launch(Dispatchers.Default) { center.expire("exp-1", early = true) }
+            delay(100L)
+            caller.cancel()
+            gate.complete(Unit)
+            caller.join()
+            assertEquals(EmergencyPhase.SUBMITTED, db.emergency().event("exp-1")?.phase)
+            val submittedPeople = db.emergency().parts("exp-1").map { it.person }.toSet()
+            assertEquals(setOf("c1", "c2"), submittedPeople)
+
+            blockConfig = false
+            alertRepo.storeAlert(HealthAlert("can-1", AlertKind.LOW_HEART_RATE, System.currentTimeMillis(), 35, threshold = 40))
+            assertEquals("can-1", db.emergency().pending()?.id)
+            val cancelCaller = launch(Dispatchers.Default, start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                center.cancel("can-1")
+            }
+            cancelCaller.cancel()
+            cancelCaller.join()
+            assertEquals(EmergencyPhase.CANCELLED, db.emergency().event("can-1")?.phase)
+        } finally {
+            scope.cancel()
+            dsJob.cancelAndJoin()
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun refineDeliversMultiWaveFollowUpToStaggeredConfirmedContactsWithoutDuplicates() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val db = HeartlineDatabase.inMemory(app)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val dsJob = Job()
+        val dsScope = CoroutineScope(dsJob + Dispatchers.IO)
+        val dir = File(app.cacheDir, "emergency-sk9-${System.nanoTime()}").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        try {
+            val settingsStore = PreferenceDataStoreFactory.create(scope = dsScope) { File(dir, "settings.preferences_pb") }
+            val settings = SettingsRepository(settingsStore)
+            settings.acceptTerms()
+            settings.setOnboarded()
+            shadowOf(app).grantPermissions(Manifest.permission.SEND_SMS, Manifest.permission.POST_NOTIFICATIONS)
+            shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_TELEPHONY_MESSAGING, true)
+            ShadowSubscriptionManager.setDefaultSmsSubscriptionId(3)
+            ShadowAlarmManager.setCanScheduleExactAlarms(true)
+            Settings.Global.putInt(app.contentResolver, Settings.Global.BOOT_COUNT, 2)
+
+            val c1 = Contact(id = "c1", number = "+12025550101")
+            val c2 = Contact(id = "c2", number = "+12025550102")
+            val config = Protection(
+                enabled = true,
+                contacts = listOf(c1, c2),
+                defaults = Fields(location = true, link = true, followUp = true),
+                triggers = setOf(Trigger.HIGH),
+                direct = true,
+                sim = 3,
+            )
+            val phoneTransport = InMemoryTransport.pair().first
+            val records = RecordRepository(db.records(), WaveStore(File(dir, "waves")))
+            val profiles = ProfileRepository(app, PhoneSyncSender(phoneTransport, records))
+            val emergencyRepo = EmergencyRepository(db)
+            val center = EmergencyCenter(
+                app = app,
+                repository = emergencyRepo,
+                profiles = profiles,
+                settings = settings,
+                transport = phoneTransport,
+                scope = scope,
+                readProtection = { config },
+                sendWatchGpsRequest = { _, _, _ -> },
+            )
+            val id = java.util.UUID.randomUUID().toString()
+            val sosJob = launch {
+                center.manual(config, Trigger.SOS, setOf(c1.id, c2.id), null, id = id, from = EmergencyOrigin.WATCH, watchPeer = "watch-1")
+            }
+            delay(150L)
+            val fix1At = System.currentTimeMillis() - 1_000L
+            center.acceptWatchPoint("watch-1", "$id|$fix1At|-6.2|106.8|200")
+            sosJob.join()
+
+            // Better watch fix arrives; only c1 has SENT confirmed initially.
+            val c1Parts = db.emergency().parts(id).filter { it.person == c1.id }
+            val c2Parts = db.emergency().parts(id).filter { it.person == c2.id }
+            val fix2At = System.currentTimeMillis() - 200L
+            center.acceptWatchPoint("watch-1", "$id|$fix2At|-6.2001|106.8001|12")
+            c1Parts.forEach { center.receipt(it.event, it.person, it.part, DeliveryState.SENT) }
+
+            val waitWave0 = System.currentTimeMillis() + 5_000L
+            while (db.emergency().event("location-$id") == null && System.currentTimeMillis() < waitWave0) delay(50L)
+            val wave0 = db.emergency().parts("location-$id")
+            assertEquals(setOf(c1.id), wave0.map { it.person }.toSet())
+
+            // Later c2 confirms SENT; c2 gets wave 1 and c1 is NOT duplicated.
+            c2Parts.forEach { center.receipt(it.event, it.person, it.part, DeliveryState.SENT) }
+            val waitWave1 = System.currentTimeMillis() + 5_000L
+            while (db.emergency().event("location-$id-1") == null && System.currentTimeMillis() < waitWave1) delay(50L)
+            val wave1 = db.emergency().parts("location-$id-1")
+            assertEquals(setOf(c2.id), wave1.map { it.person }.toSet())
+            assertNull(db.emergency().event("location-$id-2"))
+        } finally {
+            scope.cancel()
+            dsJob.cancelAndJoin()
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun duplicateRecoverDoesNotRescheduleActiveSamplingCountdown(): Unit = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val db = HeartlineDatabase.inMemory(app)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val dsJob = Job()
+        val dsScope = CoroutineScope(dsJob + Dispatchers.IO)
+        val dir = File(app.cacheDir, "emergency-sk12-${System.nanoTime()}").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        try {
+            val settingsStore = PreferenceDataStoreFactory.create(scope = dsScope) { File(dir, "settings.preferences_pb") }
+            val settings = SettingsRepository(settingsStore)
+            settings.acceptTerms()
+            settings.setOnboarded()
+            shadowOf(app).grantPermissions(
+                Manifest.permission.SEND_SMS,
+                Manifest.permission.POST_NOTIFICATIONS,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_BACKGROUND_LOCATION,
+            )
+            shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_TELEPHONY_MESSAGING, true)
+            val locationManager = app.getSystemService(android.location.LocationManager::class.java)
+            shadowOf(locationManager).setLocationEnabled(true)
+            shadowOf(locationManager).setProviderEnabled(android.location.LocationManager.GPS_PROVIDER, true)
+            ShadowSubscriptionManager.setDefaultSmsSubscriptionId(3)
+            ShadowAlarmManager.setCanScheduleExactAlarms(true)
+            Settings.Global.putInt(app.contentResolver, Settings.Global.BOOT_COUNT, 2)
+
+            val person = Contact(id = "c1", number = "+12025550101")
+            val config = Protection(
+                enabled = true,
+                contacts = listOf(person),
+                defaults = Fields(location = true),
+                triggers = setOf(Trigger.HIGH),
+                direct = true,
+                sim = 3,
+                backgroundLocation = true,
+            )
+            val (phoneTransport, watchTransport) = InMemoryTransport.pair()
+            val records = RecordRepository(db.records(), WaveStore(File(dir, "waves")))
+            val profiles = ProfileRepository(app, PhoneSyncSender(phoneTransport, records))
+            val emergencyRepo = EmergencyRepository(db)
+            val center = EmergencyCenter(
+                app = app,
+                repository = emergencyRepo,
+                profiles = profiles,
+                settings = settings,
+                transport = phoneTransport,
+                scope = scope,
+                readProtection = { config },
+            )
+            val starts = mutableListOf<String>()
+            val collector = launch {
+                watchTransport.incoming.collect { env ->
+                    if (env.path == EmergencyCenter.HELP_PATH) {
+                        val msg = env.data.decodeToString()
+                        if (msg.startsWith("start|rec-1|")) starts += msg
+                    }
+                }
+            }
+            try {
+                emergencyRepo.insert(
+                    EmergencyEpisode(
+                        id = "rec-1",
+                        at = System.currentTimeMillis(),
+                        signals = listOf(Signal(Trigger.HIGH, "145 bpm")),
+                        phase = EmergencyPhase.COUNTDOWN,
+                        revision = config.revision,
+                        due = SystemClock.elapsedRealtime() + 45_000L,
+                        boot = 2,
+                        origin = EmergencyOrigin.HEALTH_ALERT,
+                    ),
+                )
+                center.recover()
+                delay(150L)
+                assertEquals(1, starts.size)
+                center.recover()
+                delay(150L)
+                assertEquals("duplicate recover must not re-announce active countdown", 1, starts.size)
+                center.cancel("rec-1")
+            } finally {
+                collector.cancel()
+            }
+        } finally {
+            LocationSessionService.resetForTest()
+            scope.cancel()
+            dsJob.cancelAndJoin()
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun refineStartsPhoneGpsFallbackWhileWatchSessionHasNoFix(): Unit = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val db = HeartlineDatabase.inMemory(app)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val dsJob = Job()
+        val dsScope = CoroutineScope(dsJob + Dispatchers.IO)
+        val dir = File(app.cacheDir, "emergency-sk2-fallback-${System.nanoTime()}").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        try {
+            val settingsStore = PreferenceDataStoreFactory.create(scope = dsScope) { File(dir, "settings.preferences_pb") }
+            val settings = SettingsRepository(settingsStore)
+            settings.acceptTerms()
+            settings.setOnboarded()
+            shadowOf(app).grantPermissions(
+                Manifest.permission.SEND_SMS,
+                Manifest.permission.POST_NOTIFICATIONS,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_BACKGROUND_LOCATION,
+            )
+            shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_TELEPHONY_MESSAGING, true)
+            val locationManager = app.getSystemService(android.location.LocationManager::class.java)
+            shadowOf(locationManager).setLocationEnabled(true)
+            shadowOf(locationManager).setProviderEnabled(android.location.LocationManager.GPS_PROVIDER, true)
+            ShadowSubscriptionManager.setDefaultSmsSubscriptionId(3)
+            ShadowAlarmManager.setCanScheduleExactAlarms(true)
+            Settings.Global.putInt(app.contentResolver, Settings.Global.BOOT_COUNT, 2)
+
+            val person = Contact(id = "c1", number = "+12025550101")
+            val config = Protection(
+                enabled = true,
+                contacts = listOf(person),
+                defaults = Fields(location = true, link = true, followUp = true),
+                triggers = setOf(Trigger.HIGH),
+                direct = true,
+                sim = 3,
+                backgroundLocation = true,
+            )
+            val phoneTransport = InMemoryTransport.pair().first
+            val records = RecordRepository(db.records(), WaveStore(File(dir, "waves")))
+            val profiles = ProfileRepository(app, PhoneSyncSender(phoneTransport, records))
+            val emergencyRepo = EmergencyRepository(db)
+            val gpsRequested = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val center = EmergencyCenter(
+                app = app,
+                repository = emergencyRepo,
+                profiles = profiles,
+                settings = settings,
+                transport = phoneTransport,
+                scope = scope,
+                readProtection = { config },
+                sendWatchGpsRequest = { _, _, _ -> gpsRequested.complete(Unit) },
+            )
+            val id = java.util.UUID.randomUUID().toString()
+            val sosJob = launch {
+                center.manual(
+                    config,
+                    Trigger.SOS,
+                    setOf(person.id),
+                    null,
+                    id = id,
+                    from = EmergencyOrigin.WATCH,
+                    watchPeer = "watch-1",
+                    immediate = true,
+                )
+            }
+            gpsRequested.await()
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(4_600))
+            sosJob.join()
+            // Wait for refine() loop to lazily start phone GPS even though watchSession is still unexpired with no fix.
+            val waitUntil = System.currentTimeMillis() + 5_000L
+            while (shadowOf(locationManager).locationUpdateListeners.isEmpty() && System.currentTimeMillis() < waitUntil) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                delay(50L)
+            }
+            assertTrue(
+                "expected phone GPS fallback listener during unexpired fixless watchSession",
+                shadowOf(locationManager).locationUpdateListeners.isNotEmpty(),
+            )
+            center.erase(reset = false)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        } finally {
+            LocationSessionService.resetForTest()
+            scope.cancel()
+            dsJob.cancelAndJoin()
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun duplicateRecoverSkipsRescheduleWithoutBackgroundLocation(): Unit = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val db = HeartlineDatabase.inMemory(app)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val dsJob = Job()
+        val dsScope = CoroutineScope(dsJob + Dispatchers.IO)
+        val dir = File(app.cacheDir, "emergency-ar5-${System.nanoTime()}").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        try {
+            val settingsStore = PreferenceDataStoreFactory.create(scope = dsScope) { File(dir, "settings.preferences_pb") }
+            val settings = SettingsRepository(settingsStore)
+            settings.acceptTerms()
+            settings.setOnboarded()
+            shadowOf(app).grantPermissions(Manifest.permission.SEND_SMS, Manifest.permission.POST_NOTIFICATIONS)
+            shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_TELEPHONY_MESSAGING, true)
+            ShadowSubscriptionManager.setDefaultSmsSubscriptionId(3)
+            ShadowAlarmManager.setCanScheduleExactAlarms(true)
+            Settings.Global.putInt(app.contentResolver, Settings.Global.BOOT_COUNT, 2)
+
+            val person = Contact(id = "c1", number = "+12025550101")
+            val config = Protection(
+                enabled = true,
+                contacts = listOf(person),
+                defaults = Fields(),
+                triggers = setOf(Trigger.HIGH),
+                direct = true,
+                sim = 3,
+                backgroundLocation = false,
+            )
+            val (phoneTransport, watchTransport) = InMemoryTransport.pair()
+            val records = RecordRepository(db.records(), WaveStore(File(dir, "waves")))
+            val profiles = ProfileRepository(app, PhoneSyncSender(phoneTransport, records))
+            val emergencyRepo = EmergencyRepository(db)
+            val center = EmergencyCenter(
+                app = app,
+                repository = emergencyRepo,
+                profiles = profiles,
+                settings = settings,
+                transport = phoneTransport,
+                scope = scope,
+                readProtection = { config },
+            )
+            val starts = mutableListOf<String>()
+            val collector = launch {
+                watchTransport.incoming.collect { env ->
+                    if (env.path == EmergencyCenter.HELP_PATH) {
+                        val msg = env.data.decodeToString()
+                        if (msg.startsWith("start|rec-nobg|")) starts += msg
+                    }
+                }
+            }
+            try {
+                emergencyRepo.insert(
+                    EmergencyEpisode(
+                        id = "rec-nobg",
+                        at = System.currentTimeMillis(),
+                        signals = listOf(Signal(Trigger.HIGH, "145 bpm")),
+                        phase = EmergencyPhase.COUNTDOWN,
+                        revision = config.revision,
+                        due = SystemClock.elapsedRealtime() + 45_000L,
+                        boot = 2,
+                        origin = EmergencyOrigin.HEALTH_ALERT,
+                    ),
+                )
+                center.recover()
+                delay(150L)
+                assertEquals(1, starts.size)
+                center.recover()
+                delay(150L)
+                assertEquals("duplicate recover without background location must not re-announce", 1, starts.size)
+                center.cancel("rec-nobg")
+            } finally {
+                collector.cancel()
+            }
         } finally {
             scope.cancel()
             dsJob.cancelAndJoin()

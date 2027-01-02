@@ -11,6 +11,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
+import com.heartline.shared.sync.Protocol
 import com.heartline.wear.R
 
 /**
@@ -52,6 +53,8 @@ class WatchHelpStore(
 
     fun canCheckStatus(code: String): Boolean = code !in FINAL_RECEIPT_CODES
 
+    fun shouldStopGps(code: String): Boolean = code in STOP_GPS_CODES
+
     fun shouldShowGuide(): Boolean =
         prefs.getBoolean(KEY_GUIDE, false) && !prefs.getBoolean(KEY_LEARNED, false)
 
@@ -75,9 +78,18 @@ class WatchHelpStore(
             }
             "end" -> {
                 val id = parts[1]
+                if (!Protocol.isSafeId(id)) return
                 val code = parts[2]
-                if (code in STOP_GPS_CODES) onStopGps(id)
                 val rank = parts.getOrNull(3)?.toIntOrNull() ?: if (code == "Submitting") 1 else 2
+                if (
+                    rank == 0 &&
+                    code == "Unavailable" &&
+                    prefs.getString(KEY_ID, "") == id &&
+                    prefs.getLong(KEY_DUE, 0L) > System.currentTimeMillis()
+                ) {
+                    return
+                }
+                if (code in STOP_GPS_CODES) onStopGps(id)
                 if (rank < prefs.getInt("$PREFIX_RANK$id", -1)) return
                 val now = System.currentTimeMillis()
                 val edit = prefs.edit()
@@ -99,7 +111,7 @@ class WatchHelpStore(
                 edit.apply()
             }
             "start" -> {
-                if (parts.size != 4 || prefs.getInt("$PREFIX_RANK${parts[1]}", -1) > 0) return
+                if (parts.size != 4 || !Protocol.isSafeId(parts[1]) || prefs.getInt("$PREFIX_RANK${parts[1]}", -1) > 0) return
                 if (
                     parts[1].startsWith(PRACTICE_PREFIX) &&
                     prefs.getLong(KEY_DUE, 0L) > System.currentTimeMillis() &&
@@ -118,10 +130,15 @@ class WatchHelpStore(
                 if (existingDue > now && existingDue > clampedDue && existingId != parts[1] && !existingId.startsWith(PRACTICE_PREFIX)) {
                     return
                 }
-                prefs.edit()
+                val edit = prefs.edit()
                     .putString(KEY_ID, parts[1])
                     .putLong(KEY_DUE, clampedDue)
-                    .apply()
+                if (prefs.getInt("$PREFIX_RANK${parts[1]}", -1) == 0) {
+                    edit.remove("$PREFIX_RESULT${parts[1]}")
+                        .remove("$PREFIX_RANK${parts[1]}")
+                        .remove("$PREFIX_RECEIVED${parts[1]}")
+                }
+                edit.apply()
                 notifications.createNotificationChannel(
                     NotificationChannel(
                         CHANNEL_ID,
@@ -201,6 +218,8 @@ class WatchHelpStore(
             "No active contacts" -> R.string.help_phase_no_active
             "Already requested" -> R.string.help_phase_already_requested
             "Confirm on phone" -> R.string.help_phase_confirm_on_phone
+            "Off" -> R.string.help_phase_off
+            "Waiting for settings" -> R.string.help_phase_waiting_settings
             else -> R.string.help_status_check_phone
         },
     )
@@ -209,6 +228,7 @@ class WatchHelpStore(
     fun shouldOfferDialer(statusCode: String): Boolean = statusCode in DIALER_CODES
 
     /** Clears emergency event history and active countdowns while keeping guide onboarding flags. */
+    @Synchronized
     fun clearHistory() {
         onStopGps("")
         notifications.cancel(NOTICE_ID)
@@ -226,6 +246,7 @@ class WatchHelpStore(
         edit.apply()
     }
 
+    @Synchronized
     fun clear() {
         onStopGps("")
         notifications.cancel(NOTICE_ID)
@@ -233,7 +254,7 @@ class WatchHelpStore(
     }
 
     companion object {
-        const val HELP_PATH = "/hl/v1/help"
+        const val HELP_PATH = Protocol.HELP
         const val HELP_ACTIVITY_CLASS = "com.heartline.wear.ui.help.HelpActivity"
         const val PREFS_NAME = "help"
         const val KEY_GUIDE = "guide"
@@ -257,6 +278,14 @@ class WatchHelpStore(
             "Failed",
             "Unavailable",
             "Replaced by SOS",
+            "Confirm on phone",
+            "Too late",
+            "Practice complete",
+            "Review contacts",
+            "Finish setup",
+            "No active contacts",
+            "Already requested",
+            "Off",
         )
         private val DIALER_CODES = setOf(
             "Review contacts",
@@ -269,6 +298,8 @@ class WatchHelpStore(
             "Failed",
             "Partial",
             "Unknown",
+            "Off",
+            "Waiting for settings",
         )
         private val TERMINAL_CODES = setOf(
             "Delivered",
@@ -283,6 +314,7 @@ class WatchHelpStore(
             "No active contacts",
             "Already requested",
             "Confirm on phone",
+            "Off",
         )
         private val FINAL_RECEIPT_CODES = setOf(
             "Delivered",
@@ -297,6 +329,7 @@ class WatchHelpStore(
             "No active contacts",
             "Already requested",
             "Confirm on phone",
+            "Off",
         )
     }
 }
